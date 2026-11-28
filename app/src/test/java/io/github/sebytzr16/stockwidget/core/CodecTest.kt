@@ -1,6 +1,12 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.widget.WidgetAppearance
+import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
+import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -19,6 +25,21 @@ class CodecTest {
             sort = SortMode.CHANGE, indices = listOf("^FTSE"),
         ),
         widgetThemes = mapOf(42 to WidgetTheme.BLACK, 43 to WidgetTheme.LIGHT),
+        // What a pre-config file with the maps above loads as; the codec backfills these.
+        widgetConfigs = mapOf(
+            42 to WidgetConfig(
+                appWidgetId = 42,
+                kind = WidgetKind.LEGACY_UNKNOWN,
+                source = WidgetSource.Symbols(listOf("AAPL", "MSFT")),
+                appearance = WidgetAppearance(theme = WidgetTheme.BLACK, showChart = false),
+            ),
+            43 to WidgetConfig(
+                appWidgetId = 43,
+                kind = WidgetKind.LEGACY_UNKNOWN,
+                source = WidgetSource.Symbols(emptyList()),
+                appearance = WidgetAppearance(theme = WidgetTheme.LIGHT, showChart = false),
+            ),
+        ),
     )
 
     private val market = MarketData(
@@ -43,6 +64,31 @@ class CodecTest {
 
     @Test
     fun marketRoundTrip() = assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))
+
+    @Test
+    fun legacyZerosDecodeAsUnknownAndMalformedQuotesAreSkipped() {
+        val fixture = javaClass.getResource("/market-1.1.2.json")!!.readText()
+        val decoded = Codec.decodeMarket(fixture)
+        assertEquals(setOf("TEST", "FULL"), decoded.quotes.keys)
+        assertEquals(Quote("TEST", name = "Test stock", price = 12.5, currency = "USD"), decoded.quotes["TEST"])
+        assertEquals(51L, decoded.quotes.getValue("FULL").volume!!)
+        assertEquals(0.92, decoded.fx.getValue("USDEUR"), 0.0)
+        assertEquals(100L, decoded.lastSuccess)
+    }
+
+    @Test
+    fun nullableQuoteFieldsAreOmittedAndRoundTrip() {
+        val input = MarketData(quotes = mapOf(
+            "TEST" to Quote("TEST"),
+            "HALT" to Quote("HALT", price = 12.5, volume = 0L),
+        ))
+        val encoded = Codec.encodeMarket(input)
+        val quote = JSONObject(encoded).getJSONObject("quotes").getJSONObject("TEST")
+        listOf("p", "pc", "o", "h", "l", "vol", "yh", "yl").forEach { assertFalse(quote.has(it)) }
+        val decoded = Codec.decodeMarket(encoded)
+        assertEquals(input, decoded)
+        assertEquals(0L, decoded.quotes.getValue("HALT").volume!!)
+    }
 
     @Test
     fun brokenFilesFallBackToEmpty() {

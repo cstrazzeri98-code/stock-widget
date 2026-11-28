@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.ChartRange
+import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.SearchResult
@@ -155,6 +156,9 @@ fun DetailScreen(vm: AppViewModel, symbol: String, showBack: Boolean, onBack: ()
             RangePicker(range, vm::setRange)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (d.canHold && d.quote != null) PositionCard(d, onEdit = { sheet = "hold" })
+                else d.positionWarning?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 StatsCard(d)
                 AlertsCard(d, alertsOn = user.settings.alertsEnabled, onAdd = { sheet = "alert" }, onToggle = vm::setAlertEnabled, onDelete = vm::deleteAlert)
                 NotesCard(d.note, onSave = { vm.setNote(symbol, it) })
@@ -200,7 +204,7 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
     Column(Modifier.padding(horizontal = 20.dp)) {
         Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (q == null) {
-            Text("—", style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = 6.dp))
+            Text(Fmt.UNAVAILABLE, style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = 6.dp))
             Text(stringResource(R.string.no_data), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             return@Column
         }
@@ -208,11 +212,11 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
         val series = (chart as? ChartLoad.Ready)?.series
         val point = scrub?.let { series?.points?.getOrNull(it) }
         val price = point?.price ?: q.price
-        val reference = series?.reference ?: q.previousClose
-        val delta = price - reference
-        val pct = if (reference > 0.0) delta / reference * 100.0 else 0.0
-        val color = trendColor(delta >= 0.0)
+        val reference = (if (series == null) q.previousClose else series.reference)?.takeIf { it > 0.0 }
+        val delta = reference?.let { price - it }
+        val pct = reference?.let { (price - it) / it * 100.0 }
         val secondary = MaterialTheme.colorScheme.onSurfaceVariant
+        val color = if (delta == null) secondary else trendColor(delta >= 0.0)
         val lastTime = series?.points?.lastOrNull()?.time
         val suffix = when {
             point != null -> pointLabel(context, point.time, range, axis = false)
@@ -229,7 +233,7 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
         Text(
             buildAnnotatedString {
                 withStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium)) {
-                    append(Fmt.signedPrice(delta, q.currency, Fmt.priceDecimals(q.price, q.priceHint)) + " (" + Fmt.percent(pct) + ")")
+                    append(Fmt.amountAndPercent(Fmt.signedPrice(delta, q.currency, Fmt.priceDecimals(q.price, q.priceHint)), pct))
                 }
                 withStyle(SpanStyle(color = secondary)) { append("  $suffix") }
             },
@@ -237,6 +241,9 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
         )
         if (point == null && range == ChartRange.D1) {
             d.ext?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = secondary, modifier = Modifier.padding(top = 2.dp)) }
+        }
+        if (d.dataStatus == DataStatus.STALE) {
+            Text(stringResource(R.string.quote_stale), style = MaterialTheme.typography.labelSmall, color = secondary)
         }
         d.status?.let { StatusChip(it, d.statusPhase) }
     }
@@ -271,7 +278,7 @@ private fun ChartSection(d: DetailUi, chart: ChartLoad, range: ChartRange, onScr
                     prices = prices,
                     reference = reference,
                     showReference = range == ChartRange.D1,
-                    up = (q?.price ?: prices.last()) >= reference,
+                    up = (q?.price ?: prices.last()) >= (reference ?: prices.first()),
                     onScrub = onScrub,
                     modifier = Modifier.fillMaxSize(),
                     positions = positions,
@@ -329,6 +336,9 @@ private fun PositionCard(d: DetailUi, onEdit: () -> Unit) {
     SectionCard {
         CardTitle(stringResource(R.string.your_position)) {
             if (p != null) TextButton(onClick = onEdit) { Text(stringResource(R.string.edit)) }
+        }
+        d.positionWarning?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (p == null) {
             Text(

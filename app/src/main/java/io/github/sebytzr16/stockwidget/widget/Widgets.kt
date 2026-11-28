@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import io.github.sebytzr16.stockwidget.core.widget.WidgetKind as ConfigWidgetKind
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.work.RefreshWorker
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,10 @@ enum class WidgetKind(val picks: Int) {
     }
 }
 
+/** The saved-config kind for this provider; the two enums share their names. */
+internal val WidgetKind.configKind: ConfigWidgetKind
+    get() = ConfigWidgetKind.entries.firstOrNull { it.name == name } ?: ConfigWidgetKind.LEGACY_UNKNOWN
+
 /**
  * Shared behavior: draw from the cached data, then ask for fresh prices when they're old.
  * Rendering runs off the main thread via goAsync(). Nothing polls on a timer of its own;
@@ -55,7 +60,11 @@ abstract class StockWidget(private val kind: WidgetKind) : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = background {
-        ids.forEach { WidgetRenderer.render(context, manager, kind, it) }
+        ids.forEach {
+            // Configs migrated from pre-config data know no kind; this provider is the answer.
+            context.repository.adoptWidgetKind(it, kind.configKind)
+            WidgetRenderer.render(context, manager, kind, it)
+        }
         val market = context.repository.market.value
         if (System.currentTimeMillis() - market.lastAttempt > STALE_AFTER) RefreshWorker.refreshNow(context)
     }
@@ -103,6 +112,7 @@ object WidgetUpdater {
         val manager = AppWidgetManager.getInstance(context)
         for (kind in WidgetKind.entries) {
             for (id in manager.getAppWidgetIds(ComponentName(context, kind.provider))) {
+                context.repository.adoptWidgetKind(id, kind.configKind)
                 runCatching { WidgetRenderer.render(context, manager, kind, id) }
             }
         }

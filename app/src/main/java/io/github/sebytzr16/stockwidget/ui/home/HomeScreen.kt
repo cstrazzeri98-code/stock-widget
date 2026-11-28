@@ -136,6 +136,11 @@ fun HomeScreen(
                     item(key = "search") { SearchButton(onSearch) }
                     if (ui.indices.isNotEmpty()) item(key = "indices") { IndicesStrip(ui.indices, onOpen) }
                     ui.portfolio?.let { p -> item(key = "portfolio") { PortfolioCard(p) } }
+                        ?: ui.portfolioWarning?.let { warning ->
+                            item(key = "portfolio-warning") {
+                                Text(warning, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     item(key = "header") {
                         ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
                     }
@@ -270,6 +275,7 @@ private fun PortfolioCard(p: PortfolioUi) {
                 if (p.partial) {
                     Text(stringResource(R.string.portfolio_partial), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
                 }
+                p.warning?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = secondary) }
             }
             Sparkline(p.series, p.dayUp, Modifier.padding(bottom = 4.dp).size(96.dp, 52.dp))
         }
@@ -339,6 +345,9 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                 row.holding?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 }
+                row.positionWarning?.let {
+                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             Sparkline(row.spark, row.up, Modifier.size(112.dp, 44.dp))
             Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 96.dp)) {
@@ -404,8 +413,9 @@ fun SuggestionChips(onAdd: (SearchResult) -> Unit, exclude: (String) -> Boolean 
 private fun Footer(ui: HomeUi) {
     val updated = ui.updated
     val text = when {
+        ui.lastError != null && updated != null -> ui.lastError + " · " + stringResource(R.string.updated, updated)
+        ui.lastError != null -> ui.lastError
         updated == null -> stringResource(R.string.source)
-        ui.offline -> stringResource(R.string.offline_since, updated)
         else -> stringResource(R.string.updated, updated) + " · " + stringResource(R.string.source)
     }
     Text(

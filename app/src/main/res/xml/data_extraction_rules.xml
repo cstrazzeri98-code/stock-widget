@@ -5,10 +5,16 @@
         <include
             domain="file"
             path="data/user.json" />
+        <include
+            domain="file"
+            path="data/ledger.json" />
     </cloud-backup>
     <device-transfer>
         <include
             domain="file"
             path="data/user.json" />
+        <include
+            domain="file"
+            path="data/ledger.json" />
     </device-transfer>
 </data-extraction-rules>

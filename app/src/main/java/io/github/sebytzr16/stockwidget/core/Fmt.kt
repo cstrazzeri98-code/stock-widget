@@ -17,6 +17,16 @@ import kotlin.math.pow
 object Fmt {
 
     const val MINUS = "−"
+    const val UNAVAILABLE = "—"
+
+    inline fun <T : Any> available(value: T?, format: (T) -> String): String =
+        value?.let(format) ?: UNAVAILABLE
+
+    fun amountAndPercent(amount: String, changePercent: Double?): String =
+        if (amount == UNAVAILABLE) UNAVAILABLE else "$amount (${percent(changePercent)})"
+
+    fun quoteChange(q: Quote): String =
+        amountAndPercent(signedPrice(q.change, q.currency, priceDecimals(q.price, q.priceHint)), q.changePercent)
 
     /** Decimals for a price: Yahoo's hint when known, more for tiny values (crypto, penny stocks). */
     fun priceDecimals(value: Double, priceHint: Int = -1): Int {
@@ -43,55 +53,56 @@ object Fmt {
 
     /** A price in its quote currency: "$227.48", "€702.40", "70.42p", "1.0852". */
     fun price(
-        value: Double,
+        value: Double?,
         currency: String,
         priceHint: Int = -1,
         locale: Locale = Locale.getDefault(),
-    ): String {
-        val decimals = priceDecimals(value, priceHint)
-        return withCurrency(number(value, decimals, locale), currency, isNegative(value, decimals))
+    ): String = available(value?.takeIf { it.isFinite() }) { price ->
+        val decimals = priceDecimals(price, priceHint)
+        withCurrency(number(price, decimals, locale), currency, isNegative(price, decimals))
     }
 
     /** A signed amount with the given decimals: "+$2.79", "−0.84p". */
     fun signedPrice(
-        delta: Double,
+        delta: Double?,
         currency: String,
         decimals: Int,
         locale: Locale = Locale.getDefault(),
-    ): String {
-        val negative = isNegative(delta, decimals)
-        val body = withCurrency(number(delta, decimals, locale), currency, negative)
-        return if (negative) body else "+$body"
+    ): String = available(delta?.takeIf { it.isFinite() }) { change ->
+        val negative = isNegative(change, decimals)
+        val body = withCurrency(number(change, decimals, locale), currency, negative)
+        if (negative) body else "+$body"
     }
 
     /** "+1.24%" / "−0.42%", or the bare "1.24%" when the direction is shown another way. */
-    fun percent(value: Double, signed: Boolean = true, locale: Locale = Locale.getDefault()): String {
-        val sign = when {
-            !signed -> ""
-            isNegative(value, 2) -> MINUS
-            else -> "+"
+    fun percent(value: Double?, signed: Boolean = true, locale: Locale = Locale.getDefault()): String =
+        available(value?.takeIf { it.isFinite() }) { percent ->
+            val sign = when {
+                !signed -> ""
+                isNegative(percent, 2) -> MINUS
+                else -> "+"
+            }
+            sign + number(percent, 2, locale) + "%"
         }
-        return sign + number(value, 2, locale) + "%"
-    }
 
     /** A total in a real currency (positions, portfolio): two decimals, none for JPY and the like. */
     fun money(
-        value: Double,
+        value: Double?,
         currency: String,
         signed: Boolean = false,
         locale: Locale = Locale.getDefault(),
-    ): String {
+    ): String = available(value?.takeIf { it.isFinite() }) { amount ->
         val code = Currencies.unit(currency).major
         val decimals = if (code in Currencies.ZERO_DECIMALS) 0 else 2
-        val negative = isNegative(value, decimals)
-        val body = withCurrency(number(value, decimals, locale), code, negative)
-        return if (signed && !negative) "+$body" else body
+        val negative = isNegative(amount, decimals)
+        val body = withCurrency(number(amount, decimals, locale), code, negative)
+        if (signed && !negative) "+$body" else body
     }
 
     /** Large counts such as volume: "48.2M", "1.1B", "950K". */
-    fun compact(value: Long, locale: Locale = Locale.getDefault()): String {
-        val a = abs(value.toDouble())
-        return when {
+    fun compact(value: Long?, locale: Locale = Locale.getDefault()): String = available(value) { count ->
+        val a = abs(count.toDouble())
+        when {
             a >= 1e12 -> number(a / 1e12, 1, locale) + "T"
             a >= 1e9 -> number(a / 1e9, 1, locale) + "B"
             a >= 1e6 -> number(a / 1e6, 1, locale) + "M"
@@ -121,12 +132,27 @@ object Fmt {
      * grouping only when it is the locale's grouping character ("1,250" in English, "1.250"
      * in German). Returns null for anything that isn't a finite number.
      */
-    fun parse(text: String, locale: Locale = Locale.getDefault()): Double? {
+    fun parse(text: String, locale: Locale = Locale.getDefault()): Double? =
+        parseDecimal(text, locale)?.toDouble()?.takeIf { it.isFinite() }
+
+    /** Exact, ungrouped input that round trips even with a three-digit fractional part. */
+    fun plainDecimal(value: java.math.BigDecimal, locale: Locale = Locale.getDefault()): String {
+        val separator = java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator
+        return value.stripTrailingZeros().toPlainString().replace('.', separator)
+    }
+
+    fun parseDecimal(text: String, locale: Locale = Locale.getDefault()): java.math.BigDecimal? {
         val s = text.trim().filterNot { it == ' ' || it == ' ' || it == ' ' || it == '\'' }
         if (s.isEmpty() || '-' in s) return null
+        val symbols = java.text.DecimalFormatSymbols.getInstance(locale)
+        val decimalSeparator = symbols.decimalSeparator
         val dots = s.count { it == '.' }
         val commas = s.count { it == ',' }
         val normalized = when {
+            decimalSeparator !in ".," && decimalSeparator in s -> {
+                if (dots > 0 || commas > 0) return null
+                s.replace(decimalSeparator, '.')
+            }
             dots > 0 && commas > 0 -> {
                 val decimal = if (s.lastIndexOf('.') > s.lastIndexOf(',')) '.' else ','
                 val grouping = if (decimal == '.') ',' else '.'
@@ -137,14 +163,14 @@ object Fmt {
             dots == 1 || commas == 1 -> {
                 val sep = if (dots == 1) '.' else ','
                 val (int, frac) = s.split(sep)
-                val grouping = java.text.DecimalFormatSymbols.getInstance(locale).groupingSeparator
-                val isGrouping = sep == grouping && frac.length == 3 && int.isNotEmpty() && !int.startsWith("0")
+                val isGrouping = sep != decimalSeparator && sep == symbols.groupingSeparator &&
+                    frac.length == 3 && int.isNotEmpty() && !int.startsWith("0")
                 if (isGrouping) int + frac else "$int.$frac"
             }
             else -> s
         }
         if (!normalized.all { it.isDigit() || it == '.' } || normalized == ".") return null
-        return normalized.toDoubleOrNull()?.takeIf { it.isFinite() }
+        return normalized.toBigDecimalOrNull()
     }
 
     private fun isNegative(value: Double, decimals: Int): Boolean =

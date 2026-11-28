@@ -22,7 +22,6 @@ import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WidgetTheme
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.repository
-import io.github.sebytzr16.stockwidget.ui.Ui
 
 /** Text and trend colors for a widget whose theme is forced light or dark. */
 class WidgetColors(val text: Int, val text2: Int, val divider: Int, val up: Int, val down: Int)
@@ -134,8 +133,8 @@ object WidgetRenderer {
                 trend(cell, R.id.change, q.isUp, c)
                 cell.setContentDescription(R.id.cell, describe(q))
             } else {
-                cell.setTextViewText(R.id.price, DASH)
-                cell.setTextViewText(R.id.change, "")
+                cell.setTextViewText(R.id.price, Fmt.UNAVAILABLE)
+                cell.setTextViewText(R.id.change, Fmt.UNAVAILABLE)
             }
             cell.setOnClickPendingIntent(R.id.cell, openSymbol(context, symbol))
             views.addView(R.id.content, cell)
@@ -158,13 +157,14 @@ object WidgetRenderer {
         val label = context.getString(R.string.widget_portfolio_label, s.currency)
         views.setTextViewText(R.id.label, if (s.complete) label else label + " · " + context.getString(R.string.widget_partial))
         views.setTextViewText(R.id.value, Fmt.money(s.value, s.currency))
-        views.setTextViewText(R.id.day, Fmt.money(s.dayChange, s.currency, signed = true) + " (" + Fmt.percent(s.dayChangePercent) + ")")
-        trend(views, R.id.day, s.dayChange >= 0.0, c)
+        views.setTextViewText(R.id.day, Fmt.amountAndPercent(Fmt.money(s.dayChange, s.currency, signed = true), s.dayChangePercent))
+        val dayUp = s.dayChange?.let { it >= 0.0 } ?: true
+        trend(views, R.id.day, dayUp, c)
         views.setTextViewText(R.id.total, Fmt.money(s.gain, s.currency, signed = true) + " (" + Fmt.percent(s.gainPercent) + ")")
         trend(views, R.id.total, s.gain >= 0.0, c)
         val (w, h) = sizeDp(manager, id, 250, 110)
         if (s.series.size >= 2) {
-            views.setImageViewBitmap(R.id.chart, chartBitmap(context, s.series, s.value - s.dayChange, s.dayChange >= 0.0, w - 32, (h - 108).coerceAtLeast(32), 2f))
+            views.setImageViewBitmap(R.id.chart, chartBitmap(context, s.series, s.dayChange?.let { s.value - it }, dayUp, w - 32, (h - 108).coerceAtLeast(32), 2f))
             views.setViewVisibility(R.id.chart, View.VISIBLE)
         } else {
             views.setViewVisibility(R.id.chart, View.INVISIBLE)
@@ -182,14 +182,14 @@ object WidgetRenderer {
         views.setTextViewText(R.id.symbol, label(symbol))
         views.setTextViewText(R.id.name, q?.name ?: u.items.firstOrNull { it.symbol == symbol }?.name.orEmpty())
         if (q == null) {
-            views.setTextViewText(R.id.price, DASH)
-            views.setTextViewText(R.id.change, "")
+            views.setTextViewText(R.id.price, Fmt.UNAVAILABLE)
+            views.setTextViewText(R.id.change, Fmt.UNAVAILABLE)
             views.setTextViewText(R.id.info, context.getString(R.string.widget_loading))
             views.setViewVisibility(R.id.chart, View.INVISIBLE)
             return views
         }
         views.setTextViewText(R.id.price, Fmt.price(q.price, q.currency, q.priceHint))
-        views.setTextViewText(R.id.change, Ui.changeText(q))
+        views.setTextViewText(R.id.change, Fmt.quoteChange(q))
         trend(views, R.id.change, q.isUp, c)
         views.setTextViewText(R.id.info, openPrevClose(context, q))
         views.setTextViewText(R.id.updated, updated(context, m))
@@ -220,8 +220,8 @@ object WidgetRenderer {
         val q = quote?.takeIf { it.hasPrice }
         views.setTextViewText(R.id.symbol, label(symbol))
         if (q == null) {
-            views.setTextViewText(R.id.change, "")
-            views.setTextViewText(R.id.price, DASH)
+            views.setTextViewText(R.id.change, Fmt.UNAVAILABLE)
+            views.setTextViewText(R.id.price, Fmt.UNAVAILABLE)
             views.setTextViewText(R.id.info, fallbackName ?: context.getString(R.string.widget_loading))
             views.setViewVisibility(R.id.chart, View.INVISIBLE)
             return
@@ -250,8 +250,8 @@ object WidgetRenderer {
 
     private fun openPrevClose(context: Context, q: Quote): String = context.getString(
         R.string.widget_open_prev_close,
-        q.open.takeIf { it > 0.0 }?.let { Fmt.price(it, q.currency, q.priceHint) } ?: DASH,
-        q.previousClose.takeIf { it > 0.0 }?.let { Fmt.price(it, q.currency, q.priceHint) } ?: DASH,
+        Fmt.price(q.open, q.currency, q.priceHint),
+        Fmt.price(q.previousClose, q.currency, q.priceHint),
     )
 
     private fun describe(q: Quote): String =
@@ -349,5 +349,4 @@ object WidgetRenderer {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    private const val DASH = "—"
 }

@@ -29,7 +29,7 @@ object AlertRules {
                 } else a
                 AlertKind.MOVE -> {
                     val day = localDay(q)
-                    if (q.previousClose > 0.0 && abs(q.changePercent) >= a.value && a.lastFiredDay != day) {
+                    if (q.changePercent?.let { abs(it) >= a.value } == true && a.lastFiredDay != day) {
                         hits += AlertHit(a, q)
                         a.copy(lastFiredDay = day)
                     } else a

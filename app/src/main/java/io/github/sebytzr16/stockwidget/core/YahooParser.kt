@@ -20,6 +20,7 @@ object YahooParser {
         val shortName: String? = null,
         val price: Double? = null,
         val previousClose: Double? = null,
+        val open: Double? = null,
         val chartPreviousClose: Double? = null,
         val dayHigh: Double? = null,
         val dayLow: Double? = null,
@@ -34,29 +35,37 @@ object YahooParser {
         val post: Session? = null,
         val bars: List<Bar> = emptyList(),
         val error: String? = null,
+        val errorCode: String? = null,
     )
 
     fun parseChart(json: String): Chart {
         val chart = JSONObject(json).optJSONObject("chart") ?: return Chart(error = "No data")
-        val error = chart.optJSONObject("error")?.let { str(it, "description") ?: str(it, "code") }
+        val problem = chart.optJSONObject("error")
+        val errorCode = problem?.let { str(it, "code") }
+        val error = problem?.let { str(it, "description") } ?: errorCode
         val result = chart.optJSONArray("result")?.optJSONObject(0)
-            ?: return Chart(error = error ?: "No data")
+            ?: return Chart(error = error ?: "No data", errorCode = errorCode)
         val meta = result.optJSONObject("meta") ?: JSONObject()
         val period = meta.optJSONObject("currentTradingPeriod")
+        val symbol = str(meta, "symbol").orEmpty()
+        val type = str(meta, "instrumentType").orEmpty()
         return Chart(
-            symbol = str(meta, "symbol").orEmpty(),
+            symbol = symbol,
             currency = str(meta, "currency").orEmpty(),
             exchangeName = str(meta, "exchangeName").orEmpty(),
             fullExchangeName = str(meta, "fullExchangeName").orEmpty(),
-            type = str(meta, "instrumentType").orEmpty(),
+            type = type,
             longName = str(meta, "longName"),
             shortName = str(meta, "shortName"),
             price = num(meta, "regularMarketPrice"),
             previousClose = num(meta, "previousClose"),
+            open = num(meta, "regularMarketOpen"),
             chartPreviousClose = num(meta, "chartPreviousClose"),
             dayHigh = num(meta, "regularMarketDayHigh"),
             dayLow = num(meta, "regularMarketDayLow"),
-            volume = num(meta, "regularMarketVolume")?.toLong(),
+            volume = meta.optDouble("regularMarketVolume")
+                .takeIf { it.isFinite() && it >= 0.0 }?.toLong()
+                ?.takeUnless { it == 0L && (type == "INDEX" || symbol.startsWith("^")) },
             yearHigh = num(meta, "fiftyTwoWeekHigh"),
             yearLow = num(meta, "fiftyTwoWeekLow"),
             marketTime = (num(meta, "regularMarketTime") ?: 0.0).toLong() * 1000L,
@@ -67,13 +76,14 @@ object YahooParser {
             post = session(period?.optJSONObject("post")),
             bars = bars(result),
             error = error,
+            errorCode = errorCode,
         )
     }
 
     /**
      * Builds a [Quote] from a one-day chart fetched with pre/post-market data. Values Yahoo
-     * leaves out fall back to [previous], so a sparse response never blanks a known price.
-     * Returns null when there is no price at all.
+     * leaves out can fall back to [previous]. A response needs a current price or a price
+     * bar to replace the cached quote.
      */
     fun toQuote(
         chart: Chart,
@@ -87,28 +97,37 @@ object YahooParser {
         val todayBars = if (regular == null) chart.bars else chart.bars.filter { it.time in regular }
         // Before today's open, and on days the market is closed, show the last session instead.
         val regularBars = todayBars.ifEmpty { regular?.let { earlierSession(chart.bars, it) }.orEmpty() }
-        val price = chart.price ?: regularBars.lastOrNull()?.close ?: previous?.price ?: return null
+        val price = chart.price ?: regularBars.lastOrNull()?.close ?: return null
+        val marketTime = if (chart.price != null) chart.marketTime else regularBars.last().time
+        val cachedSession = previous?.takeIf { cached ->
+            val offset = chart.gmtOffsetSec * 1000L
+            (marketTime == 0L && cached.marketTime == 0L) ||
+                (marketTime > 0L && cached.marketTime > 0L &&
+                    Math.floorDiv(marketTime + offset, 86_400_000L) ==
+                    Math.floorDiv(cached.marketTime + offset, 86_400_000L))
+        }
         val first = regularBars.firstOrNull()
         val ext = if (regular == null) null else chart.bars.lastOrNull { it.time !in regular }
+        val type = chart.type.ifBlank { previous?.type.orEmpty() }
         return Quote(
             symbol = symbol,
             name = name?.takeIf { it.isNotBlank() } ?: chart.longName ?: chart.shortName
                 ?: previous?.name ?: symbol,
             price = price,
             previousClose = chart.previousClose ?: chart.chartPreviousClose
-                ?: previous?.previousClose ?: 0.0,
-            open = first?.open ?: first?.close ?: previous?.open ?: 0.0,
-            dayHigh = chart.dayHigh ?: regularBars.maxOfOrNull { it.high ?: it.close } ?: 0.0,
-            dayLow = chart.dayLow ?: regularBars.minOfOrNull { it.low ?: it.close } ?: 0.0,
-            volume = chart.volume ?: 0L,
-            yearHigh = chart.yearHigh ?: previous?.yearHigh ?: 0.0,
-            yearLow = chart.yearLow ?: previous?.yearLow ?: 0.0,
+                ?: cachedSession?.previousClose,
+            open = chart.open ?: first?.open ?: cachedSession?.open,
+            dayHigh = chart.dayHigh ?: regularBars.mapNotNull { it.high }.maxOrNull(),
+            dayLow = chart.dayLow ?: regularBars.mapNotNull { it.low }.minOrNull(),
+            volume = chart.volume?.takeUnless { it == 0L && (type == "INDEX" || symbol.startsWith("^")) },
+            yearHigh = chart.yearHigh ?: previous?.yearHigh,
+            yearLow = chart.yearLow ?: previous?.yearLow,
             currency = chart.currency.ifBlank { previous?.currency.orEmpty() },
             exchange = Exchanges.friendly(chart.exchangeName, chart.fullExchangeName)
                 .ifBlank { previous?.exchange.orEmpty() },
-            type = chart.type.ifBlank { previous?.type.orEmpty() },
+            type = type,
             priceHint = chart.priceHint,
-            marketTime = chart.marketTime,
+            marketTime = marketTime,
             fetchedAt = now,
             gmtOffsetSec = chart.gmtOffsetSec,
             pre = chart.pre,
@@ -221,9 +240,9 @@ object YahooParser {
         if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotBlank() }
 
     private fun num(o: JSONObject, key: String): Double? =
-        if (o.isNull(key)) null else o.optDouble(key, Double.NaN).takeIf { !it.isNaN() }
+        if (o.isNull(key)) null else o.optDouble(key, Double.NaN).takeIf { it.isFinite() && it > 0.0 }
 
     private fun num(a: JSONArray?, i: Int): Double? =
         if (a == null || i >= a.length() || a.isNull(i)) null
-        else a.optDouble(i, Double.NaN).takeIf { !it.isNaN() }
+        else a.optDouble(i, Double.NaN).takeIf { it.isFinite() && it > 0.0 }
 }

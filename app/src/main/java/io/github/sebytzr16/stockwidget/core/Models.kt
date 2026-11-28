@@ -1,5 +1,7 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+
 /** A point in a price series: epoch millis and price. */
 data class PricePoint(val time: Long, val price: Double)
 
@@ -16,13 +18,13 @@ data class Quote(
     val symbol: String,
     val name: String = symbol,
     val price: Double = 0.0,
-    val previousClose: Double = 0.0,
-    val open: Double = 0.0,
-    val dayHigh: Double = 0.0,
-    val dayLow: Double = 0.0,
-    val volume: Long = 0L,
-    val yearHigh: Double = 0.0,
-    val yearLow: Double = 0.0,
+    val previousClose: Double? = null,
+    val open: Double? = null,
+    val dayHigh: Double? = null,
+    val dayLow: Double? = null,
+    val volume: Long? = null,
+    val yearHigh: Double? = null,
+    val yearLow: Double? = null,
     /** Yahoo currency code; minor units are kept as reported (e.g. "GBp" for pence). */
     val currency: String = "",
     val exchange: String = "",
@@ -42,17 +44,17 @@ data class Quote(
     /** Today's regular-session prices, downsampled for storage. */
     val intraday: List<PricePoint> = emptyList(),
 ) {
-    val hasPrice: Boolean get() = price > 0.0
+    val hasPrice: Boolean get() = price.isFinite() && price > 0.0
 
     /** Change vs. the previous close, the same baseline Yahoo, Google and brokers use. */
-    val change: Double get() = if (previousClose > 0.0 && hasPrice) price - previousClose else 0.0
-    val changePercent: Double
-        get() = if (previousClose > 0.0 && hasPrice) change / previousClose * 100.0 else 0.0
-    val isUp: Boolean get() = change >= 0.0
+    val change: Double?
+        get() = previousClose?.takeIf { hasPrice && it.isFinite() && it > 0.0 }?.let { price - it }
+    val changePercent: Double? get() = previousClose?.let { close -> change?.let { it / close * 100.0 } }
+    val isUp: Boolean get() = change?.let { it >= 0.0 } ?: true
 
     val isCrypto: Boolean get() = type == "CRYPTOCURRENCY"
     val isCurrency: Boolean get() = type == "CURRENCY"
-    val isIndex: Boolean get() = type == "INDEX" || symbol.startsWith("^")
+    val isIndex: Boolean get() = type == "INDEX" || symbol.startsWith("^") || Indices.isCatalogIndex(symbol)
     val displaySymbol: String get() = displaySymbol(symbol)
 }
 
@@ -61,8 +63,24 @@ fun displaySymbol(symbol: String): String = symbol.removePrefix("^").uppercase()
 
 data class WatchItem(val symbol: String, val name: String, val pinned: Boolean = false)
 
-/** What the user owns of a symbol, priced in the quote's currency (pence for "GBp"). */
-data class Holding(val shares: Double, val avgCost: Double)
+/** A position snapshot. Legacy snapshots use quote units until a cost currency is known. */
+data class Holding(
+    val shares: Double,
+    val avgCost: Double,
+    val quantityExact: java.math.BigDecimal? = null,
+    val averageCostExact: java.math.BigDecimal? = null,
+    /** When known, average cost is expressed in this major currency. */
+    val costCurrency: String = "",
+    val containsEstimates: Boolean = false,
+    val hasInconsistency: Boolean = false,
+) {
+    fun costInQuoteUnits(quoteCurrency: String): java.math.BigDecimal {
+        val cost = averageCostExact ?: avgCost.toBigDecimal()
+        val unit = Currencies.unit(quoteCurrency)
+        return if (costCurrency.isNotBlank() && costCurrency == unit.major) cost.divide(unit.factor.toBigDecimal())
+        else cost
+    }
+}
 
 enum class AlertKind { ABOVE, BELOW, MOVE }
 
@@ -113,6 +131,15 @@ data class UserData(
     val settings: Settings = Settings(),
     /** Widget id to its theme; widgets not listed follow the app. */
     val widgetThemes: Map<Int, WidgetTheme> = emptyMap(),
+    /** Widget id to its versioned configuration (see core/widget/WidgetConfig.kt). */
+    val widgetConfigs: Map<Int, WidgetConfig> = emptyMap(),
+    /**
+     * Raw JSON of widget configs this build cannot decode, kept verbatim and written back
+     * unchanged so upgrading again never loses that widget's settings: entries written by a
+     * newer app version, and entries whose source or shape this build does not understand.
+     * Such ids are read-only here (see `core/widget/WidgetConfigUpdates.kt`).
+     */
+    val widgetConfigsRaw: Map<Int, String> = emptyMap(),
 )
 
 /** The last fetched market data. Rebuilt on every refresh. */
@@ -143,4 +170,4 @@ enum class ChartRange(val label: String, val range: String, val interval: String
 }
 
 /** A chart for one range: its points and the price its change is measured from. */
-data class RangeSeries(val points: List<PricePoint>, val reference: Double)
+data class RangeSeries(val points: List<PricePoint>, val reference: Double?)

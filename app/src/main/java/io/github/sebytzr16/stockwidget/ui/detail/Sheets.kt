@@ -37,7 +37,7 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.Fmt
-import io.github.sebytzr16.stockwidget.core.Holding
+import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.system.ShareCard
 import io.github.sebytzr16.stockwidget.ui.DetailUi
@@ -45,17 +45,26 @@ import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.Segmented
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
+import java.util.Locale
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
-/** Shares and average cost for a stock; saving an empty form removes the position. */
+/** Shares and average cost for the current net position. */
 @Composable
-fun HoldingSheet(d: DetailUi, q: Quote, onSave: (Holding?) -> Unit, onDismiss: () -> Unit) {
+fun HoldingSheet(d: DetailUi, q: Quote, onSave: (HoldingInput?) -> Unit, onDismiss: () -> Unit) {
     val existing = d.holding
-    var shares by rememberSaveable { mutableStateOf(existing?.let { Fmt.plain(it.shares) }.orEmpty()) }
-    var cost by rememberSaveable { mutableStateOf(existing?.let { Fmt.plain(it.avgCost) }.orEmpty()) }
-    val sharesValue = Fmt.parse(shares)?.takeIf { it > 0.0 }
-    val costValue = Fmt.parse(cost)?.takeIf { it > 0.0 }
+    val localeTag = rememberSaveable(d.symbol) { Locale.getDefault().toLanguageTag() }
+    val locale = Locale.forLanguageTag(localeTag)
+    val initialShares = rememberSaveable(d.symbol) {
+        existing?.let { Fmt.plainDecimal(it.quantityExact ?: it.shares.toBigDecimal(), locale) }.orEmpty()
+    }
+    val initialCost = rememberSaveable(d.symbol) {
+        existing?.let { Fmt.plainDecimal(it.costInQuoteUnits(q.currency), locale) }.orEmpty()
+    }
+    var shares by rememberSaveable(d.symbol) { mutableStateOf(initialShares) }
+    var cost by rememberSaveable(d.symbol) { mutableStateOf(initialCost) }
+    val sharesValue = Fmt.parseDecimal(shares, locale)?.takeIf { it.signum() > 0 && it.toDouble().isFinite() }
+    val costValue = Fmt.parseDecimal(cost, locale)?.takeIf { it.signum() >= 0 && it.toDouble().isFinite() }
     val unit = Currencies.unit(q.currency)
 
     Sheet(onDismiss) {
@@ -82,7 +91,7 @@ fun HoldingSheet(d: DetailUi, q: Quote, onSave: (Holding?) -> Unit, onDismiss: (
         )
         if (sharesValue != null) {
             Text(
-                stringResource(R.string.position_value_now, Fmt.money(sharesValue * q.price * unit.factor, unit.major)),
+                stringResource(R.string.position_value_now, Fmt.money(sharesValue.toDouble() * q.price * unit.factor, unit.major)),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
@@ -95,7 +104,17 @@ fun HoldingSheet(d: DetailUi, q: Quote, onSave: (Holding?) -> Unit, onDismiss: (
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
                 TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                 Button(
-                    onClick = { onSave(Holding(sharesValue!!, costValue!!)) },
+                    onClick = {
+                        val quantity = sharesValue!!
+                        val averageCost = costValue!!
+                        val originalQuantity = Fmt.parseDecimal(initialShares, locale)
+                        val originalCost = Fmt.parseDecimal(initialCost, locale)
+                        if (originalQuantity?.compareTo(quantity) == 0 && originalCost?.compareTo(averageCost) == 0) {
+                            onDismiss()
+                        } else {
+                            onSave(HoldingInput(quantity, averageCost, q.currency))
+                        }
+                    },
                     enabled = sharesValue != null && costValue != null,
                     modifier = Modifier.padding(start = 8.dp),
                 ) { Text(stringResource(R.string.save)) }

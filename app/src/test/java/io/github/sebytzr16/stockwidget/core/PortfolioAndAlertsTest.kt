@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,7 +24,7 @@ class PortfolioAndAlertsTest {
     fun penceHoldingsAreValuedInPounds() {
         val p = Portfolio.position(Holding(100.0, 60.0), vod)
         assertEquals("GBP", p.currency)
-        assertEquals(70.42, p.value, 1e-9)
+        assertEquals(70.42, p.value!!, 1e-9)
         assertEquals(60.0, p.cost, 1e-9)
     }
 
@@ -36,7 +37,7 @@ class PortfolioAndAlertsTest {
         val expected = 2274.8 * 0.92 + 70.42 * 1.19 + 2107.2
         assertEquals(expected, s.value, 1e-6)
         val day = 27.9 * 0.92 + 0.84 * 1.19 - 28.2
-        assertEquals(day, s.dayChange, 1e-6)
+        assertEquals(day, s.dayChange!!, 1e-6)
         assertTrue(s.complete)
         assertEquals(setOf("USD", "GBP"), Portfolio.neededCurrencies(holdings, quotes, "EUR"))
     }
@@ -59,6 +60,21 @@ class PortfolioAndAlertsTest {
         assertEquals(listOf(1L), hits.map { it.alert.id })
         assertFalse(updated[0].enabled)
         assertTrue(updated[1].enabled && updated[2].enabled)
+    }
+
+    @Test
+    fun missingPriceOrPreviousCloseLeavesDerivedValuesUnavailable() {
+        val unknownPrice = Quote("AAPL", previousClose = 10.0)
+        assertNull(Portfolio.position(holdings.getValue("AAPL"), unknownPrice).value)
+        assertNull(unknownPrice.changePercent)
+
+        val sparse = aapl.copy(previousClose = null)
+        val fresh = mapOf("AAPL" to sparse)
+        val summary = Portfolio.summarize(holdings.filterKeys { it == "AAPL" }, fresh, emptyMap(), "USD")!!
+        assertNull(summary.dayChange)
+        assertNull(summary.dayChangePercent)
+        val move = PriceAlert(8, "AAPL", AlertKind.MOVE, 0.0)
+        assertTrue(AlertRules.evaluate(listOf(move), fresh).first.isEmpty())
     }
 
     @Test

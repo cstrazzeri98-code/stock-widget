@@ -5,6 +5,7 @@ import android.text.format.DateUtils
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Currencies
+import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.Indices
@@ -17,6 +18,7 @@ import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.quoteDataStatus
 
 data class StockRow(
     val symbol: String,
@@ -32,6 +34,7 @@ data class StockRow(
     val extChange: String?,
     val extUp: Boolean,
     val holding: String?,
+    val positionWarning: String?,
     val spark: List<Double>,
 )
 
@@ -49,6 +52,7 @@ data class PortfolioUi(
     val gainUp: Boolean,
     val series: List<Double>,
     val partial: Boolean,
+    val warning: String?,
 )
 
 data class HomeUi(
@@ -57,10 +61,11 @@ data class HomeUi(
     val editRows: List<EditItem> = emptyList(),
     val indices: List<IndexChip> = emptyList(),
     val portfolio: PortfolioUi? = null,
+    val portfolioWarning: String? = null,
     val status: String? = null,
     val statusPhase: MarketPhase? = null,
     val updated: String? = null,
-    val offline: Boolean = false,
+    val lastError: String? = null,
     val refreshing: Boolean = false,
     val sort: SortMode = SortMode.CUSTOM,
 )
@@ -94,10 +99,12 @@ data class DetailUi(
     val extUp: Boolean,
     val status: String?,
     val statusPhase: MarketPhase?,
+    val dataStatus: DataStatus,
     val stats: List<StatGroup>,
     val canHold: Boolean,
     val holding: Holding?,
     val position: PositionUi?,
+    val positionWarning: String?,
     val unitLabel: String,
     val alerts: List<AlertUi>,
     val note: String,
@@ -106,7 +113,10 @@ data class DetailUi(
 /** Builds display models from the repository's state. Pure formatting; no I/O. */
 object Ui {
 
-    private const val DASH = "—"
+    private fun positionWarning(context: Context, holdings: Collection<Holding>): String? = buildList {
+        if (holdings.any { it.containsEstimates }) add(context.getString(R.string.position_estimated))
+        if (holdings.any { it.hasInconsistency }) add(context.getString(R.string.position_needs_review))
+    }.joinToString(" · ").ifEmpty { null }
 
     /** The list in the order the user chose to sort it, pinned stocks first. */
     fun sorted(u: UserData, m: MarketData): List<WatchItem> {
@@ -120,9 +130,9 @@ object Ui {
             SortMode.VALUE -> ordered.sortedByDescending { item ->
                 val q = m.quotes[item.symbol]
                 val h = u.holdings[item.symbol]
-                if (q == null || h == null) -1.0 else {
+                if (q == null || !q.hasPrice || h == null) -1.0 else {
                     val p = Portfolio.position(h, q)
-                    p.value * (Portfolio.rate(m.fx, p.currency, home) ?: 0.0)
+                    (p.value ?: 0.0) * (Portfolio.rate(m.fx, p.currency, home) ?: 0.0)
                 }
             }
         }.let { list -> list.filter { it.pinned } + list.filterNot { it.pinned } }
@@ -144,16 +154,18 @@ object Ui {
             )
         }
         val summary = Portfolio.summarize(u.holdings, m.quotes, m.fx, settings.homeCurrency)
+        val portfolioWarning = positionWarning(context, u.holdings.values)
         val portfolio = summary?.let {
             PortfolioUi(
                 currency = it.currency,
                 total = Fmt.money(it.value, it.currency),
-                day = Fmt.money(it.dayChange, it.currency, signed = true) + " (" + Fmt.percent(it.dayChangePercent) + ")",
-                dayUp = it.dayChange >= 0.0,
+                day = Fmt.amountAndPercent(Fmt.money(it.dayChange, it.currency, signed = true), it.dayChangePercent),
+                dayUp = it.dayChange?.let { change -> change >= 0.0 } ?: true,
                 gain = Fmt.money(it.gain, it.currency, signed = true) + " (" + Fmt.percent(it.gainPercent) + ")",
                 gainUp = it.gain >= 0.0,
                 series = it.series,
                 partial = !it.complete,
+                warning = portfolioWarning,
             )
         }
         val primary = primaryQuote(u.items, m)
@@ -163,10 +175,11 @@ object Ui {
             editRows = editRows,
             indices = indices,
             portfolio = portfolio,
+            portfolioWarning = portfolioWarning,
             status = primary?.let { q -> status?.let { statusText(context, q, it.phase, it.until, now, withExchange = true) } },
             statusPhase = status?.phase,
             updated = if (m.lastSuccess > 0L) time(context, m.lastSuccess) else null,
-            offline = m.lastError != null,
+            lastError = m.lastError,
             refreshing = refreshing,
             sort = settings.sort,
         )
@@ -177,16 +190,16 @@ object Ui {
         val q = m.quotes[symbol]?.takeIf { it.hasPrice }
         val status = q?.let { MarketHours.status(it, now) }
         val holding = u.holdings[symbol]
-        val position = if (q != null && holding != null) {
+        val position = if (q != null && holding != null && holding.shares > 0.0) {
             val p = Portfolio.position(holding, q)
             PositionUi(
                 holding = quantity(context, q, holding.shares),
-                avgCost = Fmt.price(holding.avgCost, q.currency, q.priceHint),
+                avgCost = Fmt.price(holding.costInQuoteUnits(q.currency).toDouble(), q.currency, q.priceHint),
                 value = Fmt.money(p.value, p.currency),
-                day = Fmt.money(p.dayChange, p.currency, signed = true) + " (" + Fmt.percent(q.changePercent) + ")",
-                dayUp = p.dayChange >= 0.0,
+                day = Fmt.amountAndPercent(Fmt.money(p.dayChange, p.currency, signed = true), q.changePercent),
+                dayUp = q.isUp,
                 total = Fmt.money(p.gain, p.currency, signed = true) + " (" + Fmt.percent(p.gainPercent) + ")",
-                totalUp = p.gain >= 0.0,
+                totalUp = p.gain?.let { it >= 0.0 } ?: true,
             )
         } else null
         val ext = q?.let { ext(context, it, now, u.settings.extendedHours, detailed = true) }
@@ -206,10 +219,12 @@ object Ui {
             extUp = ext?.second ?: true,
             status = if (q != null && status != null) statusText(context, q, status.phase, status.until, now, withExchange = false) else null,
             statusPhase = status?.phase,
+            dataStatus = quoteDataStatus(q, now, u.settings.refreshMinutes),
             stats = stats(context, q),
             canHold = !(q?.isIndex ?: symbol.startsWith("^")) && q?.isCurrency != true,
             holding = holding,
             position = position,
+            positionWarning = positionWarning(context, listOfNotNull(holding)),
             unitLabel = q?.let { unitName(context, it, 2.0) } ?: context.getString(R.string.unit_shares),
             alerts = u.alerts.filter { it.symbol == symbol }.map { a ->
                 AlertUi(
@@ -233,9 +248,6 @@ object Ui {
         )
     }
 
-    fun changeText(q: Quote): String =
-        Fmt.signedPrice(q.change, q.currency, Fmt.priceDecimals(q.price, q.priceHint)) + " (" + Fmt.percent(q.changePercent) + ")"
-
     /** "10 shares", "0.05 BTC". */
     fun quantity(context: Context, q: Quote, shares: Double): String = Fmt.quantity(shares) + " " + unitName(context, q, shares)
 
@@ -256,16 +268,17 @@ object Ui {
             subtitle = subtitle,
             pinned = item.pinned,
             hasPrice = has,
-            price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else DASH,
-            change = if (has) changeText(q!!) else "",
+            price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,
+            change = if (has) Fmt.quoteChange(q!!) else Fmt.UNAVAILABLE,
             up = q?.isUp ?: true,
             extLabel = ext?.let { context.getString(if (isPre(q!!)) R.string.pre_market else R.string.after_hours) },
             extChange = ext?.first,
             extUp = ext?.second ?: true,
-            holding = if (has && holding != null) {
+            holding = if (has && holding != null && holding.shares > 0.0) {
                 val p = Portfolio.position(holding, q!!)
                 quantity(context, q, holding.shares) + " · " + Fmt.money(p.value, p.currency)
             } else null,
+            positionWarning = positionWarning(context, listOfNotNull(holding)),
             spark = q?.intraday?.map { it.price }.orEmpty(),
         )
     }
@@ -279,7 +292,7 @@ object Ui {
         if (!enabled || q.extTime <= q.marketTime || now - q.extTime > 16 * 3_600_000L) return null
         if (MarketHours.status(q, now).phase == MarketPhase.OPEN) return null
         val delta = price - q.price
-        val pct = if (q.price > 0.0) delta / q.price * 100.0 else 0.0
+        val pct = delta / q.price * 100.0
         val text = if (detailed) {
             context.getString(
                 if (isPre(q)) R.string.ext_pre_detail else R.string.ext_after_detail,
@@ -347,29 +360,27 @@ object Ui {
         val trading = mutableListOf<StatUi>()
         val listing = mutableListOf<StatUi>()
         if (q != null) {
-            if (q.previousClose > 0.0) {
-                val decimals = Fmt.priceDecimals(q.price, q.priceHint)
-                today += stat(R.string.day_change, Fmt.signedPrice(q.change, q.currency, decimals) + " (" + Fmt.percent(q.changePercent) + ")", q.isUp)
-            }
-            if (q.dayLow > 0.0 && q.dayHigh >= q.dayLow) {
+            today += stat(R.string.day_change, Fmt.quoteChange(q), q.change?.let { q.isUp })
+            if (q.dayLow != null && q.dayLow > 0.0 && q.dayHigh != null && q.dayHigh >= q.dayLow) {
                 today += stat(R.string.day_swing, Fmt.percent((q.dayHigh - q.dayLow) / q.dayLow * 100.0, signed = false))
             }
-            if (q.yearHigh > 0.0) year += stat(R.string.stat_from_high, Fmt.percent((q.price - q.yearHigh) / q.yearHigh * 100.0), q.price >= q.yearHigh)
-            if (q.yearLow > 0.0) year += stat(R.string.stat_from_low, Fmt.percent((q.price - q.yearLow) / q.yearLow * 100.0), q.price >= q.yearLow)
-            if (q.volume > 0L) {
-                trading += stat(R.string.volume, Fmt.compact(q.volume))
-                val unit = Currencies.unit(q.currency)
-                // Crypto volume is already quoted in money, so only listings get a value traded.
-                if (unit.major.isNotBlank() && !q.isCrypto) {
-                    val traded = Fmt.compact((q.price * q.volume * unit.factor).toLong())
-                    trading += stat(R.string.value_traded, Currencies.symbol(unit.major)?.let { it + traded } ?: "$traded ${unit.major}")
+            if (q.yearHigh != null && q.yearHigh > 0.0) year += stat(R.string.stat_from_high, Fmt.percent((q.price - q.yearHigh) / q.yearHigh * 100.0), q.price >= q.yearHigh)
+            if (q.yearLow != null && q.yearLow > 0.0) year += stat(R.string.stat_from_low, Fmt.percent((q.price - q.yearLow) / q.yearLow * 100.0), q.price >= q.yearLow)
+            trading += stat(R.string.volume, Fmt.compact(q.volume))
+            val unit = Currencies.unit(q.currency)
+            // Crypto volume is already quoted in money, so only listings get a value traded.
+            if (unit.major.isNotBlank() && !q.isCrypto) {
+                val traded = Fmt.available(q.volume) {
+                    val amount = Fmt.compact((q.price * it * unit.factor).toLong())
+                    Currencies.symbol(unit.major)?.let { it + amount } ?: "$amount ${unit.major}"
                 }
+                trading += stat(R.string.value_traded, traded)
             }
             q.regular?.takeIf { it.end > it.start && it.end - it.start < 86_400_000L }?.let {
                 trading += stat(R.string.trading_hours, DateUtils.formatDateRange(context, it.start, it.end, DateUtils.FORMAT_SHOW_TIME))
             }
             if (q.marketTime > 0L) trading += stat(R.string.last_trade, time(context, q.marketTime))
-            listing += stat(R.string.exchange, q.exchange.ifBlank { DASH })
+            listing += stat(R.string.exchange, q.exchange.ifBlank { Fmt.UNAVAILABLE })
             if (q.currency.isNotBlank()) listing += stat(R.string.currency, Currencies.unit(q.currency).major)
             typeLabel(q.type)?.let { listing += stat(R.string.asset_type, context.getString(it)) }
         }
@@ -393,13 +404,13 @@ object Ui {
     }
 
     private fun priceOrDash(q: Quote?, value: Double?): String =
-        if (q == null || value == null || value <= 0.0) DASH else Fmt.price(value, q.currency, q.priceHint)
+        Fmt.price(value, q?.currency.orEmpty(), q?.priceHint ?: -1)
 
     private fun price(q: Quote?, value: Double): String =
         if (q == null) Fmt.number(value, 2) else Fmt.price(value, q.currency, q.priceHint)
 
     private fun valueIn(m: MarketData, symbol: String, home: String): Double {
-        val q = m.quotes[symbol] ?: return -1.0
+        val q = m.quotes[symbol]?.takeIf { it.hasPrice } ?: return -1.0
         val unit = Currencies.unit(q.currency)
         return q.price * unit.factor * (Portfolio.rate(m.fx, unit.major, home) ?: 1.0)
     }

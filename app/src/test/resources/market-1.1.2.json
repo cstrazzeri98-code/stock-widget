@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "quotes": {
+    "TEST": {"n":"Test stock","p":12.5,"pc":0.0,"o":0.0,"h":0.0,"l":0.0,"vol":0,"yh":0.0,"yl":0.0,
+      "cur":"USD","ex":"","type":"","hint":-1,"mt":0,"ft":0,"gmt":0,"xt":0,"it":[],"ip":[]},
+    "FULL": {"n":"Full stock","p":13.0,"pc":12.0,"o":12.3,"h":13.9,"l":12.1,"vol":51,"yh":20.0,"yl":8.0,
+      "cur":"USD","ex":"NASDAQ","type":"EQUITY","hint":2,"mt":88,"ft":100,"gmt":-14400,"xt":0,"it":[88],"ip":[13.0]},
+    "BAD_PRICE": {"p":"garbage"},
+    "BAD_SERIES": {"p":12.5,"it":[88],"ip":["NaN"]},
+    "BAD_SHAPE": false
+  },
+  "fx": {"USDEUR": 0.92},
+  "ok": 100,
+  "try": 101
+}

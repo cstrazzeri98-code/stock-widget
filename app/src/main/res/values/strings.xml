@@ -191,7 +191,7 @@
     <string name="undo">Undo</string>
     <string name="msg_alert_created">Alert set for %1$s</string>
     <string name="msg_copied">Copied</string>
-    <string name="msg_offline">You\'re offline. Showing the last prices.</string>
+    <string name="msg_refresh_failed">%1$s Showing the last prices.</string>
     <string name="msg_notifications_denied">Notifications are off, so alerts can\'t reach you. You can allow them in Settings.</string>
 
     <!-- Settings -->
@@ -286,4 +286,18 @@
     <string name="widget_sample_portfolio_value" translatable="false">$12,480.20</string>
     <string name="widget_sample_portfolio_day" translatable="false" formatted="false">+$151.06 (+1.22%)</string>
     <string name="widget_sample_portfolio_total" translatable="false" formatted="false">+$2,310.75 (+22.72%)</string>
+    <string name="quote_stale">Stale quote</string>
+    <string name="msg_user_recovered">Saved unreadable settings as %1$s. The app is using defaults.</string>
+    <string name="msg_user_unavailable">Could not load settings. Restart the app to try loading them again.</string>
+    <string name="msg_user_save_failed">Could not save settings. Check available storage and try again.</string>
+    <string name="msg_ledger_recovered_from_backup">Restored opening balances from the legacy backup. Review your holdings. The unreadable ledger was saved as %1$s.</string>
+    <string name="msg_ledger_recovered">The unreadable ledger was saved as %1$s. Review your holdings and re-enter any missing transactions.</string>
+    <string name="msg_ledger_unavailable">Could not open the ledger for editing. Check available storage and restart the app if the problem continues.</string>
+    <string name="msg_ledger_read_only">This ledger requires a newer app version to edit.</string>
+    <string name="msg_ledger_rows_preserved">Some ledger records could not be read and were kept in the file. Review your holdings.</string>
+    <string name="msg_holding_save_failed">Could not write the ledger. Check available storage and try again.</string>
+    <string name="msg_holding_currency_mismatch">The quote currency differs from the ledger currency. Check the symbol before editing.</string>
+    <string name="msg_holding_invalid">Enter a valid share count and average cost.</string>
+    <string name="position_estimated">Estimated</string>
+    <string name="position_needs_review">Check ledger</string>
 </resources>

@@ -13,6 +13,7 @@ object Indices {
         Info("^DJI", "Dow Jones Industrial Average", "Dow", listOf("dow", "dji", "jones", "industrial")),
         Info("^RUT", "Russell 2000", "Russell 2000", listOf("russell", "rut", "2000")),
         Info("^VIX", "CBOE Volatility Index", "VIX", listOf("vix", "volatility")),
+        Info("^GSPTSE", "S&P/TSX Composite", "TSX", listOf("tsx", "toronto", "canada", "s&p/tsx", "gsptse")),
         Info("^FTSE", "FTSE 100", "FTSE 100", listOf("ftse", "footsie", "uk 100")),
         Info("^GDAXI", "DAX", "DAX", listOf("dax", "german")),
         Info("^FCHI", "CAC 40", "CAC 40", listOf("cac", "cac 40", "french")),
@@ -21,10 +22,23 @@ object Indices {
         Info("^IBEX", "IBEX 35", "IBEX 35", listOf("ibex", "spain", "madrid")),
         Info("^N225", "Nikkei 225", "Nikkei", listOf("nikkei", "n225", "japan")),
         Info("^HSI", "Hang Seng", "Hang Seng", listOf("hang seng", "hsi", "hong kong")),
+        Info("000001.SS", "Shanghai Composite", "Shanghai", listOf("shanghai", "sse", "china", "000001")),
+        Info("^BSESN", "BSE Sensex", "Sensex", listOf("sensex", "bse", "india", "bombay")),
+        Info("^NSEI", "Nifty 50", "Nifty 50", listOf("nifty", "nse", "india", "nifty 50")),
+        Info("^AXJO", "S&P/ASX 200", "ASX 200", listOf("asx", "australia", "asx 200", "axjo")),
         Info("BTC-USD", "Bitcoin", "Bitcoin", listOf("btc", "bitcoin")),
     )
 
     fun short(symbol: String): String? = POPULAR.firstOrNull { it.symbol == symbol }?.short
+
+    /**
+     * True when [symbol] is an index in this catalog, with or without a leading caret:
+     * "000001.SS" is a Shanghai index too. Bitcoin is a quote, not an index.
+     */
+    fun isCatalogIndex(symbol: String): Boolean {
+        val s = symbol.uppercase(Locale.ROOT)
+        return s != "BTC-USD" && POPULAR.any { it.symbol == s }
+    }
 
     /**
      * Indices whose name, ticker or keyword starts with the query, so "S&P 500" reliably

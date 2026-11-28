@@ -87,6 +87,9 @@ class WidgetSetupActivity : ComponentActivity() {
             finish()
             return
         }
+        // A config migrated from pre-config data learns its kind from the provider that opened
+        // this screen; saving also creates a config for a widget placed by an older build.
+        repository.adoptWidgetKind(widgetId, kind.configKind)
         val initial = repository.user.value.widgets[widgetId].orEmpty()
         val initialTheme = repository.user.value.widgetThemes[widgetId] ?: WidgetTheme.SYSTEM
         setContent {
@@ -98,7 +101,7 @@ class WidgetSetupActivity : ComponentActivity() {
                     initial = initial,
                     initialTheme = initialTheme,
                     onDone = { symbols, theme ->
-                        repository.setWidget(widgetId, symbols, theme)
+                        repository.setWidget(widgetId, symbols, theme, kind.configKind)
                         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
                         finish()
                     },

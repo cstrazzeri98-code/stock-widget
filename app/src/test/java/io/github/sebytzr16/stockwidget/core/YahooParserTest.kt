@@ -47,16 +47,52 @@ class YahooParserTest {
         assertNotNull(q)
         q!!
         assertEquals(227.48, q.price, 1e-9)
-        assertEquals(224.69, q.previousClose, 1e-9)
-        assertEquals(225.1, q.open, 1e-9) // first regular bar, not the pre-market one
-        assertEquals(2.79, q.change, 1e-9)
+        assertEquals(224.69, q.previousClose!!, 1e-9)
+        assertEquals(225.1, q.open!!, 1e-9) // first regular bar, not the pre-market one
+        assertEquals(2.79, q.change!!, 1e-9)
         assertEquals("NASDAQ", q.exchange)
         assertEquals("Apple Inc.", q.name)
         assertEquals(3, q.intraday.size) // regular bars only, null close skipped
         assertEquals(228.1, q.extPrice!!, 1e-9) // latest after-hours bar
         assertEquals((regEnd + 600) * 1000, q.extTime)
         assertEquals(regStart * 1000, q.regular!!.start)
-        assertEquals(48_200_000L, q.volume)
+        assertEquals(48_200_000L, q.volume!!)
+    }
+
+    @Test
+    fun missingZeroAndNonFiniteFieldsAreUnavailable() {
+        val json = """{"chart":{"result":[{"meta":{"regularMarketPrice":100,"regularMarketTime":123,
+            "regularMarketOpen":0,"previousClose":"NaN","chartPreviousClose":0,"regularMarketDayHigh":"Infinity",
+            "fiftyTwoWeekHigh":0},
+            "timestamp":[123],"indicators":{"quote":[{"close":[100]}]}}]}}"""
+        val quote = YahooParser.toQuote(YahooParser.parseChart(json), "TEST", null, now = 125_000L)!!
+        assertEquals(100.0, quote.price, 0.0)
+        assertEquals(123_000L, quote.marketTime)
+        assertEquals(125_000L, quote.fetchedAt)
+        assertNull(quote.open)
+        assertNull(quote.previousClose)
+        assertNull(quote.dayHigh)
+        assertNull(quote.dayLow)
+        assertNull(quote.yearHigh)
+        assertNull(quote.yearLow)
+        assertNull(quote.volume)
+        assertNull(quote.change)
+        assertNull(quote.changePercent)
+        assertEquals(Fmt.UNAVAILABLE, Fmt.quoteChange(quote))
+    }
+
+    @Test
+    fun explicitlyReportedZeroVolumeIsKnownForNonIndices() {
+        fun chart(symbol: String, type: String) = YahooParser.parseChart(
+            """{"chart":{"result":[{"meta":{"symbol":"$symbol","instrumentType":"$type",
+                "regularMarketPrice":100,"regularMarketVolume":0}}]}}"""
+        )
+        val stock = YahooParser.toQuote(chart("AAPL", "EQUITY"), "AAPL", null, now = 1L)!!
+        assertEquals(0L, stock.volume!!)
+        assertEquals("0", Fmt.compact(stock.volume))
+        assertNull(chart("^GSPC", "").volume)
+        assertNull(chart("INDEX", "INDEX").volume)
+        assertNull(YahooParser.toQuote(chart("", ""), "^GSPC", null, now = 1L)!!.volume)
     }
 
     @Test
@@ -79,9 +115,20 @@ class YahooParserTest {
         val json = """{"chart":{"result":[{"meta":{"symbol":"AAPL","regularMarketPrice":221.5}}],"error":null}}"""
         val q = YahooParser.toQuote(YahooParser.parseChart(json), "AAPL", null, 1L, previous)!!
         assertEquals(221.5, q.price, 1e-9)
-        assertEquals(219.0, q.previousClose, 1e-9)
-        assertEquals(237.0, q.yearHigh, 1e-9)
+        assertEquals(219.0, q.previousClose!!, 1e-9)
+        assertEquals(237.0, q.yearHigh!!, 1e-9)
         assertEquals("USD", q.currency)
+    }
+
+    @Test
+    fun previousCloseAndOpenFromAnOlderSessionAreUnavailable() {
+        val previous = Quote("AAPL", price = 220.0, previousClose = 219.0, open = 218.0, marketTime = regStart * 1000)
+        val chart = YahooParser.Chart(price = 222.0, marketTime = (regStart + 86_400) * 1000)
+        val quote = YahooParser.toQuote(chart, "AAPL", null, chart.marketTime, previous)!!
+        assertNull(quote.previousClose)
+        assertNull(quote.open)
+        assertNull(quote.change)
+        assertNull(YahooParser.toQuote(YahooParser.Chart(), "AAPL", null, chart.marketTime, previous))
     }
 
     @Test
@@ -89,7 +136,7 @@ class YahooParserTest {
         val json = """{"chart":{"result":[{"meta":{"symbol":"AAPL","regularMarketPrice":227.48,"chartPreviousClose":190.0},
             "timestamp":[1,2,3],"indicators":{"quote":[{"close":[191.0,null,227.48]}]}}],"error":null}}"""
         val series = YahooParser.toRangeSeries(YahooParser.parseChart(json))!!
-        assertEquals(190.0, series.reference, 1e-9)
+        assertEquals(190.0, series.reference!!, 1e-9)
         assertEquals(2, series.points.size)
     }
 
@@ -129,7 +176,7 @@ class YahooParserTest {
         """.trimIndent()
         val q = YahooParser.toQuote(YahooParser.parseChart(json), "AAPL", null, now = 1L)!!
         assertEquals(listOf(225.4, 225.9, 227.48), q.intraday.map { it.price })
-        assertEquals(225.0, q.open, 1e-9)
+        assertEquals(225.0, q.open!!, 1e-9)
     }
 
     @Test
@@ -145,7 +192,7 @@ class YahooParserTest {
         val previous = Quote("AAPL", price = 227.48, open = 225.1, intraday = cached)
         val q = YahooParser.toQuote(YahooParser.parseChart(json), "AAPL", null, 1L, previous)!!
         assertEquals(cached, q.intraday)
-        assertEquals(225.1, q.open, 1e-9)
+        assertEquals(225.1, q.open!!, 1e-9)
         assertEquals(228.2, q.extPrice!!, 1e-9)
     }
 

@@ -6,7 +6,6 @@ import io.github.sebytzr16.stockwidget.core.AlertRules
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.FileStore
-import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.MarketHours
@@ -16,17 +15,30 @@ import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
-import io.github.sebytzr16.stockwidget.core.Series
 import io.github.sebytzr16.stockwidget.core.Settings
+import io.github.sebytzr16.stockwidget.core.StorageNotice
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.WidgetTheme
-import io.github.sebytzr16.stockwidget.core.YahooClient
-import io.github.sebytzr16.stockwidget.core.YahooParser
-import io.github.sebytzr16.stockwidget.system.Notifier
-import io.github.sebytzr16.stockwidget.system.Shortcuts
-import io.github.sebytzr16.stockwidget.widget.WidgetUpdater
-import io.github.sebytzr16.stockwidget.work.RefreshWorker
+import io.github.sebytzr16.stockwidget.core.ledger.HoldingCurrencyMismatch
+import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
+import io.github.sebytzr16.stockwidget.core.ledger.Ledger
+import io.github.sebytzr16.stockwidget.core.ledger.RawLedgerRows
+import io.github.sebytzr16.stockwidget.core.ledger.adjustPosition
+import io.github.sebytzr16.stockwidget.core.ledger.displayHoldings
+import io.github.sebytzr16.stockwidget.core.provider.MarketDataProvider
+import io.github.sebytzr16.stockwidget.core.provider.ProviderError
+import io.github.sebytzr16.stockwidget.core.provider.ProviderResult
+import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
+import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
+import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
+import io.github.sebytzr16.stockwidget.core.widget.remapWidgetConfigs
+import io.github.sebytzr16.stockwidget.core.widget.removeWidgetConfigs
+import io.github.sebytzr16.stockwidget.core.widget.withResolvedWidgetKind
+import io.github.sebytzr16.stockwidget.core.widget.withWidgetConfig
+import io.github.sebytzr16.stockwidget.core.widget.withWidgetSetup
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +48,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -48,42 +61,58 @@ import java.util.Currency
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
-/** What a stock removal took away, so Undo can put it all back. */
-data class RemovedStock(val item: WatchItem, val index: Int, val holding: Holding?, val alerts: List<PriceAlert>, val note: String?)
-
-data class RefreshResult(val ok: Int, val failed: Int, val skipped: Boolean = false)
+enum class HoldingSaveResult { SAVED, LEDGER_UNAVAILABLE, LEDGER_READ_ONLY, CURRENCY_MISMATCH, INVALID_VALUES, WRITE_FAILED }
 
 /**
  * The app's single source of truth. User data and the last market data live in memory as
- * StateFlows backed by two small JSON files. Refreshes are serialized, throttled and run
+ * StateFlows backed by local JSON files. Refreshes are serialized, throttled and run
  * the symbol fetches in parallel; widgets and alerts update when new prices arrive.
  */
-class Repository(context: Context) {
+class Repository internal constructor(
+    private val store: FileStore,
+    private val provider: MarketDataProvider,
+    private val scope: CoroutineScope,
+    private val platform: RepositoryEffects,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) {
 
-    private val app = context.applicationContext
-    private val api = YahooClient()
-    private val store = FileStore(File(app.filesDir, "data"))
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val saveMutex = Mutex()
+    constructor(context: Context, provider: MarketDataProvider = YahooProvider()) : this(
+        FileStore(File(context.applicationContext.filesDir, "data")),
+        provider,
+        CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        AndroidRepositoryEffects(context.applicationContext),
+    )
+    private val saveLock = Any()
     private val refreshMutex = Mutex()
     private val widgetMutex = Mutex()
 
-    private val _user = MutableStateFlow(store.loadUser())
     private val _market = MutableStateFlow(store.loadMarket())
+    private val userLoad = store.loadUserState()
+    private val ledgerLoad = store.loadLedger(_market.value)
+    @Volatile private var ledger = ledgerLoad.ledger
+    private val _user = MutableStateFlow(userLoad.user.copy(
+        holdings = ledgerLoad.ledger?.takeIf { it.canDeriveHoldings() }?.displayHoldings()
+            ?: ledgerLoad.legacyHoldings
+            ?: userLoad.user.holdings.takeIf { ledgerLoad.ledger != null || ledgerLoad.canUseLegacyHoldings }.orEmpty(),
+    ))
     private val _refreshing = MutableStateFlow(false)
+    private val _storageNotices = MutableStateFlow(listOfNotNull(userLoad.notice) + ledgerLoad.notices)
 
     val user: StateFlow<UserData> = _user.asStateFlow()
     val market: StateFlow<MarketData> = _market.asStateFlow()
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
     val settings: Settings get() = _user.value.settings
+    val storageNotices = _storageNotices.asStateFlow()
 
     private val rangeCache = ConcurrentHashMap<String, Pair<Long, RangeSeries>>()
     private val newsCache = ConcurrentHashMap<String, Pair<Long, List<NewsItem>>>()
 
     init {
         if (settings.homeCurrency.isBlank()) {
-            update(EFFECT_NONE) { it.copy(settings = it.settings.copy(homeCurrency = deviceCurrency())) }
+            val home = deviceCurrency()
+            _user.updateAndGet { it.copy(settings = it.settings.copy(homeCurrency = home)) }
         }
+        if (_user.value != userLoad.user || userLoad.notice != null) saveUser()
     }
 
     // ---- Watchlist & user data ---------------------------------------------------------
@@ -97,38 +126,18 @@ class Repository(context: Context) {
     }
 
     fun remove(symbol: String): RemovedStock? {
-        val u = _user.value
-        val index = u.items.indexOfFirst { it.symbol == symbol }
-        if (index < 0) return null
-        val removed = RemovedStock(
-            item = u.items[index],
-            index = index,
-            holding = u.holdings[symbol],
-            alerts = u.alerts.filter { it.symbol == symbol },
-            note = u.notes[symbol],
-        )
-        update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { cur ->
-            cur.copy(
-                items = cur.items.filterNot { it.symbol == symbol },
-                holdings = cur.holdings - symbol,
-                alerts = cur.alerts.filterNot { it.symbol == symbol },
-                notes = cur.notes - symbol,
-            )
+        if (!isTracked(symbol)) return null
+        var removed: RemovedStock? = null
+        update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { current ->
+            val removal = current.removeWatchItem(symbol)
+            removed = removal?.second
+            removal?.first ?: current
         }
         return removed
     }
 
     fun restore(r: RemovedStock) {
-        update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { cur ->
-            if (cur.items.any { it.symbol == r.item.symbol }) return@update cur
-            val items = cur.items.toMutableList().apply { add(r.index.coerceIn(0, size), r.item) }
-            cur.copy(
-                items = items,
-                holdings = if (r.holding != null) cur.holdings + (r.item.symbol to r.holding) else cur.holdings,
-                alerts = cur.alerts + r.alerts,
-                notes = if (r.note != null) cur.notes + (r.item.symbol to r.note) else cur.notes,
-            )
-        }
+        update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { it.restoreWatchItem(r) }
     }
 
     fun togglePin(symbol: String) = update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { cur ->
@@ -143,16 +152,45 @@ class Repository(context: Context) {
         cur.copy(items = ordered.filter { it.pinned } + ordered.filterNot { it.pinned })
     }
 
-    fun setHolding(symbol: String, holding: Holding?) {
-        val before = _user.value.settings.homeCurrency
-        update(EFFECT_WIDGETS) { cur ->
-            cur.copy(holdings = if (holding == null) cur.holdings - symbol else cur.holdings + (symbol to holding))
+    @Synchronized
+    fun setHolding(symbol: String, holding: HoldingInput?): HoldingSaveResult {
+        val market = _market.value
+        val current = ledger ?: store.loadLedger(market).let { loaded ->
+            loaded.notices.forEach(::reportStorageNotice)
+            val recovered = loaded.ledger ?: return HoldingSaveResult.LEDGER_UNAVAILABLE
+            ledger = recovered
+            if (recovered.canDeriveHoldings()) {
+                _user.updateAndGet { it.copy(holdings = recovered.displayHoldings()) }
+                saveUserNow()
+            }
+            recovered
         }
-        // A holding in a new currency needs its exchange rate for the portfolio total.
-        val needed = Portfolio.neededCurrencies(_user.value.holdings, _market.value.quotes, before)
-        if (needed.any { Portfolio.rate(_market.value.fx, it, before) == null }) {
+        if (current.isReadOnly) return HoldingSaveResult.LEDGER_READ_ONLY
+        if (!current.canDeriveHoldings()) return HoldingSaveResult.LEDGER_UNAVAILABLE
+        val updated = try {
+            current.adjustPosition(symbol, holding, System.currentTimeMillis())
+        } catch (_: HoldingCurrencyMismatch) {
+            return HoldingSaveResult.CURRENCY_MISMATCH
+        } catch (_: IllegalArgumentException) {
+            return HoldingSaveResult.INVALID_VALUES
+        }
+        if (updated == current) return HoldingSaveResult.SAVED
+        val holdings = updated.displayHoldings()
+        try {
+            store.saveLedger(updated)
+        } catch (_: IOException) {
+            return HoldingSaveResult.WRITE_FAILED
+        }
+        ledger = updated
+        val user = _user.updateAndGet { it.copy(holdings = holdings) }
+        saveUserNow()
+        updateWidgets()
+        val home = user.settings.homeCurrency
+        val needed = Portfolio.neededCurrencies(holdings, market.quotes, home)
+        if ((symbol in holdings && symbol !in market.quotes) || needed.any { Portfolio.rate(market.fx, it, home) == null }) {
             scope.launch { refresh(force = true) }
         }
+        return HoldingSaveResult.SAVED
     }
 
     fun addAlert(symbol: String, kind: AlertKind, value: Double) = update(EFFECT_NONE) { cur ->
@@ -170,36 +208,69 @@ class Repository(context: Context) {
         cur.copy(notes = if (note.isBlank()) cur.notes - symbol else cur.notes + (symbol to note.trim()))
     }
 
-    /** Saves a widget's picks and, when given, its theme. */
-    fun setWidget(widgetId: Int, symbols: List<String>, theme: WidgetTheme? = null) {
-        update(EFFECT_WIDGETS) {
-            it.copy(
-                widgets = if (symbols.isEmpty()) it.widgets - widgetId else it.widgets + (widgetId to symbols),
-                widgetThemes = if (theme == null) it.widgetThemes else it.widgetThemes + (widgetId to theme),
-            )
-        }
+    /**
+     * Saves a widget's picks and, when given, its theme. [kind] is the provider the launcher
+     * reports for the id, used to create the config of a widget that was placed before this
+     * build wrote configs (or restored from a backup). An id whose config was written by a
+     * newer app is left untouched.
+     */
+    fun setWidget(widgetId: Int, symbols: List<String>, theme: WidgetTheme? = null, kind: WidgetKind? = null) {
+        if (widgetId in _user.value.widgetConfigsRaw) return
+        update(EFFECT_WIDGETS) { it.withWidgetSetup(widgetId, kind, symbols, theme) }
         val missing = symbols.filter { it !in _market.value.quotes }.toSet()
         if (missing.isNotEmpty()) scope.launch { refresh(force = true, only = missing) }
     }
 
+    /** The versioned configuration of one placed widget, if this app version can read it. */
+    fun getWidgetConfig(id: Int): WidgetConfig? = _user.value.widgetConfigs[id]
+
+    /** Saves a full configuration; the legacy symbol/theme maps are kept in sync for downgrades. */
+    fun setWidgetConfig(config: WidgetConfig) {
+        if (config.appWidgetId in _user.value.widgetConfigsRaw) return
+        val symbols = (config.source as? WidgetSource.Symbols)?.symbols
+        update(EFFECT_WIDGETS) { it.withWidgetConfig(config) }
+        val missing = symbols.orEmpty().filter { it !in _market.value.quotes }.toSet()
+        if (missing.isNotEmpty()) scope.launch { refresh(force = true, only = missing) }
+    }
+
+    /**
+     * Gives a config migrated from pre-config data the kind of the widget being updated, so its
+     * preset fields and look are filled in. Runs once per legacy widget; nothing is written
+     * when the config already has a kind or is owned by a newer app.
+     */
+    fun adoptWidgetKind(id: Int, kind: WidgetKind) {
+        val current = _user.value.widgetConfigs[id] ?: return
+        if (current.kind != WidgetKind.LEGACY_UNKNOWN) return
+        if (id in _user.value.widgetConfigsRaw) return
+        update(EFFECT_NONE) { it.withResolvedWidgetKind(id, kind) }
+    }
+
     fun removeWidgets(ids: Collection<Int>) = update(EFFECT_NONE) {
-        it.copy(widgets = it.widgets - ids.toSet(), widgetThemes = it.widgetThemes - ids.toSet())
+        it.copy(
+            widgets = it.widgets - ids.toSet(),
+            widgetThemes = it.widgetThemes - ids.toSet(),
+            widgetConfigs = removeWidgetConfigs(it.widgetConfigs, ids),
+            widgetConfigsRaw = it.widgetConfigsRaw - ids.toSet(),
+        )
     }
 
     /** After a restore from backup, placed widgets come back under new ids. */
     fun remapWidgets(oldIds: IntArray, newIds: IntArray) = update(EFFECT_WIDGETS) { cur ->
         val moved = oldIds.indices.mapNotNull { i -> cur.widgets[oldIds[i]]?.let { symbols -> newIds.getOrNull(i)?.to(symbols) } }
         val themes = oldIds.indices.mapNotNull { i -> cur.widgetThemes[oldIds[i]]?.let { t -> newIds.getOrNull(i)?.to(t) } }
+        val raw = oldIds.indices.mapNotNull { i -> cur.widgetConfigsRaw[oldIds[i]]?.let { r -> newIds.getOrNull(i)?.to(r) } }
         cur.copy(
             widgets = cur.widgets - oldIds.toSet() + moved,
             widgetThemes = cur.widgetThemes - oldIds.toSet() + themes,
+            widgetConfigs = remapWidgetConfigs(cur.widgetConfigs, oldIds, newIds),
+            widgetConfigsRaw = cur.widgetConfigsRaw - oldIds.toSet() + raw,
         )
     }
 
     fun updateSettings(transform: (Settings) -> Settings) {
         val before = settings
         val after = update(EFFECT_WIDGETS) { it.copy(settings = transform(it.settings)) }.settings
-        if (before.refreshMinutes != after.refreshMinutes) RefreshWorker.schedule(app, after.refreshMinutes)
+        if (before.refreshMinutes != after.refreshMinutes) platform.scheduleRefresh(after.refreshMinutes)
         if (before.homeCurrency != after.homeCurrency || before.indices != after.indices) {
             scope.launch { refresh(force = true) }
         }
@@ -207,9 +278,11 @@ class Repository(context: Context) {
 
     // ---- Network ----------------------------------------------------------------------
 
-    /** Every symbol something on screen needs: the list, widget picks and the indices strip. */
+    /** Symbols needed for the watchlist, portfolio, enabled alerts, widgets and indices. */
     fun trackedSymbols(u: UserData = _user.value): Set<String> =
-        (u.items.map { it.symbol } + u.widgets.values.flatten() + u.settings.indices).toSet()
+        (u.items.map { it.symbol } + u.widgets.values.flatten() +
+            u.widgetConfigs.values.flatMap { (it.source as? WidgetSource.Symbols)?.symbols.orEmpty() } +
+            u.settings.indices + u.holdings.keys + u.alerts.filter { it.enabled }.map { it.symbol }).toSet()
 
     /**
      * Fetches fresh quotes. A non-forced refresh is skipped when the last attempt was under a
@@ -232,22 +305,22 @@ class Repository(context: Context) {
             val gate = Semaphore(MAX_PARALLEL)
             val fetched = coroutineScope {
                 symbols.map { s ->
-                    async { gate.withPermit { fetchQuote(s, u.items.firstOrNull { it.symbol == s }?.name, before.quotes[s], now) } }
+                    async {
+                        gate.withPermit {
+                            s to provider.quote(s, u.items.firstOrNull { it.symbol == s }?.name, before.quotes[s])
+                        }
+                    }
                 }.awaitAll()
             }
             val quotes = before.quotes.toMutableMap()
             val fresh = LinkedHashMap<String, Quote>()
-            var failed = 0
-            var error: String? = null
-            for ((s, q, problem) in fetched) {
-                if (q != null) {
-                    quotes[s] = q
-                    fresh[s] = q
-                } else {
-                    failed++
-                    error = problem
+            for ((symbol, result) in fetched) {
+                if (result is ProviderResult.Success) {
+                    quotes[symbol] = result.value
+                    fresh[symbol] = result.value
                 }
             }
+            val refresh = RefreshResult.from(fetched.map { it.second })
 
             val fx = before.fx.toMutableMap()
             val home = u.settings.homeCurrency
@@ -255,10 +328,14 @@ class Repository(context: Context) {
             if (pairs.isNotEmpty() && fresh.isNotEmpty()) {
                 val rates = coroutineScope {
                     pairs.map { c ->
-                        async { gate.withPermit { c to runCatching { api.chart(Portfolio.fxSymbol(c, home), "1d", "1d", false).price }.getOrNull() } }
+                        async { gate.withPermit { c to provider.quote(Portfolio.fxSymbol(c, home)) } }
                     }.awaitAll()
                 }
-                for ((c, rate) in rates) if (rate != null && rate > 0.0) fx[c + home] = rate
+                for ((currency, result) in rates) {
+                    if (result is ProviderResult.Success && result.value.hasPrice) {
+                        fx[currency + home] = result.value.price
+                    }
+                }
             }
 
             val keep = trackedSymbols(_user.value)
@@ -267,35 +344,18 @@ class Repository(context: Context) {
                 fx = fx,
                 lastSuccess = if (only == null && fresh.isNotEmpty()) now else before.lastSuccess,
                 lastAttempt = if (only == null) now else before.lastAttempt,
-                lastError = if (only == null && fresh.isEmpty() && failed > 0) error ?: "Network error" else before.lastError.takeIf { only != null },
+                lastError = refresh.marketError(before.lastError, targeted = only != null),
             )
             _market.value = updated
-            scope.launch(Dispatchers.IO) { saveMutex.withLock { store.saveMarket(_market.value) } }
+            scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
             if (fresh.isNotEmpty()) {
                 updateWidgets()
                 checkAlerts(fresh)
             }
-            RefreshResult(fresh.size, failed)
+            refresh
         } finally {
             _refreshing.value = false
         }
-    }
-
-    /**
-     * One symbol's latest quote, or why it failed. Before the day's open there may be no
-     * session in the one-day chart and none cached (e.g. a fresh install): then the last
-     * session comes from a short multi-day chart, once, and is kept until the open.
-     */
-    private suspend fun fetchQuote(symbol: String, name: String?, previous: Quote?, now: Long): Triple<String, Quote?, String?> {
-        val result = runCatching { api.chart(symbol, "1d", "5m", prePost = true) }
-        val chart = result.getOrNull()
-        var q = chart?.let { YahooParser.toQuote(it, symbol, name, now, previous) }
-        // Mutual funds have no intraday prices at all; don't ask again on every refresh.
-        if (q != null && q.intraday.size < 2 && q.type != "MUTUALFUND") {
-            val last = runCatching { api.chart(symbol, "5d", "5m", prePost = false) }.getOrNull()?.let { YahooParser.lastSession(it) }
-            if (last != null && last.size >= 2) q = q.copy(intraday = Series.downsample(last, INTRADAY_POINTS))
-        }
-        return Triple(symbol, q, result.exceptionOrNull()?.message ?: chart?.error)
     }
 
     /** Whether a background refresh is worth it now (smart schedule). */
@@ -312,13 +372,18 @@ class Repository(context: Context) {
         if (range == ChartRange.D1) {
             val q = _market.value.quotes[symbol] ?: return null
             if (q.intraday.size < 2) return null
-            return RangeSeries(q.intraday, q.previousClose.takeIf { it > 0.0 } ?: q.intraday.first().price)
+            return RangeSeries(q.intraday, q.previousClose)
         }
         val key = "$symbol|${range.name}"
         val now = System.currentTimeMillis()
         rangeCache[key]?.let { (t, s) -> if (now - t < rangeTtl(range)) return s }
-        val series = YahooParser.toRangeSeries(api.chart(symbol, range.range, range.interval, prePost = false))
-            ?: return null
+        val series = when (val result = provider.history(symbol, range)) {
+            is ProviderResult.Success -> result.value
+            is ProviderResult.Failure -> when (result.error) {
+                ProviderError.NotFound, ProviderError.Unavailable -> return null
+                else -> throw IOException(result.error.message())
+            }
+        }
         rangeCache[key] = now to series
         return series
     }
@@ -326,7 +391,11 @@ class Repository(context: Context) {
     suspend fun news(symbol: String): List<NewsItem> {
         val now = System.currentTimeMillis()
         newsCache[symbol]?.let { (t, n) -> if (now - t < NEWS_TTL) return n }
-        val news = api.news(symbol).take(6)
+        val result = provider.news(symbol)
+        val news = when (result) {
+            is ProviderResult.Success -> result.value.take(6)
+            is ProviderResult.Failure -> throw IOException(result.error.message())
+        }
         newsCache[symbol] = now to news
         return news
     }
@@ -337,11 +406,12 @@ class Repository(context: Context) {
      */
     suspend fun search(query: String): List<SearchResult> {
         val local = Indices.matches(query)
-        val remote = try {
-            api.search(query)
-        } catch (e: IOException) {
-            if (local.isEmpty()) throw e
-            emptyList()
+        val remote = when (val result = provider.search(query)) {
+            is ProviderResult.Success -> result.value
+            is ProviderResult.Failure -> {
+                if (local.isEmpty()) throw IOException(result.error.message())
+                emptyList()
+            }
         }
         return (local + remote).distinctBy { it.symbol }
     }
@@ -350,14 +420,31 @@ class Repository(context: Context) {
 
     private fun update(effects: Int, transform: (UserData) -> UserData): UserData {
         val updated = _user.updateAndGet(transform)
-        scope.launch(Dispatchers.IO) { saveMutex.withLock { store.saveUser(_user.value) } }
+        saveUser()
         if (effects and EFFECT_WIDGETS != 0) updateWidgets()
-        if (effects and EFFECT_SHORTCUTS != 0) scope.launch { Shortcuts.update(app, _user.value) }
+        if (effects and EFFECT_SHORTCUTS != 0) scope.launch { platform.updateShortcuts(_user.value) }
         return updated
     }
 
+    private fun saveUser() {
+        scope.launch(ioDispatcher) { saveUserNow() }
+    }
+
+    private fun saveUserNow() = synchronized(saveLock) {
+        val current = _user.value
+        val snapshot = if (ledger?.canDeriveHoldings() == true) current else current.copy(holdings = userLoad.user.holdings)
+        store.saveUser(snapshot).forEach(::reportStorageNotice)
+    }
+
+    private fun Ledger.canDeriveHoldings(): Boolean =
+        !isReadOnly && (transactions.isNotEmpty() || rawRows == RawLedgerRows())
+
+    private fun reportStorageNotice(notice: StorageNotice) {
+        _storageNotices.update { notices -> if (notice in notices) notices else notices + notice }
+    }
+
     private fun updateWidgets() {
-        scope.launch { widgetMutex.withLock { WidgetUpdater.updateAll(app) } }
+        scope.launch { widgetMutex.withLock { platform.updateWidgets() } }
     }
 
     private fun checkAlerts(fresh: Map<String, Quote>) {
@@ -372,7 +459,7 @@ class Repository(context: Context) {
                 if (a.kind == AlertKind.MOVE) a.copy(lastFiredDay = AlertRules.localDay(hit.quote)) else a.copy(enabled = false)
             })
         }
-        hits.forEach { Notifier.alert(app, it) }
+        hits.forEach(platform::notifyAlert)
     }
 
     private fun rangeTtl(range: ChartRange): Long = when (range) {
@@ -392,6 +479,5 @@ class Repository(context: Context) {
         const val MIN_REFRESH_GAP = 60_000L
         const val MAX_PARALLEL = 6
         const val NEWS_TTL = 15 * 60_000L
-        const val INTRADAY_POINTS = 120
     }
 }

@@ -29,7 +29,7 @@ object ShareCard {
     fun text(context: Context, q: Quote): String = context.getString(
         R.string.share_text,
         q.displaySymbol,
-        Fmt.price(q.price, q.currency, q.priceHint),
+        Fmt.price(q.price.takeIf { q.hasPrice }, q.currency, q.priceHint),
         Fmt.percent(q.changePercent),
     )
 
@@ -80,14 +80,13 @@ object ShareCard {
         canvas.drawText(q.displaySymbol, pad, 112f, paint(60f, text, bold))
         val symbolWidth = paint(60f, text, bold).measureText(q.displaySymbol)
         canvas.drawText(q.name.take(40), pad + symbolWidth + 24f, 112f, paint(32f, secondary))
-        canvas.drawText(Fmt.price(q.price, q.currency, q.priceHint), pad, 220f, paint(88f, text, medium))
-        val change = Fmt.signedPrice(q.change, q.currency, Fmt.priceDecimals(q.price, q.priceHint)) +
-            " (" + Fmt.percent(q.changePercent) + ")"
+        canvas.drawText(Fmt.price(q.price.takeIf { q.hasPrice }, q.currency, q.priceHint), pad, 220f, paint(88f, text, medium))
+        val change = Fmt.quoteChange(q)
         canvas.drawText(change, pad, 278f, paint(38f, trend, medium))
 
         val chart = ChartBitmap.render(
             prices = points.map { it.price },
-            baseline = q.previousClose.takeIf { it > 0.0 },
+            baseline = q.previousClose,
             color = if (q.isUp) ChartBitmap.UP else ChartBitmap.DOWN,
             width = (w - pad * 2).toInt(),
             height = 220,

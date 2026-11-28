@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "items": [{"s":"AAPL","n":"Apple","p":true}],
+  "holdings": {"AAPL":{"q":10.5,"c":197.3},"BTC-USD":{"q":0.12345678,"c":25000.4}},
+  "alerts": [{"id":1,"s":"AAPL","k":"ABOVE","v":220,"on":true}],
+  "notes": {"AAPL":"Review after earnings"},
+  "widgets": {"12":["AAPL","BTC-USD"]},
+  "wthemes": {"12":"DARK"},
+  "settings": {"home":"USD","indices":[]}
+}

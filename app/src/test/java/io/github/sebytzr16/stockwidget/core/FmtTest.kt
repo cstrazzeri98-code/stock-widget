@@ -84,6 +84,15 @@ class FmtTest {
     }
 
     @Test
+    fun exactHoldingInputRoundTripsWithTheLocaleDecimalSeparator() {
+        val quantity = "1.234".toBigDecimal()
+        for ((locale, prefill) in listOf(Locale.GERMANY to "1,234", Locale.US to "1.234")) {
+            assertEquals(prefill, Fmt.plainDecimal(quantity, locale))
+            assertEquals(quantity, Fmt.parseDecimal(prefill, locale))
+        }
+    }
+
+    @Test
     fun rejectsWhatIsNotANumber() {
         for (bad in listOf("", " ", ".", "-3", "abc", "1.2.3,4,5", "1e5", "12a")) {
             assertEquals(bad, null, Fmt.parse(bad, us))

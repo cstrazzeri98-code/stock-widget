@@ -7,14 +7,16 @@ import androidx.lifecycle.viewModelScope
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
-import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.NewsItem
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.SortMode
+import io.github.sebytzr16.stockwidget.core.StorageNoticeKind
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
+import io.github.sebytzr16.stockwidget.data.HoldingSaveResult
 import io.github.sebytzr16.stockwidget.data.RemovedStock
 import io.github.sebytzr16.stockwidget.repository
 import kotlinx.coroutines.CancellationException
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -168,12 +171,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _messages = Channel<UiMessage>(Channel.BUFFERED)
     val messages: Flow<UiMessage> = _messages.receiveAsFlow()
 
+    init {
+        viewModelScope.launch {
+            var shown = 0
+            repo.storageNotices.collect { notices ->
+                for (notice in notices.drop(shown)) {
+                    val resource = when (notice.kind) {
+                        StorageNoticeKind.USER_RECOVERED -> R.string.msg_user_recovered
+                        StorageNoticeKind.USER_UNAVAILABLE -> R.string.msg_user_unavailable
+                        StorageNoticeKind.USER_SAVE_FAILED -> R.string.msg_user_save_failed
+                        StorageNoticeKind.LEDGER_RECOVERED_FROM_BACKUP -> R.string.msg_ledger_recovered_from_backup
+                        StorageNoticeKind.LEDGER_RECOVERED -> R.string.msg_ledger_recovered
+                        StorageNoticeKind.LEDGER_UNAVAILABLE -> R.string.msg_ledger_unavailable
+                        StorageNoticeKind.LEDGER_FUTURE_VERSION -> R.string.msg_ledger_read_only
+                        StorageNoticeKind.LEDGER_ROWS_PRESERVED -> R.string.msg_ledger_rows_preserved
+                    }
+                    _messages.send(UiMessage.Text(resource, notice.detail))
+                }
+                shown = notices.size
+            }
+        }
+    }
+
     // ---- Actions ------------------------------------------------------------------------
 
     fun refresh() {
         viewModelScope.launch {
             val r = repo.refresh(force = true)
-            if (r.ok == 0 && r.failed > 0) _messages.send(UiMessage.Text(R.string.msg_offline))
+            r.failureMessage()?.let { _messages.send(UiMessage.Text(R.string.msg_refresh_failed, it)) }
         }
     }
 
@@ -205,7 +230,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setSort(mode: SortMode) = repo.updateSettings { it.copy(sort = mode) }
 
-    fun setHolding(symbol: String, holding: Holding?) = repo.setHolding(symbol, holding)
+    fun setHolding(symbol: String, holding: HoldingInput?) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val resource = when (repo.setHolding(symbol, holding)) {
+                HoldingSaveResult.SAVED -> return@launch
+                HoldingSaveResult.LEDGER_UNAVAILABLE -> R.string.msg_ledger_unavailable
+                HoldingSaveResult.LEDGER_READ_ONLY -> R.string.msg_ledger_read_only
+                HoldingSaveResult.CURRENCY_MISMATCH -> R.string.msg_holding_currency_mismatch
+                HoldingSaveResult.INVALID_VALUES -> R.string.msg_holding_invalid
+                HoldingSaveResult.WRITE_FAILED -> R.string.msg_holding_save_failed
+            }
+            _messages.send(UiMessage.Text(resource))
+        }
+    }
 
     fun addAlert(symbol: String, kind: AlertKind, value: Double) {
         repo.addAlert(symbol, kind, value)

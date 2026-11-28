@@ -4,4 +4,7 @@
     <include
         domain="file"
         path="data/user.json" />
+    <include
+        domain="file"
+        path="data/ledger.json" />
 </full-backup-content>

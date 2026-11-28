@@ -3,26 +3,26 @@ package io.github.sebytzr16.stockwidget.core
 import kotlin.math.max
 
 /** One holding valued in its real currency (pence quotes become pounds). */
-data class Position(val value: Double, val cost: Double, val dayChange: Double, val currency: String) {
-    val gain: Double get() = value - cost
-    val gainPercent: Double get() = if (cost > 0.0) gain / cost * 100.0 else 0.0
+data class Position(val value: Double?, val cost: Double, val dayChange: Double?, val currency: String) {
+    val gain: Double? get() = value?.minus(cost)
+    val gainPercent: Double? get() = gain?.takeIf { cost > 0.0 }?.let { it / cost * 100.0 }
 }
 
 /** All holdings converted into the home currency. */
 data class PortfolioSummary(
     val currency: String,
     val value: Double,
-    val dayChange: Double,
+    val dayChange: Double?,
     val cost: Double,
     /** Today's combined value, for the summary sparkline. */
     val series: List<Double>,
-    /** False when an exchange rate was missing and some holdings were left out. */
+    /** False when a price or exchange rate was missing and some holdings were left out. */
     val complete: Boolean,
 ) {
-    val dayChangePercent: Double
-        get() = if (value - dayChange > 0.0) dayChange / (value - dayChange) * 100.0 else 0.0
+    val dayChangePercent: Double?
+        get() = dayChange?.let { if (value - it > 0.0) it / (value - it) * 100.0 else null }
     val gain: Double get() = value - cost
-    val gainPercent: Double get() = if (cost > 0.0) gain / cost * 100.0 else 0.0
+    val gainPercent: Double? get() = if (cost > 0.0) gain / cost * 100.0 else null
 }
 
 object Portfolio {
@@ -30,9 +30,9 @@ object Portfolio {
     fun position(h: Holding, q: Quote): Position {
         val unit = Currencies.unit(q.currency)
         return Position(
-            value = h.shares * q.price * unit.factor,
-            cost = h.shares * h.avgCost * unit.factor,
-            dayChange = h.shares * q.change * unit.factor,
+            value = q.price.takeIf { q.hasPrice }?.let { h.shares * it * unit.factor },
+            cost = h.shares * h.costInQuoteUnits(q.currency).toDouble() * unit.factor,
+            dayChange = q.change?.let { h.shares * it * unit.factor },
             currency = unit.major,
         )
     }
@@ -61,25 +61,26 @@ object Portfolio {
         home: String,
     ): PortfolioSummary? {
         var value = 0.0
-        var day = 0.0
+        var day: Double? = 0.0
         var cost = 0.0
         var complete = true
         val parts = ArrayList<Triple<Holding, Quote, Double>>()
         for ((symbol, h) in holdings) {
-            val q = quotes[symbol]?.takeIf { it.hasPrice } ?: continue
-            val pos = position(h, q)
-            val r = rate(fx, pos.currency, home)
-            if (r == null) {
+            val q = quotes[symbol]
+            val pos = q?.let { position(h, it) }
+            val positionValue = pos?.value
+            val r = pos?.let { rate(fx, it.currency, home) }
+            if (q == null || pos == null || positionValue == null || r == null) {
                 complete = false
                 continue
             }
-            value += pos.value * r
-            day += pos.dayChange * r
+            value += positionValue * r
+            day = day?.let { total -> pos.dayChange?.let { total + it * r } }
             cost += pos.cost * r
             parts += Triple(h, q, r)
         }
         if (parts.isEmpty()) return null
-        return PortfolioSummary(home, value, day, cost, intraday(parts), complete)
+        return PortfolioSummary(home, value, day.takeIf { complete }, cost, intraday(parts), complete)
     }
 
     /** Each holding's intraday prices on a shared 5-minute grid, carried forward and summed. */
@@ -92,7 +93,7 @@ object Portfolio {
         return grid.map { s ->
             parts.sumOf { (h, q, r) ->
                 val price = q.intraday.lastOrNull { it.time / slot <= s }?.price
-                    ?: q.previousClose.takeIf { it > 0.0 } ?: q.price
+                    ?: q.previousClose ?: q.price
                 h.shares * price * Currencies.unit(q.currency).factor * r
             }
         }
