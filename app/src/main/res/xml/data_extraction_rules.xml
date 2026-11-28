@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 12+: the same as backup_rules.xml, for cloud backup and device-to-device transfer. -->
+<!-- Android 12+: both destinations allowlist only the primary user and ledger files.
+     Market caches, safety copies, corrupt archives and restore staging are excluded. -->
 <data-extraction-rules>
-    <cloud-backup>
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
         <include
             domain="file"
             path="data/user.json" />

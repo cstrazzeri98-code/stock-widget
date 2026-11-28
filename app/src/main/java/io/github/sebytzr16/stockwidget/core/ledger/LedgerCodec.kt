@@ -2,7 +2,6 @@ package io.github.sebytzr16.stockwidget.core.ledger
 
 import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -10,6 +9,8 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 object LedgerCodec {
+    internal val PLAN_YEARS = 1900..2200
+
     fun encode(ledger: Ledger): String {
         require(!ledger.isReadOnly)
         return buildString {
@@ -22,28 +23,67 @@ object LedgerCodec {
     }
 
     fun decode(text: String): Ledger {
-        val tokener = JSONTokener(text)
-        val json = tokener.nextValue() as? JSONObject ?: throw JSONException("Invalid ledger")
-        if (tokener.nextClean() != '\u0000') throw JSONException("Unexpected data after ledger")
+        val source = text.removePrefix("\uFEFF")
+        return decode(source, BoundedJson(source, limited = false).read().root)
+    }
+
+    internal fun decode(
+        text: String, source: JsonObjectSource, strictRows: Boolean = false, preserveRaw: Boolean = true,
+    ): Ledger {
+        val json = source.json
         val version = json.get("version").toString().toIntOrNull()
             ?.takeIf { it > 0 } ?: throw JSONException("Invalid ledger version")
         return try {
             if (json.optJSONArray("transactions") == null) throw JSONException("Missing ledger transactions")
-            val raw = rawLedgerArrays(text)
+            for (name in ledgerCollections) {
+                if (json.has(name) && json.optJSONArray(name) == null) {
+                    throw JSONException("Invalid ledger collection")
+                }
+                if (strictRows) {
+                    val ids = HashSet<List<String>>()
+                    json.optJSONArray(name)?.let { rows ->
+                        for (index in 0 until rows.length()) {
+                            val id = ledgerRowId(rows.optJSONObject(index), name)
+                            if (id != null && !ids.add(id)) throw JSONException("Duplicate ledger row ID")
+                        }
+                    }
+                }
+            }
             val (transactions, rawTransactions) = decodeLedgerRows(
-                raw["transactions"].orEmpty(), json.optJSONArray("transactions"), Transaction::id, ::decodeTransaction,
+                text, source.rows["transactions"].orEmpty(), json.optJSONArray("transactions"),
+                Transaction::id, ::decodeTransaction,
+                if (strictRows) ::knownTransaction else null, preserveRaw,
             )
             val (plans, rawPlans) = decodeLedgerRows(
-                raw["plans"].orEmpty(), json.optJSONArray("plans"), RecurringPlan::id, ::decodePlan,
+                text, source.rows["plans"].orEmpty(), json.optJSONArray("plans"),
+                RecurringPlan::id, ::decodePlan,
+                if (strictRows) ::knownPlan else null, preserveRaw,
             )
             val (occurrences, rawOccurrences) = decodeLedgerRows(
-                raw["occurrences"].orEmpty(), json.optJSONArray("occurrences"), OccurrenceState::key, ::decodeOccurrence,
+                text, source.rows["occurrences"].orEmpty(), json.optJSONArray("occurrences"),
+                OccurrenceState::key, ::decodeOccurrence,
+                if (strictRows) ::knownOccurrence else null, preserveRaw,
             )
             Ledger(transactions, plans, occurrences, version, RawLedgerRows(rawTransactions, rawPlans, rawOccurrences))
         } catch (e: JSONException) {
-            if (version == Ledger.CURRENT_VERSION) throw e
+            if (version == Ledger.CURRENT_VERSION || strictRows) throw e
             Ledger(version = version)
         }
+    }
+
+    private fun knownTransaction(row: JSONObject?): Boolean {
+        val type = row?.opt("type")
+        return type !is String || TransactionType.entries.any { it.name == type }
+    }
+
+    private fun knownPlan(row: JSONObject?): Boolean {
+        val cadence = row?.opt("cadence")
+        return cadence !is String || cadence in setOf("DAILY", "WEEKLY", "BIWEEKLY", "MONTHLY", "CUSTOM")
+    }
+
+    private fun knownOccurrence(row: JSONObject?): Boolean {
+        val status = row?.opt("status")
+        return status !is String || TransactionStatus.entries.any { it.name == status }
     }
 
     private fun encodeTransaction(t: Transaction) = JSONObject()
@@ -110,6 +150,25 @@ object LedgerCodec {
         .put("fractionalScale", p.fractionalScale)
         .put("holidayPolicy", p.holidayPolicy.name)
         .put("paused", p.paused)
+        .put("mode", p.mode.name)
+        .put("allowCloseFallback", p.allowCloseFallback)
+        .put("estimatedFees", p.estimatedFees.toString())
+        .putOpt("market", p.market?.let { market ->
+            JSONObject()
+                .put("exchange", market.exchange)
+                .put("type", market.type)
+                .put("currency", market.currency)
+                .put("zone", market.zone.id)
+                .putOpt("open", market.open?.toString())
+                .putOpt("close", market.close?.toString())
+        })
+        .putOpt("resumeAt", p.resumeAt)
+        .putOpt("cancelledAt", p.cancelledAt)
+        .putOpt("superseded", true.takeIf { p.superseded })
+
+    /** Plan dates outside these years are implausible and would stall schedule generation. */
+    private fun planDate(text: String): LocalDate =
+        LocalDate.parse(text).also { if (it.year !in PLAN_YEARS) throw JSONException("Plan date out of range") }
 
     private fun decodePlan(o: JSONObject) = RecurringPlan(
         id = o.identifier("id"),
@@ -122,8 +181,8 @@ object LedgerCodec {
             "CUSTOM" -> Cadence.Custom(o.getInt("cadenceDays"))
             else -> throw JSONException("Invalid cadence")
         },
-        startDate = LocalDate.parse(o.getString("startDate")),
-        endDate = o.optionalString("endDate")?.let(LocalDate::parse),
+        startDate = planDate(o.getString("startDate")),
+        endDate = o.optionalString("endDate")?.let(::planDate),
         zone = ZoneId.of(o.getString("zone")),
         expectedTime = LocalTime.parse(o.getString("expectedTime")),
         amountCash = o.decimal("amountCash"),
@@ -132,6 +191,22 @@ object LedgerCodec {
         fractionalScale = o.getInt("fractionalScale"),
         holidayPolicy = enumValueOf(o.getString("holidayPolicy")),
         paused = o.optBoolean("paused"),
+        mode = o.optionalString("mode")?.let { enumValueOf<RecordingMode>(it) } ?: RecordingMode.CONFIRM,
+        allowCloseFallback = o.optBoolean("allowCloseFallback"),
+        estimatedFees = o.decimal("estimatedFees") ?: BigDecimal.ZERO,
+        market = o.optJSONObject("market")?.let { market ->
+            RecurringMarket(
+                exchange = market.getString("exchange"),
+                type = market.getString("type"),
+                currency = market.getString("currency"),
+                zone = ZoneId.of(market.getString("zone")),
+                open = market.optionalString("open")?.let(LocalTime::parse),
+                close = market.optionalString("close")?.let(LocalTime::parse),
+            )
+        },
+        resumeAt = if (o.isNull("resumeAt")) null else o.getLong("resumeAt"),
+        cancelledAt = if (o.isNull("cancelledAt")) null else o.getLong("cancelledAt"),
+        superseded = o.optBoolean("superseded"),
     )
 
     private fun encodeOccurrence(occurrence: OccurrenceState) = JSONObject()
@@ -139,11 +214,13 @@ object LedgerCodec {
         .put("scheduledLocalDateTime", occurrence.key.scheduledLocalDateTime.toString())
         .put("status", occurrence.status.name)
         .putOpt("transactionId", occurrence.transactionId)
+        .putOpt("requiresConfirmation", occurrence.requiresConfirmation)
 
     private fun decodeOccurrence(o: JSONObject) = OccurrenceState(
         OccurrenceKey(o.identifier("planId"), LocalDateTime.parse(o.getString("scheduledLocalDateTime"))),
         enumValueOf(o.getString("status")),
         o.optionalString("transactionId"),
+        if (o.isNull("requiresConfirmation")) null else o.getBoolean("requiresConfirmation"),
     )
 
     private fun JSONObject.identifier(key: String): String = (get(key) as? String)

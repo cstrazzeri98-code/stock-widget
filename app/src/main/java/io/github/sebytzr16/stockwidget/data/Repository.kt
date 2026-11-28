@@ -2,10 +2,18 @@ package io.github.sebytzr16.stockwidget.data
 
 import android.content.Context
 import io.github.sebytzr16.stockwidget.core.AlertKind
-import io.github.sebytzr16.stockwidget.core.AlertRules
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Codec
+import io.github.sebytzr16.stockwidget.core.backup.Backup
+import io.github.sebytzr16.stockwidget.core.backup.BackupBundle
+import io.github.sebytzr16.stockwidget.core.backup.BackupException
+import io.github.sebytzr16.stockwidget.core.backup.BackupProblem
+import io.github.sebytzr16.stockwidget.core.backup.BackupRestoreTicket
+import io.github.sebytzr16.stockwidget.core.backup.BackupSnapshot
+import io.github.sebytzr16.stockwidget.core.backup.RestoreMode
+import io.github.sebytzr16.stockwidget.core.backup.remapBackupWidgets
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.MarketHours
@@ -15,6 +23,7 @@ import io.github.sebytzr16.stockwidget.core.MoversSnapshot
 import io.github.sebytzr16.stockwidget.core.NewsItem
 import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
@@ -22,26 +31,69 @@ import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.StorageNotice
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
+import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
+import io.github.sebytzr16.stockwidget.core.alerts.AlertEvaluation
+import io.github.sebytzr16.stockwidget.core.alerts.commitAlertEvaluation
+import io.github.sebytzr16.stockwidget.core.alerts.migrateReminder
+import io.github.sebytzr16.stockwidget.core.pruneSnapshots
+import io.github.sebytzr16.stockwidget.core.scheduledEventDates
+import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
+import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsRules
+import io.github.sebytzr16.stockwidget.core.fundamentals.YahooFundamentals
 import io.github.sebytzr16.stockwidget.core.isFresh
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingCurrencyMismatch
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
+import io.github.sebytzr16.stockwidget.core.ledger.LedgerCodec
+import io.github.sebytzr16.stockwidget.core.ledger.LedgerEdit
 import io.github.sebytzr16.stockwidget.core.ledger.RawLedgerRows
+import io.github.sebytzr16.stockwidget.core.ledger.RecurringMarket
+import io.github.sebytzr16.stockwidget.core.ledger.RecurringPlan
+import io.github.sebytzr16.stockwidget.core.ledger.Transaction
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionDraft
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
 import io.github.sebytzr16.stockwidget.core.ledger.adjustPosition
 import io.github.sebytzr16.stockwidget.core.ledger.displayHoldings
+import io.github.sebytzr16.stockwidget.core.ledger.duplicateImportRows
+import io.github.sebytzr16.stockwidget.core.ledger.editTransaction
+import io.github.sebytzr16.stockwidget.core.ledger.errors
+import io.github.sebytzr16.stockwidget.core.ledger.reverseTransaction
+import io.github.sebytzr16.stockwidget.core.ledger.toTransaction
+import io.github.sebytzr16.stockwidget.core.ledger.withImport
 import io.github.sebytzr16.stockwidget.core.moversKey
+import io.github.sebytzr16.stockwidget.core.news.CachedNews
+import io.github.sebytzr16.stockwidget.core.news.NewsDedupe
+import io.github.sebytzr16.stockwidget.core.news.NewsFeed
+import io.github.sebytzr16.stockwidget.core.news.NewsJson
+import io.github.sebytzr16.stockwidget.core.news.taggedWith
 import io.github.sebytzr16.stockwidget.core.nextWatchlistId
+import io.github.sebytzr16.stockwidget.core.provider.EventsProvider
+import io.github.sebytzr16.stockwidget.core.provider.FundamentalsProvider
 import io.github.sebytzr16.stockwidget.core.provider.MarketDataProvider
 import io.github.sebytzr16.stockwidget.core.provider.MoversProvider
 import io.github.sebytzr16.stockwidget.core.provider.ProviderError
 import io.github.sebytzr16.stockwidget.core.provider.ProviderResult
 import io.github.sebytzr16.stockwidget.core.provider.YahooMovers
 import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
+import io.github.sebytzr16.stockwidget.core.recurring.ScheduledOccurrence
+import io.github.sebytzr16.stockwidget.core.recurring.confirmOccurrence
+import io.github.sebytzr16.stockwidget.core.recurring.correctOccurrence
+import io.github.sebytzr16.stockwidget.core.recurring.deleteRecurringTransaction
+import io.github.sebytzr16.stockwidget.core.recurring.hasTradingCurrency
+import io.github.sebytzr16.stockwidget.core.recurring.pruneArchivedPlans
+import io.github.sebytzr16.stockwidget.core.recurring.recordRecurringRun
+import io.github.sebytzr16.stockwidget.core.recurring.recurringMarket
+import io.github.sebytzr16.stockwidget.core.recurring.skipOccurrence
+import io.github.sebytzr16.stockwidget.core.recurring.updateRecurringPlan
+import io.github.sebytzr16.stockwidget.data.recurring.RecurringExecution
+import io.github.sebytzr16.stockwidget.data.recurring.RecurringRun
+import io.github.sebytzr16.stockwidget.data.recurring.RecurringSave
+import io.github.sebytzr16.stockwidget.core.tools.EventsSnapshot
+import io.github.sebytzr16.stockwidget.core.tools.YahooEventsProvider
 import io.github.sebytzr16.stockwidget.core.watchlist
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
 import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
-import io.github.sebytzr16.stockwidget.core.widget.remapWidgetConfigs
 import io.github.sebytzr16.stockwidget.core.widget.removeWidgetConfigs
 import io.github.sebytzr16.stockwidget.core.widget.withResolvedWidgetKind
 import io.github.sebytzr16.stockwidget.core.widget.withWidgetConfig
@@ -51,6 +103,7 @@ import io.github.sebytzr16.stockwidget.core.withWatchlistCreated
 import io.github.sebytzr16.stockwidget.core.withWatchlistDeleted
 import io.github.sebytzr16.stockwidget.core.withWatchlistOrder
 import io.github.sebytzr16.stockwidget.core.withWatchlistRenamed
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,14 +121,39 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
 import java.io.IOException
+import java.time.LocalDate
 import java.util.Currency
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 enum class HoldingSaveResult { SAVED, LEDGER_UNAVAILABLE, LEDGER_READ_ONLY, CURRENCY_MISMATCH, INVALID_VALUES, WRITE_FAILED }
+
+enum class TransactionSaveResult {
+    SAVED,
+    LEDGER_UNAVAILABLE,
+    LEDGER_READ_ONLY,
+    NOT_FOUND,
+    ALREADY_REVERSED,
+    INVALID_VALUES,
+    /** One or more imported rows already exist in the ledger; nothing was written. */
+    DUPLICATE,
+    WRITE_FAILED,
+}
+
+data class TransactionSave(val result: TransactionSaveResult, val transactionId: String? = null)
+
+/**
+ * Outcome of a feed fetch: the merged stories plus the symbols whose request failed, so the UI
+ * can tell a partial outage ("some stories") from a total one ("couldn't load news").
+ */
+data class FeedNewsResult(val items: List<NewsItem>, val failedSymbols: List<String> = emptyList()) {
+    val totalFailure: Boolean get() = items.isEmpty() && failedSymbols.isNotEmpty()
+}
 
 /**
  * The app's single source of truth. User data and the last market data live in memory as
@@ -93,6 +171,11 @@ class Repository internal constructor(
         (provider as? YahooProvider)?.let { yahoo ->
             { region: MoverRegion, category: MoverCategory -> YahooMovers(yahoo.client, region, category) }
         },
+    /** Disposable cache for the personal feed; never user data. Null in tests and without a context. */
+    private val newsCacheFile: File? = null,
+    /** Fundamental data; null when the market provider has none (the cards then stay hidden). */
+    private val fundamentalsProvider: FundamentalsProvider<Fundamentals>? =
+        (provider as? YahooProvider)?.let { YahooFundamentals(it.client) },
 ) {
 
     constructor(context: Context, provider: MarketDataProvider = YahooProvider()) : this(
@@ -100,17 +183,33 @@ class Repository internal constructor(
         provider,
         CoroutineScope(SupervisorJob() + Dispatchers.Default),
         AndroidRepositoryEffects(context.applicationContext),
+        newsCacheFile = File(context.applicationContext.cacheDir, "news-feed.json"),
     )
     private val saveLock = Any()
     private val refreshMutex = Mutex()
     private val moversMutex = Mutex()
     private val widgetMutex = Mutex()
+    private val recurringMutex = Mutex()
+    private val eventsMutex = Mutex()
+    private val fundamentalsMutex = Mutex()
+    private val reminderRefreshMutex = Mutex()
+    private val reminderRetryAt = mutableMapOf<String, Long>()
+    private var reminderCooldownUntil = 0L
 
     private val _market = MutableStateFlow(store.loadMarket())
     private val userLoad = store.loadUserState()
     private val ledgerLoad = store.loadLedger(_market.value)
-    @Volatile private var ledger = ledgerLoad.ledger
+    private val _ledgerFlow = MutableStateFlow(ledgerLoad.ledger)
+    /** The ledger as last loaded or saved; null while it is unavailable this session. */
+    val ledgerFlow: StateFlow<Ledger?> = _ledgerFlow.asStateFlow()
+    /** Same snapshot exposed to the recurring screens; kept in sync by the [ledger] setter. */
+    val recurringLedger: StateFlow<Ledger?> = ledgerFlow
+    private var fallbackHoldings = userLoad.user.holdings
+    private var ledger: Ledger?
+        get() = _ledgerFlow.value
+        set(value) { _ledgerFlow.value = value }
     private val _user = MutableStateFlow(userLoad.user.copy(
+        alerts = userLoad.user.alerts.map { migrateReminder(it, _market.value.quotes[it.symbol]) },
         holdings = ledgerLoad.ledger?.takeIf { it.canDeriveHoldings() }?.displayHoldings()
             ?: ledgerLoad.legacyHoldings
             ?: userLoad.user.holdings.takeIf { ledgerLoad.ledger != null || ledgerLoad.canUseLegacyHoldings }.orEmpty(),
@@ -127,8 +226,21 @@ class Repository internal constructor(
     val settings: Settings get() = _user.value.settings
     val storageNotices = _storageNotices.asStateFlow()
 
+    /** The current ledger snapshot for read-only analytics; null when it could not be read. */
+    fun ledgerSnapshot(): Ledger? = ledger
+
     private val rangeCache = ConcurrentHashMap<String, Pair<Long, RangeSeries>>()
     private val newsCache = ConcurrentHashMap<String, Pair<Long, List<NewsItem>>>()
+    private val feedCache = ConcurrentHashMap<String, Pair<Long, List<NewsItem>>>()
+    private val feedDiskLock = Any()
+    private var feedDisk: CachedNews? = null
+    private var feedDiskLoaded = false
+
+    /** Dividend and split events for the calendar; null when the provider has none. */
+    private val eventsProvider: EventsProvider<EventsSnapshot>? =
+        (provider as? YahooProvider)?.let { yahoo -> YahooEventsProvider(yahoo.client) }
+    /** When each symbol's daily closes were last fetched, so a period alert cannot spam. */
+    private val dailyClosesAt = ConcurrentHashMap<String, Long>()
 
     /** Last time a movers fetch was started; throttles foreground retries while offline. */
     private var moversAttemptAt = 0L
@@ -142,6 +254,42 @@ class Repository internal constructor(
     }
 
     // ---- Watchlist & user data ---------------------------------------------------------
+
+    @Synchronized
+    internal fun backupSnapshot(): BackupSnapshot = backupSnapshot(_user.value)
+
+    internal fun previewBackup(bundle: BackupBundle, mode: RestoreMode): BackupRestoreTicket {
+        val (user, current) = synchronized(this) { _user.value.let { it to backupSnapshot(it, restoring = true) } }
+        return BackupRestoreTicket(Backup.prepare(bundle, current, mode, platform.liveWidgetIds()), current.ledgerJson, user)
+    }
+
+    @Synchronized
+    internal fun restoreBackup(ticket: BackupRestoreTicket) {
+        val before = _user.value
+        val current = backupSnapshot(before, restoring = true)
+        if (before != ticket.currentUser || current.ledgerJson != ticket.currentLedgerJson) {
+            throw BackupException(BackupProblem.CHANGED)
+        }
+        val prepared = ticket.prepared
+        store.restoreBackup(prepared.snapshot, current.copy(ledgerJson = LedgerCodec.encode(checkNotNull(ledger))))
+        ledger = prepared.ledger
+        fallbackHoldings = prepared.user.holdings
+        _user.value = prepared.user
+        updateWidgets()
+        scope.launch {
+            if (before.settings.refreshMinutes != prepared.user.settings.refreshMinutes) {
+                platform.scheduleRefresh(prepared.user.settings.refreshMinutes)
+            }
+            platform.updateShortcuts(_user.value)
+        }
+    }
+
+    private fun backupSnapshot(user: UserData, restoring: Boolean = false): BackupSnapshot {
+        val current = ledger ?: throw BackupException(BackupProblem.STORAGE)
+        if (restoring && current.isReadOnly) throw BackupException(BackupProblem.VERSION)
+        val snapshot = if (current.canDeriveHoldings()) user else user.copy(holdings = fallbackHoldings)
+        return store.backupSnapshot(Codec.encodeUser(snapshot), current)
+    }
 
     fun isTracked(symbol: String): Boolean = _user.value.items.any { it.symbol == symbol }
 
@@ -238,6 +386,7 @@ class Repository internal constructor(
             return HoldingSaveResult.WRITE_FAILED
         }
         ledger = updated
+        _ledgerFlow.value = updated
         val user = _user.updateAndGet { it.copy(holdings = holdings) }
         saveUserNow()
         updateWidgets()
@@ -249,16 +398,238 @@ class Repository internal constructor(
         return HoldingSaveResult.SAVED
     }
 
-    fun addAlert(symbol: String, kind: AlertKind, value: Double) = update(EFFECT_NONE) { cur ->
+    // ---- Transactions -------------------------------------------------------------------
+
+    @Synchronized
+    fun addTransaction(draft: TransactionDraft): TransactionSave {
+        val current = when (val access = ledgerForEdit()) {
+            is LedgerAccess.Ready -> access.ledger
+            LedgerAccess.ReadOnly -> return TransactionSave(TransactionSaveResult.LEDGER_READ_ONLY)
+            LedgerAccess.Unavailable -> return TransactionSave(TransactionSaveResult.LEDGER_UNAVAILABLE)
+        }
+        if (draft.errors().isNotEmpty()) return TransactionSave(TransactionSaveResult.INVALID_VALUES)
+        val row = draft.toTransaction()
+        return saveEditedLedger(current.copy(transactions = current.transactions + row), row.id)
+    }
+
+    @Synchronized
+    fun editTransaction(id: String, draft: TransactionDraft): TransactionSave {
+        val current = when (val access = ledgerForEdit()) {
+            is LedgerAccess.Ready -> access.ledger
+            LedgerAccess.ReadOnly -> return TransactionSave(TransactionSaveResult.LEDGER_READ_ONLY)
+            LedgerAccess.Unavailable -> return TransactionSave(TransactionSaveResult.LEDGER_UNAVAILABLE)
+        }
+        return when (val edit = current.editTransaction(id, draft, System.currentTimeMillis())) {
+            is LedgerEdit.Changed -> saveEditedLedger(edit.ledger, edit.transactionId)
+            LedgerEdit.NotFound -> TransactionSave(TransactionSaveResult.NOT_FOUND)
+            LedgerEdit.AlreadyReversed -> TransactionSave(TransactionSaveResult.ALREADY_REVERSED)
+            LedgerEdit.Invalid -> TransactionSave(TransactionSaveResult.INVALID_VALUES)
+        }
+    }
+
+    @Synchronized
+    fun reverseTransaction(id: String): TransactionSave {
+        val current = when (val access = ledgerForEdit()) {
+            is LedgerAccess.Ready -> access.ledger
+            LedgerAccess.ReadOnly -> return TransactionSave(TransactionSaveResult.LEDGER_READ_ONLY)
+            LedgerAccess.Unavailable -> return TransactionSave(TransactionSaveResult.LEDGER_UNAVAILABLE)
+        }
+        return when (val edit = current.reverseTransaction(id, System.currentTimeMillis())) {
+            is LedgerEdit.Changed -> saveEditedLedger(edit.ledger, edit.transactionId)
+            LedgerEdit.NotFound -> TransactionSave(TransactionSaveResult.NOT_FOUND)
+            LedgerEdit.AlreadyReversed -> TransactionSave(TransactionSaveResult.ALREADY_REVERSED)
+            LedgerEdit.Invalid -> TransactionSave(TransactionSaveResult.INVALID_VALUES)
+        }
+    }
+
+    /**
+     * Deletes a transaction that belongs to a recurring occurrence and reopens that occurrence.
+     * Ordinary rows cannot be deleted this way, so callers only offer it for linked rows.
+     */
+    @Synchronized
+    fun deleteRecurringTransaction(id: String): TransactionSave {
+        val current = when (val access = ledgerForEdit()) {
+            is LedgerAccess.Ready -> access.ledger
+            LedgerAccess.ReadOnly -> return TransactionSave(TransactionSaveResult.LEDGER_READ_ONLY)
+            LedgerAccess.Unavailable -> return TransactionSave(TransactionSaveResult.LEDGER_UNAVAILABLE)
+        }
+        return when (val edit = current.deleteRecurringTransaction(id)) {
+            is LedgerEdit.Changed -> saveEditedLedger(edit.ledger, edit.transactionId)
+            LedgerEdit.NotFound -> TransactionSave(TransactionSaveResult.NOT_FOUND)
+            LedgerEdit.AlreadyReversed -> TransactionSave(TransactionSaveResult.ALREADY_REVERSED)
+            LedgerEdit.Invalid -> TransactionSave(TransactionSaveResult.INVALID_VALUES)
+        }
+    }
+
+    /** Commits the rows the user confirmed in the CSV preview, reversing matched estimates. */
+    @Synchronized
+    fun importTransactions(rows: List<Transaction>, reconcileEstimateIds: Set<String>): TransactionSave {
+        val current = when (val access = ledgerForEdit()) {
+            is LedgerAccess.Ready -> access.ledger
+            LedgerAccess.ReadOnly -> return TransactionSave(TransactionSaveResult.LEDGER_READ_ONLY)
+            LedgerAccess.Unavailable -> return TransactionSave(TransactionSaveResult.LEDGER_UNAVAILABLE)
+        }
+        if (rows.any { it.type == TransactionType.CORRECTION }) return TransactionSave(TransactionSaveResult.INVALID_VALUES)
+        // The preview can be stale (another edit, reconcile or refresh since it was built), so the
+        // duplicate check runs again against the ledger that is about to be written.
+        if (current.duplicateImportRows(rows, reconcileEstimateIds).isNotEmpty()) {
+            return TransactionSave(TransactionSaveResult.DUPLICATE)
+        }
+        val updated = current.withImport(rows, reconcileEstimateIds, System.currentTimeMillis())
+        return saveEditedLedger(updated, rows.lastOrNull()?.id)
+    }
+
+    private sealed interface LedgerAccess {
+        data class Ready(val ledger: Ledger) : LedgerAccess
+        data object ReadOnly : LedgerAccess
+        data object Unavailable : LedgerAccess
+    }
+
+    private fun ledgerForEdit(): LedgerAccess {
+        val current = ledger ?: store.loadLedger(_market.value).let { loaded ->
+            loaded.notices.forEach(::reportStorageNotice)
+            val recovered = loaded.ledger ?: return LedgerAccess.Unavailable
+            ledger = recovered
+            _ledgerFlow.value = recovered
+            if (recovered.canDeriveHoldings()) {
+                _user.updateAndGet { it.copy(holdings = recovered.displayHoldings()) }
+                saveUserNow()
+            }
+            recovered
+        }
+        if (current.isReadOnly) return LedgerAccess.ReadOnly
+        if (!current.canDeriveHoldings()) return LedgerAccess.Unavailable
+        return LedgerAccess.Ready(current)
+    }
+
+    private fun saveEditedLedger(updated: Ledger, transactionId: String?): TransactionSave {
+        val holdings = updated.displayHoldings()
+        try {
+            store.saveLedger(updated)
+        } catch (_: IOException) {
+            return TransactionSave(TransactionSaveResult.WRITE_FAILED, transactionId)
+        }
+        ledger = updated
+        _ledgerFlow.value = updated
+        val user = _user.updateAndGet { it.copy(holdings = holdings) }
+        saveUserNow()
+        updateWidgets()
+        val market = _market.value
+        val home = user.settings.homeCurrency
+        val needed = Portfolio.neededCurrencies(holdings, market.quotes, home)
+        if (needed.any { Portfolio.rate(market.fx, it, home) == null }) {
+            scope.launch { refresh(force = true) }
+        }
+        return TransactionSave(TransactionSaveResult.SAVED, transactionId)
+    }
+
+    fun addAlert(symbol: String, kind: AlertKind, value: Double, periodDays: Int = 0) = update(EFFECT_NONE) { cur ->
         val id = (cur.alerts.maxOfOrNull { it.id } ?: 0L) + 1L
-        cur.copy(alerts = cur.alerts + PriceAlert(id, symbol, kind, value))
+        cur.copy(alerts = cur.alerts + PriceAlert(
+            id, symbol, kind, value,
+            periodDays = periodDays.coerceIn(0, 30),
+            // The extreme cached before this alert exists is the bar a new 52-week high/low beats.
+            baseline = baselineFor(kind, _market.value.quotes[symbol]),
+        ))
     }
 
     fun setAlertEnabled(id: Long, enabled: Boolean) = update(EFFECT_NONE) { cur ->
-        cur.copy(alerts = cur.alerts.map { if (it.id == id) it.copy(enabled = enabled, lastFiredDay = null) else it })
+        cur.copy(alerts = cur.alerts.map {
+            if (it.id == id) it.copy(
+                enabled = enabled,
+                lastFiredDay = null,
+                armed = true,
+                lastFiredAt = 0L,
+                // Re-enabling starts from today's cached extreme, not from an old baseline.
+                baseline = if (enabled) baselineFor(it.kind, _market.value.quotes[it.symbol]) else it.baseline,
+            ) else it
+        })
     }
 
+    private fun baselineFor(kind: AlertKind, quote: Quote?): Double? = when (kind) {
+        AlertKind.HIGH_52W -> quote?.yearHigh
+        AlertKind.LOW_52W -> quote?.yearLow
+        else -> null
+    }?.takeIf { it.isFinite() && it > 0.0 }
+
     fun deleteAlert(id: Long) = update(EFFECT_NONE) { cur -> cur.copy(alerts = cur.alerts.filterNot { it.id == id }) }
+
+    internal suspend fun runRecurringCheck(): RecurringRun = withContext(ioDispatcher) {
+        recurringMutex.withLock {
+            val current = ledger?.takeUnless { it.isReadOnly } ?: return@withLock RecurringRun.FINISHED
+            RecurringExecution(provider, { _market.value.quotes[it]?.recurringMarket() }) { plan, rows ->
+                saveRecurringRun(plan, rows)
+            }.run(current, settings.homeCurrency, System.currentTimeMillis())
+        }
+    }
+
+    suspend fun recurringMarket(symbol: String): RecurringMarket? = withContext(ioDispatcher) {
+        _market.value.quotes[symbol]?.recurringMarket()?.takeIf { it.hasTradingCurrency() }
+            ?: when (val result = provider.quote(symbol)) {
+                is ProviderResult.Success -> result.value.recurringMarket()
+                is ProviderResult.Failure -> null
+            }
+    }
+
+    suspend fun saveRecurringPlan(plan: RecurringPlan, previous: RecurringPlan?): Boolean = withContext(ioDispatcher) {
+        saveRecurringLedger { current ->
+            current.updateRecurringPlan(plan, previous, System.currentTimeMillis()) { UUID.randomUUID().toString() }
+        }
+    }
+
+    suspend fun reviewRecurring(id: String, skip: Boolean = false, actual: Transaction? = null): Boolean =
+        withContext(ioDispatcher) {
+            saveRecurringLedger { current ->
+                when {
+                    skip -> current.skipOccurrence(id)
+                    actual != null -> current.correctOccurrence(id, actual)
+                    else -> current.confirmOccurrence(id)
+                }
+            }
+        }
+
+    @Synchronized
+    private fun saveRecurringRun(
+        plan: RecurringPlan,
+        rows: List<Pair<ScheduledOccurrence, Transaction>>,
+    ): RecurringSave {
+        val current = ledger ?: return RecurringSave.FAILED
+        if (current.isReadOnly) return RecurringSave.FAILED
+        val updated = current.recordRecurringRun(plan, rows, System.currentTimeMillis()) ?: return RecurringSave.STALE
+        if (updated == current) return RecurringSave.SAVED
+        try {
+            store.saveLedger(updated)
+        } catch (_: IOException) {
+            return RecurringSave.FAILED
+        }
+        ledger = updated
+        if (updated.transactions != current.transactions && updated.canDeriveHoldings()) {
+            _user.updateAndGet { it.copy(holdings = updated.displayHoldings()) }
+            saveUserNow()
+            updateWidgets()
+        }
+        return RecurringSave.SAVED
+    }
+
+    @Synchronized
+    private fun saveRecurringLedger(transform: (Ledger) -> Ledger): Boolean {
+        val current = ledger ?: return false
+        if (current.isReadOnly) return false
+        val updated = transform(current).pruneArchivedPlans(System.currentTimeMillis())
+        if (updated == current) return false
+        try {
+            store.saveLedger(updated)
+        } catch (_: IOException) {
+            return false
+        }
+        ledger = updated
+        if (updated.transactions != current.transactions && updated.canDeriveHoldings()) {
+            _user.updateAndGet { it.copy(holdings = updated.displayHoldings()) }
+            saveUserNow()
+            updateWidgets()
+        }
+        return true
+    }
 
     fun setNote(symbol: String, note: String) = update(EFFECT_NONE) { cur ->
         cur.copy(notes = if (note.isBlank()) cur.notes - symbol else cur.notes + (symbol to note.trim()))
@@ -268,7 +639,8 @@ class Repository internal constructor(
      * Saves a full configuration; the legacy symbol/theme maps are kept in sync for downgrades.
      */
     fun setWidgetConfig(config: WidgetConfig) {
-        if (config.appWidgetId in _user.value.widgetConfigsRaw) return
+        val current = _user.value
+        if (config.appWidgetId in current.widgetConfigsRaw && config.appWidgetId !in current.detachedWidgetIds) return
         update(EFFECT_WIDGETS) { it.withWidgetConfig(config) }
         when (val source = config.source) {
             is WidgetSource.Symbols -> {
@@ -305,20 +677,13 @@ class Repository internal constructor(
             widgetThemes = it.widgetThemes - ids.toSet(),
             widgetConfigs = removeWidgetConfigs(it.widgetConfigs, ids),
             widgetConfigsRaw = it.widgetConfigsRaw - ids.toSet(),
+            detachedWidgetIds = it.detachedWidgetIds - ids.toSet(),
         )
     }
 
     /** After a restore from backup, placed widgets come back under new ids. */
-    fun remapWidgets(oldIds: IntArray, newIds: IntArray) = update(EFFECT_WIDGETS) { cur ->
-        val moved = oldIds.indices.mapNotNull { i -> cur.widgets[oldIds[i]]?.let { symbols -> newIds.getOrNull(i)?.to(symbols) } }
-        val themes = oldIds.indices.mapNotNull { i -> cur.widgetThemes[oldIds[i]]?.let { t -> newIds.getOrNull(i)?.to(t) } }
-        val raw = oldIds.indices.mapNotNull { i -> cur.widgetConfigsRaw[oldIds[i]]?.let { r -> newIds.getOrNull(i)?.to(r) } }
-        cur.copy(
-            widgets = cur.widgets - oldIds.toSet() + moved,
-            widgetThemes = cur.widgetThemes - oldIds.toSet() + themes,
-            widgetConfigs = remapWidgetConfigs(cur.widgetConfigs, oldIds, newIds),
-            widgetConfigsRaw = cur.widgetConfigsRaw - oldIds.toSet() + raw,
-        )
+    internal fun remapWidgets(oldIds: IntArray, newIds: IntArray, kinds: Map<Int, WidgetKind>) = update(EFFECT_WIDGETS) { cur ->
+        remapBackupWidgets(cur, oldIds, newIds, kinds)
     }
 
     fun updateSettings(transform: (Settings) -> Settings) {
@@ -438,13 +803,36 @@ class Repository internal constructor(
             lastSuccess = if (only == null && fresh.isNotEmpty()) now else before.lastSuccess,
             lastAttempt = if (only == null) now else before.lastAttempt,
             lastError = refresh.marketError(before.lastError, targeted = only != null),
+            dailyCloses = before.dailyCloses,
         )
         // Keep movers that arrived while the quotes were in flight; a refresh never clears them.
-        _market.update { current -> updated.copy(movers = current.movers) }
+        // Cached dividend events and fundamentals live for a day and must survive refreshes too.
+        // Daily closes are pruned to the symbols that still have an enabled period alert, so
+        // histories of deleted alerts or removed symbols do not stay in market.json forever.
+        val periodSymbols = _user.value.alerts
+            .filter { it.enabled && it.kind == AlertKind.PCT_PERIOD }
+            .map { it.symbol }
+            .toSet()
+        _market.update { current ->
+            updated.copy(
+                quotes = updated.quotes.mapValues { (symbol, quote) ->
+                    val cached = current.quotes[symbol]
+                    if (cached == null) quote else quote.copy(
+                        earningsDate = cached.earningsDate,
+                        dividendDate = cached.dividendDate,
+                    )
+                },
+                movers = current.movers,
+                events = current.events,
+                dailyCloses = current.dailyCloses.filterKeys { it in periodSymbols },
+                fundamentals = current.fundamentals,
+            ).pruneSnapshots(System.currentTimeMillis())
+        }
         scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
         if (fresh.isNotEmpty()) {
             updateWidgets()
-            checkAlerts(fresh)
+            checkAlerts(fresh, u)
+            checkDateReminders()
         }
         return refresh
     }
@@ -502,37 +890,234 @@ class Repository internal constructor(
         return MarketHours.anyActive(tracked.mapNotNull { _market.value.quotes[it] }, now)
     }
 
-    /** A detail-chart range; 1D comes straight from the cache, others are fetched and kept briefly. */
+    /**
+     * A detail-chart range, fetched once and kept briefly. A one-day chart falls back to the
+     * points cached with its quote when the request brings nothing (offline, or Yahoo's
+     * cooldown), so today's chart never disappears just because a refresh was refused.
+     */
     suspend fun range(symbol: String, range: ChartRange): RangeSeries? {
-        if (range == ChartRange.D1) {
-            val q = _market.value.quotes[symbol] ?: return null
-            if (q.intraday.size < 2) return null
-            return RangeSeries(q.intraday, q.previousClose)
-        }
         val key = "$symbol|${range.name}"
+        val oneDay = range == ChartRange.D1
+        var quote = if (oneDay) _market.value.quotes[symbol] else null
+        fun hasRecentQuote() = quote?.let { System.currentTimeMillis() - it.fetchedAt < rangeTtl(range) } == true
+        if (oneDay && provider is YahooProvider) {
+            if (!hasRecentQuote() && refreshMutex.isLocked) {
+                // The refresh may have parsed the chart already and still be publishing its quotes.
+                refreshMutex.withLock { quote = _market.value.quotes[symbol] }
+            }
+            if (hasRecentQuote()) quoteDay(symbol, range)?.let { return it }
+        }
         val now = System.currentTimeMillis()
-        rangeCache[key]?.let { (t, s) -> if (now - t < rangeTtl(range)) return s }
-        val series = when (val result = provider.history(symbol, range)) {
-            is ProviderResult.Success -> result.value
-            is ProviderResult.Failure -> when (result.error) {
-                ProviderError.NotFound, ProviderError.Unavailable -> return null
-                else -> throw IOException(result.error.message())
+        rangeCache[key]?.let { (t, s) ->
+            if (now - t < rangeTtl(range) && t >= (quote?.fetchedAt ?: 0L)) return s
+        }
+        var failure: ProviderError? = null
+        val series = try {
+            when (val result = provider.history(symbol, range)) {
+                is ProviderResult.Success -> result.value
+                is ProviderResult.Failure -> {
+                    failure = result.error
+                    null
+                }
+            }
+        } catch (e: IOException) {
+            return quoteDay(symbol, range) ?: throw e
+        }
+        if (series == null) {
+            val cached = quoteDay(symbol, range)
+            if (cached != null) return cached
+            val error = failure
+            if (error != null && error != ProviderError.NotFound && error != ProviderError.Unavailable) {
+                throw IOException(error.message())
+            }
+            return null
+        }
+        if (oneDay) {
+            val current = _market.value.quotes[symbol]
+            if (current?.fetchedAt != quote?.fetchedAt || current?.dayChart != quote?.dayChart) {
+                return current?.dayChart ?: series
             }
         }
         rangeCache[key] = now to series
         return series
     }
 
-    suspend fun news(symbol: String): List<NewsItem> {
+    /** The one-day chart already cached with a quote; other ranges have no offline copy. */
+    private fun quoteDay(symbol: String, range: ChartRange): RangeSeries? {
+        if (range != ChartRange.D1) return null
+        val q = _market.value.quotes[symbol] ?: return null
+        q.dayChart?.let { return it }
+        if (q.intraday.size < 2) return null
+        return RangeSeries(q.intraday, q.previousClose, q.currency)
+    }
+
+    suspend fun news(
+        symbol: String,
+        limit: Int = 6,
+        fresh: Boolean = false,
+        includeRss: Boolean = true,
+    ): List<NewsItem> {
         val now = System.currentTimeMillis()
-        newsCache[symbol]?.let { (t, n) -> if (now - t < NEWS_TTL) return n }
-        val result = provider.news(symbol)
+        // Search-only feed lists are cached apart so a detail view still gets the RSS headlines.
+        val cacheKey = if (includeRss) symbol else "$symbol|feed"
+        if (!fresh) newsCache[cacheKey]?.let { (t, n) -> if (now - t < NEWS_TTL) return n.take(limit) }
+        val result = provider.news(symbol, includeRss)
         val news = when (result) {
-            is ProviderResult.Success -> result.value.take(6)
+            is ProviderResult.Success -> result.value
             is ProviderResult.Failure -> throw IOException(result.error.message())
         }
-        newsCache[symbol] = now to news
-        return news
+        newsCache[cacheKey] = now to news
+        return news.take(limit)
+    }
+
+    /**
+     * News for the personal feed: one fetch per symbol, merged and deduplicated, newest first.
+     * A symbol that fails does not hide the others; the result is cached for 30 minutes and
+     * kept on disk only as a disposable cache so the feed opens offline. Feed fetches use the
+     * cheaper single-source request and a small permit so a 12-symbol open stays well inside
+     * Yahoo's rate limits and never trips the client-wide cooldown for quote refreshes.
+     */
+    suspend fun feedNews(symbols: List<String>, force: Boolean = false): FeedNewsResult {
+        val wanted = symbols.map { it.uppercase(Locale.ROOT) }
+            .filter { it.isNotBlank() }.distinct().take(NewsFeed.MAX_SYMBOLS)
+        if (wanted.isEmpty()) return FeedNewsResult(emptyList())
+        val key = wanted.sorted().joinToString(",")
+        val now = System.currentTimeMillis()
+        if (!force) {
+            feedCache[key]?.let { (t, n) -> if (now - t < FEED_TTL) return FeedNewsResult(n) }
+            cachedFeed()?.takeIf { it.key == key && now - it.savedAt < FEED_TTL && it.items.isNotEmpty() }?.let { cached ->
+                feedCache[key] = cached.savedAt to cached.items
+                return FeedNewsResult(cached.items)
+            }
+        }
+        val permits = Semaphore(MAX_FEED_PARALLEL)
+        val perSymbol = coroutineScope {
+            wanted.map { symbol ->
+                async(ioDispatcher) {
+                    permits.withPermit {
+                        val items = try {
+                            news(symbol, limit = NEWS_PER_FEED_SYMBOL, fresh = force, includeRss = false)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: IOException) {
+                            null
+                        }
+                        symbol to items
+                    }
+                }
+            }.awaitAll()
+        }
+        val failedSymbols = perSymbol.filter { it.second == null }.map { it.first }
+        val merged = withContext(Dispatchers.Default) {
+            NewsDedupe.merge(perSymbol.flatMap { (symbol, items) -> items.orEmpty().map { it.taggedWith(symbol) } })
+        }
+        if (merged.isEmpty() && failedSymbols.size == wanted.size) return FeedNewsResult(emptyList(), failedSymbols)
+        feedCache[key] = now to merged
+        saveFeed(key, merged, now)
+        return FeedNewsResult(merged, failedSymbols)
+    }
+
+    private suspend fun cachedFeed(): CachedNews? {
+        val file = newsCacheFile ?: return null
+        synchronized(feedDiskLock) { if (feedDiskLoaded) return feedDisk }
+        val loaded = withContext(ioDispatcher) {
+            try {
+                if (file.isFile) NewsJson.decode(file.readText(Charsets.UTF_8)) else null
+            } catch (_: IOException) {
+                null
+            }
+        }
+        synchronized(feedDiskLock) {
+            feedDisk = loaded
+            feedDiskLoaded = true
+        }
+        return loaded
+    }
+
+    private suspend fun saveFeed(key: String, items: List<NewsItem>, now: Long) {
+        val file = newsCacheFile ?: return
+        synchronized(feedDiskLock) {
+            feedDisk = CachedNews(now, key, items)
+            feedDiskLoaded = true
+        }
+        withContext(ioDispatcher) {
+            val tmp = File(file.parentFile, file.name + ".tmp")
+            try {
+                file.parentFile?.mkdirs()
+                tmp.writeText(NewsJson.encode(now, key, items), Charsets.UTF_8)
+                file.delete()
+                if (!tmp.renameTo(file)) tmp.delete()
+            } catch (_: IOException) {
+                // Disposable cache: the feed is already in memory and the next open refetches.
+                tmp.delete()
+            }
+        }
+    }
+
+    /**
+     * Dividends and splits for a symbol, fetched once and cached in market data for 24 hours.
+     * A failed fetch returns the previous snapshot (if any) instead of dropping it. The mutex
+     * makes concurrent opens share one request per symbol instead of hammering Yahoo.
+     */
+    suspend fun events(symbol: String): EventsSnapshot? {
+        val cached = _market.value.events[symbol]
+        if (cached?.isFresh(System.currentTimeMillis()) == true) return cached
+        return eventsMutex.withLock {
+            val now = System.currentTimeMillis()
+            val current = _market.value.events[symbol]
+            if (current?.isFresh(now) == true) return@withLock current
+            val fetcher = eventsProvider ?: return@withLock current
+            when (val result = fetcher.events(symbol)) {
+                is ProviderResult.Success -> {
+                    // The provider returns zero or one snapshot for a symbol; one request, one symbol.
+                    val snapshot = result.value.firstOrNull() ?: return@withLock current
+                    _market.update { it.copy(events = it.events + (symbol to snapshot)).pruneSnapshots(System.currentTimeMillis()) }
+                    scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
+                    snapshot
+                }
+                is ProviderResult.Failure -> current
+            }
+        }
+    }
+
+    /** Cached fundamentals for a symbol, if its detail screen has been opened in the last day. */
+    fun cachedFundamentals(symbol: String): Fundamentals? = _market.value.fundamentals[symbol]
+
+    /**
+     * Fundamentals for one symbol, fetched lazily when its detail screen opens and cached for
+     * 24 h in the persisted market data. A cached copy older than the TTL is still shown while
+     * one refresh is attempted; when that fails the cached copy is returned again, because an old
+     * snapshot with its timestamp beats an empty screen. Nothing polls: only the caller fetches.
+     */
+    suspend fun fundamentals(symbol: String): ProviderResult<Fundamentals> = fundamentals(symbol, keepStale = true)
+
+    private suspend fun fundamentals(symbol: String, keepStale: Boolean): ProviderResult<Fundamentals> {
+        val source = fundamentalsProvider ?: return ProviderResult.Failure(ProviderError.Unavailable)
+        val cached = cachedFundamentals(symbol)
+        if (cached != null && !FundamentalsRules.isStale(cached, System.currentTimeMillis())) {
+            return ProviderResult.Success(cached)
+        }
+        // Serialize the fetches so a recomposition or a second screen never doubles the request.
+        return fundamentalsMutex.withLock {
+            val current = cachedFundamentals(symbol)
+            if (current != null && !FundamentalsRules.isStale(current, System.currentTimeMillis())) {
+                return@withLock ProviderResult.Success(current)
+            }
+            val fetched = withContext(ioDispatcher) { source.fundamentals(symbol) }
+            when (fetched) {
+                is ProviderResult.Success -> {
+                    synchronized(this) {
+                        _market.update {
+                            it.copy(fundamentals = it.fundamentals + (symbol to fetched.value))
+                                .pruneSnapshots(System.currentTimeMillis())
+                        }
+                    }
+                    scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
+                    fetched
+                }
+                is ProviderResult.Failure -> current?.takeIf { keepStale }?.let { ProviderResult.Success(it) } ?: fetched
+            }
+        }
     }
 
     /**
@@ -553,6 +1138,7 @@ class Repository internal constructor(
 
     // ---- Internals --------------------------------------------------------------------
 
+    @Synchronized
     private fun update(effects: Int, transform: (UserData) -> UserData): UserData {
         val updated = _user.updateAndGet(transform)
         saveUser()
@@ -565,9 +1151,10 @@ class Repository internal constructor(
         scope.launch(ioDispatcher) { saveUserNow() }
     }
 
-    private fun saveUserNow() = synchronized(saveLock) {
+    @Synchronized
+    private fun saveUserNow() {
         val current = _user.value
-        val snapshot = if (ledger?.canDeriveHoldings() == true) current else current.copy(holdings = userLoad.user.holdings)
+        val snapshot = if (ledger?.canDeriveHoldings() == true) current else current.copy(holdings = fallbackHoldings)
         store.saveUser(snapshot).forEach(::reportStorageNotice)
     }
 
@@ -582,23 +1169,124 @@ class Repository internal constructor(
         scope.launch { widgetMutex.withLock { platform.updateWidgets() } }
     }
 
-    private fun checkAlerts(fresh: Map<String, Quote>) {
-        val u = _user.value
-        if (!u.settings.alertsEnabled || u.alerts.none { it.enabled }) return
-        val (hits, _) = AlertRules.evaluate(u.alerts, fresh)
-        if (hits.isEmpty()) return
-        val fired = hits.associateBy { it.alert.id }
-        update(EFFECT_NONE) { cur ->
-            cur.copy(alerts = cur.alerts.map { a ->
-                val hit = fired[a.id] ?: return@map a
-                if (a.kind == AlertKind.MOVE) a.copy(lastFiredDay = AlertRules.localDay(hit.quote)) else a.copy(enabled = false)
-            })
+    fun knownEventDates(symbol: String): Pair<LocalDate?, LocalDate?> {
+        val market = _market.value
+        return scheduledEventDates(market.fundamentals[symbol], market.quotes[symbol], System.currentTimeMillis())
+    }
+
+    /** Refresh only the fundamentals needed by enabled reminders, even when markets are closed. */
+    internal suspend fun refreshReminderFundamentals() = reminderRefreshMutex.withLock {
+        if (fundamentalsProvider == null) return@withLock
+        val enabled = reminderSymbols(_user.value)
+        reminderRetryAt.keys.retainAll(enabled)
+        for (symbol in enabled) {
+            val now = System.currentTimeMillis()
+            if (now < reminderCooldownUntil) break
+            if (now < (reminderRetryAt[symbol] ?: 0L) || symbol !in reminderSymbols(_user.value)) continue
+            when (val result = fundamentals(symbol, keepStale = false)) {
+                is ProviderResult.Success -> reminderRetryAt.remove(symbol)
+                is ProviderResult.Failure -> {
+                    val error = result.error
+                    val delay = maxOf(
+                        REMINDER_RETRY_MS, (error as? ProviderError.RateLimited)?.retryAfterMs ?: 0L,
+                    )
+                    val failedAt = System.currentTimeMillis()
+                    val retryAt = failedAt + delay.coerceAtMost(Long.MAX_VALUE - failedAt)
+                    reminderRetryAt[symbol] = retryAt
+                    if (error is ProviderError.RateLimited) {
+                        reminderCooldownUntil = retryAt
+                        break
+                    }
+                }
+            }
         }
-        hits.forEach(platform::notifyAlert)
+    }
+
+    private fun reminderSymbols(user: UserData): Set<String> =
+        if (!user.settings.alertsEnabled) emptySet() else user.alerts.asSequence()
+            .filter { it.enabled && (it.kind == AlertKind.EARNINGS || it.kind == AlertKind.DIVIDEND) }
+            .map { it.symbol }.toSet()
+
+    /**
+     * Date-only reminders run even when every market is closed, so a reminder due over a
+     * weekend or holiday is not delayed until the next open.
+     */
+    @Synchronized
+    fun checkDateReminders() {
+        val u = _user.value
+        if (reminderSymbols(u).isEmpty()) return
+        val now = System.currentTimeMillis()
+        val quotes = _market.updateAndGet { it.pruneSnapshots(now) }.quotes
+        val result = AlertEngine.evaluateDateReminders(u.alerts, quotes, now)
+        applyEvaluation(u.alerts, result)
+    }
+
+    private suspend fun checkAlerts(fresh: Map<String, Quote>, u: UserData) {
+        if (!u.settings.alertsEnabled || u.alerts.none { it.enabled }) return
+        val periodSymbols = u.alerts
+            .filter { it.enabled && it.kind == AlertKind.PCT_PERIOD }
+            .map { it.symbol }
+            .distinct()
+        ensureDailyCloses(periodSymbols)
+        val now = System.currentTimeMillis()
+        val result = AlertEngine.evaluate(
+            u.alerts.filter { it.kind != AlertKind.EARNINGS && it.kind != AlertKind.DIVIDEND },
+            fresh,
+            _market.value.dailyCloses,
+            now,
+            u.settings.refreshMinutes,
+        )
+        applyEvaluation(u.alerts, result)
+    }
+
+    /** Persists re-arm and once-a-day state even when nothing fired, then notifies each hit. */
+    @Synchronized
+    private fun applyEvaluation(evaluated: List<PriceAlert>, result: AlertEvaluation) {
+        while (true) {
+            val current = _user.value
+            if (!current.settings.alertsEnabled) return
+            val committed = commitAlertEvaluation(current.alerts, evaluated, result)
+            if (committed.updated == current.alerts) return
+            if (_user.compareAndSet(current, current.copy(alerts = committed.updated))) {
+                saveUser()
+                committed.hits.forEach(platform::notifyAlert)
+                return
+            }
+        }
+    }
+
+    /**
+     * Loads daily closes for period-move alerts from the provider, at most every
+     * [DAILY_CLOSES_TTL], and keeps them in market.json so a restart can still evaluate them.
+     */
+    private suspend fun ensureDailyCloses(symbols: List<String>) {
+        if (symbols.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val cached = _market.value.dailyCloses
+        // Retry at once when the cache has no history (e.g. pruned while the alert was off).
+        val todo = symbols.filter {
+            now - (dailyClosesAt[it] ?: 0L) >= DAILY_CLOSES_TTL || it !in cached
+        }
+        if (todo.isEmpty()) return
+        val gate = Semaphore(MAX_PARALLEL)
+        val fetched = coroutineScope {
+            todo.map { symbol -> async { symbol to gate.withPermit { provider.history(symbol, ChartRange.M3) } } }.awaitAll()
+        }
+        val closes = LinkedHashMap<String, List<PricePoint>>()
+        for ((symbol, result) in fetched) {
+            // Only a success counts as attempted; a failure must retry sooner than the TTL.
+            if (result is ProviderResult.Success) {
+                closes[symbol] = result.value.points
+                dailyClosesAt[symbol] = now
+            }
+        }
+        if (closes.isEmpty()) return
+        _market.update { current -> current.copy(dailyCloses = current.dailyCloses + closes) }
+        scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
     }
 
     private fun rangeTtl(range: ChartRange): Long = when (range) {
-        ChartRange.W1, ChartRange.M1 -> 5 * 60_000L
+        ChartRange.D1, ChartRange.W1, ChartRange.M1 -> 5 * 60_000L
         else -> 60 * 60_000L
     }
 
@@ -614,7 +1302,13 @@ class Repository internal constructor(
         const val MIN_REFRESH_GAP = 60_000L
         const val MIN_MOVERS_GAP = 60_000L
         const val MAX_PARALLEL = 6
+        const val REMINDER_RETRY_MS = 15 * 60_000L
         const val MAX_MOVERS_PARALLEL = 2
         const val NEWS_TTL = 15 * 60_000L
+        const val FEED_TTL = 30 * 60_000L
+        // A feed open runs on top of any refresh, so it gets a small slice of the parallel budget.
+        const val MAX_FEED_PARALLEL = 3
+        const val NEWS_PER_FEED_SYMBOL = 12
+        const val DAILY_CLOSES_TTL = 6 * 60 * 60_000L
     }
 }

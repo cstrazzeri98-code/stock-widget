@@ -1,10 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Android 11 and lower: back up the list, holdings, alerts, notes and settings; prices are refetched. -->
+<!-- Android 11 and lower: only the primary user and ledger files are included, and only when the
+     backup transport reports client-side encryption (requireFlags is honoured on Android 9+; Android 8
+     ignores it, see docs/PRIVACY_AUDIT.md). This allowlist excludes market caches, safety copies,
+     corrupt archives and restore staging. -->
 <full-backup-content>
     <include
         domain="file"
-        path="data/user.json" />
+        path="data/user.json"
+        requireFlags="clientSideEncryption" />
     <include
         domain="file"
-        path="data/ledger.json" />
+        path="data/ledger.json"
+        requireFlags="clientSideEncryption" />
 </full-backup-content>

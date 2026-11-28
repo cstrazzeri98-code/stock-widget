@@ -78,7 +78,7 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
                 TextField(
                     value = query,
                     onValueChange = { vm.query.value = it },
-                    placeholder = { Text(stringResource(R.string.search_hint), maxLines = 1) },
+                    placeholder = { Text(stringResource(R.string.search_hint), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingIcon = { AppIcon(R.drawable.ic_search, null, Modifier.size(20.dp)) },
                     trailingIcon = {
                         if (query.isNotEmpty()) {

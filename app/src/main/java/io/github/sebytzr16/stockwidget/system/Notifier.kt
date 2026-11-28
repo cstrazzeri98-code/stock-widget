@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.text.format.DateUtils
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -16,6 +17,12 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertHit
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.Quote
+import io.github.sebytzr16.stockwidget.core.exchangeZone
+import io.github.sebytzr16.stockwidget.core.eventCalendarDate
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 /** Price-alert notifications. */
 object Notifier {
@@ -40,6 +47,7 @@ object Notifier {
         if (!canNotify(context)) return
         val q = hit.quote
         val a = hit.alert
+        val price = Fmt.price(q.price, q.currency, q.priceHint)
         val title = when (a.kind) {
             AlertKind.ABOVE -> context.getString(R.string.alert_title_above, q.displaySymbol, Fmt.price(a.value, q.currency, q.priceHint))
             AlertKind.BELOW -> context.getString(R.string.alert_title_below, q.displaySymbol, Fmt.price(a.value, q.currency, q.priceHint))
@@ -48,8 +56,19 @@ object Notifier {
                 q.displaySymbol,
                 Fmt.percent(q.changePercent, signed = false),
             )
+            AlertKind.PCT_PERIOD -> context.getString(
+                R.string.alert_title_period,
+                q.displaySymbol,
+                Fmt.percent(hit.percent ?: a.value),
+                a.periodDays,
+            )
+            AlertKind.HIGH_52W -> context.getString(R.string.alert_title_high, q.displaySymbol, price)
+            AlertKind.LOW_52W -> context.getString(R.string.alert_title_low, q.displaySymbol, price)
+            AlertKind.EARNINGS -> context.getString(R.string.alert_title_earnings, q.displaySymbol, dateText(context, q.earningsDate, q))
+            AlertKind.DIVIDEND -> context.getString(R.string.alert_title_dividend, q.displaySymbol, dateText(context, q.dividendDate, q))
         }
-        val text = context.getString(R.string.alert_text, Fmt.price(q.price, q.currency, q.priceHint), Fmt.percent(q.changePercent))
+        val at = if (q.marketTime > 0L) q.marketTime else q.fetchedAt
+        val text = context.getString(R.string.alert_text, price, Fmt.percent(q.changePercent), timeText(context, at))
         val open = PendingIntent.getActivity(
             context,
             a.id.toInt(),
@@ -66,4 +85,19 @@ object Notifier {
             .build()
         NotificationManagerCompat.from(context).notify(a.id.toInt(), notification)
     }
+
+    /** The date an earnings or dividend reminder refers to, or an em dash when unknown. */
+    private fun dateText(context: Context, date: Long?, quote: Quote): String = if (date == null || date <= 0L) Fmt.UNAVAILABLE
+    else formatEventDate(date, quote, context.resources.configuration.locales[0])
+
+    /** The price timestamp, so a notification never implies a fresher price than it saw. */
+    private fun timeText(context: Context, at: Long): String = if (at <= 0L) Fmt.UNAVAILABLE
+    else DateUtils.formatDateTime(
+        context,
+        at,
+        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME,
+    )
 }
+
+internal fun formatEventDate(date: Long, quote: Quote, locale: Locale): String =
+    eventCalendarDate(date, exchangeZone(quote)).format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale))

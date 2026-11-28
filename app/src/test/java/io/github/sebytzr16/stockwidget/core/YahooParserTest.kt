@@ -141,6 +141,14 @@ class YahooParserTest {
     }
 
     @Test
+    fun rangeSeriesCarriesItsQuoteCurrency() {
+        val json = """{"chart":{"result":[{"meta":{"symbol":"VOD.L","currency":"GBp","chartPreviousClose":100.0},
+            "timestamp":[1,2],"indicators":{"quote":[{"close":[100.0,110.0]}]}}],"error":null}}"""
+        val series = YahooParser.toRangeSeries(YahooParser.parseChart(json))!!
+        assertEquals("GBp", series.currency)
+    }
+
+    @Test
     fun searchKeepsTradeableTypesOnly() {
         val json = """{"quotes":[
             {"symbol":"AAPL","shortname":"Apple Inc.","longname":"Apple Inc.","quoteType":"EQUITY","exchDisp":"NASDAQ"},

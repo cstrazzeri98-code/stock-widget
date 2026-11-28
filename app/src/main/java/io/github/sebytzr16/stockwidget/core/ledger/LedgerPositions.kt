@@ -11,6 +11,11 @@ data class LedgerPosition(
     val investedAmount: BigDecimal = BigDecimal.ZERO,
     val realizedGain: BigDecimal = BigDecimal.ZERO,
     val fees: BigDecimal = BigDecimal.ZERO,
+    /**
+     * Fees recorded by standalone FEE transactions. Trade fees are already netted into the
+     * cost basis and realized gain, so only these are additional expenses.
+     */
+    val standaloneFees: BigDecimal = BigDecimal.ZERO,
     val dividends: BigDecimal = BigDecimal.ZERO,
     val currency: String = "",
     val containsEstimates: Boolean = false,
@@ -29,6 +34,7 @@ fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition
         it.status == TransactionStatus.CONFIRMED || it.status == TransactionStatus.ESTIMATED
     }.distinctBy { it.id }
     val byId = ordered.associateBy { it.id }
+    val inactiveById = transactions.filter { it.status == TransactionStatus.PENDING }.associateBy { it.id }
     val targets = ordered.filter { it.type == TransactionType.CORRECTION }.mapNotNull { correction ->
         val target = byId[correction.reversedId]
         if (target == null || target.id == correction.id || target.symbol != correction.symbol) null
@@ -52,7 +58,10 @@ fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition
         if (trade.type != TransactionType.CORRECTION) continue
         val target = targets[trade.id]
         if (trade.id !in reversed) {
-            flag(trade, target == null)
+            val pending = inactiveById[trade.reversedId]
+            val replacesPending = pending != null && pending.symbol == trade.symbol &&
+                trade.occurrenceId != null && trade.occurrenceId == pending.occurrenceId
+            flag(trade, target == null && !replacesPending)
             if (target != null) reversed += target
         }
         if (target != null) {
@@ -138,8 +147,15 @@ private fun LedgerPosition.apply(trade: Transaction): LedgerPosition {
             )
         }
         TransactionType.DIVIDEND -> updated.copy(dividends = dividends + shares * price)
-        // Standalone fees are reported as expenses separately from trading gains.
-        TransactionType.FEE -> if (trade.fees.signum() == 0) updated.copy(fees = updated.fees + price) else updated
+        // Standalone fees are reported as expenses separately from trading gains. Older rows
+        // record the amount in unitPrice, others in the fees field; both count here once.
+        TransactionType.FEE -> {
+            val amount = if (trade.fees.signum() == 0) price else tradeFees
+            if (amount.signum() == 0) updated else updated.copy(
+                fees = if (trade.fees.signum() == 0) updated.fees + amount else updated.fees,
+                standaloneFees = updated.standaloneFees + amount,
+            )
+        }
         TransactionType.SPLIT -> updated.copy(quantity = quantity * shares)
         // A position edit establishes a new remaining basis without rewriting prior trades.
         TransactionType.POSITION_ADJUSTMENT -> updated.copy(

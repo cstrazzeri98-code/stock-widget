@@ -33,7 +33,11 @@ interface SearchProvider {
 }
 
 interface NewsProvider {
-    suspend fun news(symbol: String): ProviderResult<List<NewsItem>>
+    /**
+     * Stories for one symbol. [includeRss] false fetches only the search-based source, which is
+     * cheaper: the personal feed merges many symbols and must stay well inside rate limits.
+     */
+    suspend fun news(symbol: String, includeRss: Boolean = true): ProviderResult<List<NewsItem>>
 }
 
 interface MarketDataProvider : QuoteProvider, HistoryProvider, SearchProvider, NewsProvider

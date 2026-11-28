@@ -1,5 +1,7 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.backup.BackupFiles
+import io.github.sebytzr16.stockwidget.core.backup.BackupSnapshot
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.LedgerCodec
 import io.github.sebytzr16.stockwidget.core.ledger.RawLedgerRows
@@ -45,11 +47,22 @@ class FileStore internal constructor(private val dir: File, private val readFile
     private val legacyBackup = File(dir, "user.v1.backup.json")
     private var userReadFailedAtStartup = false
     private var ledgerReadFailure: LedgerLoad? = null
+    private val backupFiles = BackupFiles(dir)
+    private var restoreRecoveryFailed = false
+
+    init {
+        try {
+            backupFiles.recover()
+        } catch (_: IOException) {
+            restoreRecoveryFailed = true
+        }
+    }
 
     fun loadUser(): UserData = loadUserState().user
 
     @Synchronized
     internal fun loadUserState(now: Long = System.currentTimeMillis()): UserLoad {
+        if (restoreRecoveryFailed) return UserLoad(UserData(), StorageNotice(StorageNoticeKind.USER_UNAVAILABLE))
         val source = try {
             readBytes(userFile)
         } catch (e: IOException) {
@@ -65,10 +78,11 @@ class FileStore internal constructor(private val dir: File, private val readFile
 
     fun loadMarket(): MarketData =
         runCatching { readBytes(marketFile)?.let { Codec.decodeMarket(it.toString(Charsets.UTF_8)) } }
-            .getOrNull() ?: MarketData()
+            .getOrNull()?.pruneSnapshots(System.currentTimeMillis()) ?: MarketData()
 
     @Synchronized
     fun saveUser(user: UserData): List<StorageNotice> {
+        if (restoreRecoveryFailed) return listOf(StorageNotice(StorageNoticeKind.USER_SAVE_FAILED))
         val source = try {
             readBytes(userFile)
         } catch (e: IOException) {
@@ -99,7 +113,7 @@ class FileStore internal constructor(private val dir: File, private val readFile
     @Synchronized
     fun saveMarket(m: MarketData) {
         try {
-            writeAtomic(marketFile, Codec.encodeMarket(m).toByteArray(Charsets.UTF_8))
+            writeAtomic(marketFile, Codec.encodeMarket(m.pruneSnapshots(System.currentTimeMillis())).toByteArray(Charsets.UTF_8))
         } catch (_: IOException) {
             // Keep running on the in-memory cache.
         }
@@ -107,6 +121,7 @@ class FileStore internal constructor(private val dir: File, private val readFile
 
     @Synchronized
     fun loadLedger(market: MarketData = MarketData(), now: Long = System.currentTimeMillis()): LedgerLoad {
+        if (restoreRecoveryFailed) return blockLedgerWrites("Restore recovery is pending")
         ledgerReadFailure?.let { return it }
         val ledgerSource = try {
             readBytes(ledgerFile)
@@ -151,6 +166,7 @@ class FileStore internal constructor(private val dir: File, private val readFile
     @Synchronized
     @Throws(IOException::class)
     fun saveLedger(ledger: Ledger) {
+        if (restoreRecoveryFailed) throw IOException("Restore recovery is pending")
         if (ledgerReadFailure != null) throw IOException("Ledger could not be opened this session")
         if (ledger.isReadOnly) throw IOException("Unsupported ledger version ${ledger.version}")
         val existing = try {
@@ -166,6 +182,34 @@ class FileStore internal constructor(private val dir: File, private val readFile
             if (existing.rawRows != ledger.rawRows) throw IOException("Unrecognized ledger rows changed on disk")
         }
         writeAtomic(ledgerFile, LedgerCodec.encode(ledger).toByteArray(Charsets.UTF_8))
+    }
+
+    @Synchronized
+    internal fun backupSnapshot(userJson: String, ledger: Ledger): BackupSnapshot {
+        ensureBackupStorage()
+        val source = readBytes(userFile)?.let(::decodeText)
+        val user = JSONObject(source ?: userJson)
+        val current = JSONObject(userJson)
+        user.remove("widgetConfigsDetached")
+        current.keys().forEach { user.put(it, current.get(it)) }
+        val ledgerJson = readBytes(ledgerFile)?.let(::decodeText) ?: LedgerCodec.encode(ledger)
+        return BackupSnapshot(user.toString(), ledgerJson)
+    }
+
+    @Synchronized
+    internal fun restoreBackup(snapshot: BackupSnapshot, current: BackupSnapshot) {
+        ensureBackupStorage()
+        try {
+            backupFiles.restore(snapshot, current)
+        } finally {
+            if (backupFiles.hasPendingRestore()) restoreRecoveryFailed = true
+        }
+    }
+
+    private fun ensureBackupStorage() {
+        if (restoreRecoveryFailed || userReadFailedAtStartup || ledgerReadFailure != null) {
+            throw IOException("Backup storage is unavailable")
+        }
     }
 
     private fun recoverUser(now: Long, reason: Exception): StorageNotice {

@@ -22,6 +22,7 @@ class LedgerPositionsTest {
         verify("228", result.investedAmount)
         verify("73", result.realizedGain)
         verify("5.5", result.fees)
+        verify("0.5", result.standaloneFees)
         verify("3", result.dividends)
         assertFalse(result.hasInconsistency)
         assertFalse(result.containsEstimates)

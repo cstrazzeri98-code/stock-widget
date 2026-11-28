@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.ui.home
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -35,6 +36,7 @@ import io.github.sebytzr16.stockwidget.ui.MoverItemUi
 import io.github.sebytzr16.stockwidget.ui.MoversUi
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.AutoTicker
+import io.github.sebytzr16.stockwidget.ui.components.MoversTickerHeight
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 
@@ -58,7 +60,7 @@ fun MoversStrip(
     val current = movers[index.coerceIn(0, movers.lastIndex)]
 
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = modifier.fillMaxWidth()) {
-        Column(Modifier.fillMaxWidth().heightIn(min = 84.dp).padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)) {
+        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 0.dp, bottom = 4.dp)) {
             MoversHeader(
                 label = label(current),
                 canCycle = movers.size > 1,
@@ -71,7 +73,8 @@ fun MoversStrip(
                 speedDpPerSec = speedDpPerSec,
                 enabled = enabled,
                 onItemClick = { onOpen(it.symbol) },
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                modifier = Modifier.fillMaxWidth(),
+                height = MoversTickerHeight,
             ) { item -> MoverChip(item) }
         }
     }
@@ -94,18 +97,23 @@ private fun MoversHeader(label: String, canCycle: Boolean, onCycle: () -> Unit, 
     val next = stringResource(R.string.movers_next_category)
     val heading = if (label.isEmpty()) stringResource(R.string.movers_title) else label
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Text(
-            heading,
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Box(
+            contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 22.dp)
                 .then(if (canCycle) Modifier.clickable(onClick = onCycle).semantics { contentDescription = next } else Modifier),
-        )
-        IconButton(onClick = onInfo, modifier = Modifier.size(28.dp)) {
-            AppIcon(R.drawable.ic_info, stringResource(R.string.movers_disclaimer), Modifier.size(15.dp), tint = LocalPalette.current.text3)
+        ) {
+            Text(
+                heading,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        IconButton(onClick = onInfo, modifier = Modifier.size(24.dp)) {
+            AppIcon(R.drawable.ic_info, stringResource(R.string.movers_disclaimer), Modifier.size(13.dp), tint = LocalPalette.current.text3)
         }
     }
 }
@@ -121,10 +129,10 @@ private fun MoverChip(item: MoverItemUi) {
     Surface(
         shape = RoundedCornerShape(10.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
-        modifier = Modifier.padding(vertical = 6.dp).fillMaxHeight(),
+        modifier = Modifier.padding(vertical = 3.dp).fillMaxHeight(),
     ) {
-        Column(Modifier.padding(horizontal = 10.dp), verticalArrangement = Arrangement.Center) {
-            Text(item.display, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, maxLines = 1)
+        Row(Modifier.padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(item.display + "  ", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium, maxLines = 1)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     listOfNotNull(arrow, item.change).joinToString(" "),

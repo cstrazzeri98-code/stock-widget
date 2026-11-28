@@ -50,6 +50,15 @@ class FmtTest {
     }
 
     @Test
+    fun valuePercentagesKeepTheirMinusButAddNoPlus() {
+        // A margin or a weight is a value, not a change: −3.50% must not read as 3.50%.
+        assertEquals("46.20%", Fmt.percentValue(46.20, us))
+        assertEquals("−3.50%", Fmt.percentValue(-3.50, us))
+        assertEquals("0.00%", Fmt.percentValue(0.0, us))
+        assertEquals(Fmt.UNAVAILABLE, Fmt.percentValue(null, us))
+    }
+
+    @Test
     fun moneyTotals() {
         assertEquals("£14.08", Fmt.money(14.084, "GBP", false, us))
         assertEquals("¥1,500", Fmt.money(1500.4, "JPY", false, us))
@@ -97,5 +106,14 @@ class FmtTest {
         for (bad in listOf("", " ", ".", "-3", "abc", "1.2.3,4,5", "1e5", "12a")) {
             assertEquals(bad, null, Fmt.parse(bad, us))
         }
+    }
+
+    @Test
+    fun approximateAmountsAreMarkedAndUnavailableStaysADash() {
+        // Value traded is price × volume, so it can only ever be an estimate. The marker is a
+        // translated prefix so it can follow the locale.
+        assertEquals("≈ $48.2M", Fmt.approximate("≈ ", "$48.2M"))
+        assertEquals("~$48.2M", Fmt.approximate("~", "$48.2M"))
+        assertEquals(Fmt.UNAVAILABLE, Fmt.approximate("≈ ", Fmt.UNAVAILABLE))
     }
 }

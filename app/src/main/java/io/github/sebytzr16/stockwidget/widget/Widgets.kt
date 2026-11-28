@@ -56,10 +56,20 @@ abstract class StockWidget(private val kind: WidgetKind) : AppWidgetProvider() {
             RefreshWorker.refreshNow(context)
             return
         }
+        if (intent.action == AppWidgetManager.ACTION_APPWIDGET_RESTORED) {
+            val oldIds = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS) ?: return
+            val newIds = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS) ?: return
+            if (oldIds.isNotEmpty()) onRestored(context, oldIds, newIds)
+            return
+        }
         super.onReceive(context, intent)
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) = background {
+        updateWidgets(context, manager, ids)
+    }
+
+    private fun updateWidgets(context: Context, manager: AppWidgetManager, ids: IntArray) {
         ids.forEach {
             // Configs migrated from pre-config data know no kind; this provider is the answer.
             context.repository.adoptWidgetKind(it, kind.configKind)
@@ -78,7 +88,15 @@ abstract class StockWidget(private val kind: WidgetKind) : AppWidgetProvider() {
     }
 
     override fun onRestored(context: Context, oldIds: IntArray, newIds: IntArray) = background {
-        context.repository.remapWidgets(oldIds, newIds)
+        val manager = AppWidgetManager.getInstance(context)
+        val component = ComponentName(context, kind.provider)
+        val kinds = buildMap {
+            for (id in newIds) {
+                if (manager.getAppWidgetInfo(id)?.provider == component) put(id, kind.configKind)
+            }
+        }
+        context.repository.remapWidgets(oldIds, newIds, kinds)
+        updateWidgets(context, manager, kinds.keys.toIntArray())
     }
 
     private fun background(block: suspend () -> Unit) {

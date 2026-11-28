@@ -16,6 +16,8 @@ import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.MoverCategory
 import io.github.sebytzr16.stockwidget.core.MoverRegion
 import io.github.sebytzr16.stockwidget.core.Portfolio
+import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
@@ -23,9 +25,11 @@ import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.activeWatchItems
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.moversFor
 import io.github.sebytzr16.stockwidget.core.moversKey
 import io.github.sebytzr16.stockwidget.core.orderedWatchItems
+import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.quoteDataStatus
 import io.github.sebytzr16.stockwidget.core.resolveWidgetSymbols
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
@@ -112,6 +116,7 @@ data class HomeUi(
     /** Movers lists for the enabled categories, in the user's order; empty when disabled. */
     val movers: List<MoversUi> = emptyList(),
     val moversEnabled: Boolean = false,
+    val privacyMask: Boolean = false,
 )
 
 data class PositionUi(
@@ -124,13 +129,39 @@ data class PositionUi(
     val totalUp: Boolean,
 )
 
+/** Which quote figure a key-stat row shows, so the merged card can drop what fundamentals repeats. */
+enum class StatKind {
+    OPEN, PREVIOUS_CLOSE, DAY_HIGH, DAY_LOW, DAY_CHANGE, DAY_SWING,
+    YEAR_HIGH, YEAR_LOW, FROM_HIGH, FROM_LOW,
+    VOLUME, VALUE_TRADED, TRADING_HOURS, LAST_TRADE,
+    EXCHANGE, CURRENCY, ASSET_TYPE,
+}
+
 /** One key-stat row; [up] colors the value as a gain or loss when set. */
-data class StatUi(val label: String, val value: String, val up: Boolean? = null)
+data class StatUi(val label: String, val value: String, val kind: StatKind, val up: Boolean? = null)
 
 /** A titled group of key stats, e.g. "Today" or "52 weeks". */
 data class StatGroup(val title: String, val rows: List<StatUi>)
 
-data class AlertUi(val id: Long, val title: String, val subtitle: String, val enabled: Boolean)
+/** The detail screen's fundamentals: fetched when the screen opens, cached for a day. */
+sealed interface FundamentalsLoad {
+    data object Loading : FundamentalsLoad
+    data class Ready(val fundamentals: Fundamentals) : FundamentalsLoad
+    data object Unavailable : FundamentalsLoad
+}
+
+data class AlertUi(
+    val id: Long,
+    val title: String,
+    val subtitle: String,
+    val enabled: Boolean,
+    /** False when a price crossing already fired and has not re-armed yet. */
+    val armed: Boolean = true,
+    /** When the alert last fired, formatted for display; null when it never fired. */
+    val firedAt: String? = null,
+    /** True when the price is missing or stale, so the alert is skipped for now. */
+    val waiting: Boolean = false,
+)
 
 data class DetailUi(
     val symbol: String,
@@ -180,7 +211,9 @@ object Ui {
     fun home(context: Context, u: UserData, m: MarketData, refreshing: Boolean, now: Long): HomeUi {
         val settings = u.settings
         val listed = u.activeWatchItems()
-        val rows = sorted(u, m).map { row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, now) }
+        val rows = sorted(u, m).map {
+            row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, settings.privacyMask, now)
+        }
         val editRows = (listed.filter { it.pinned } + listed.filterNot { it.pinned })
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
         // One chip per chosen index, even before its quote arrives: dropping it would make the
@@ -200,13 +233,14 @@ object Ui {
         }
         val summary = Portfolio.summarize(u.holdings, m.quotes, m.fx, settings.homeCurrency)
         val portfolioWarning = positionWarning(context, u.holdings.values)
+        val mask = settings.privacyMask
         val portfolio = summary?.let {
             PortfolioUi(
                 currency = it.currency,
-                total = Fmt.money(it.value, it.currency),
-                day = Fmt.amountAndPercent(Fmt.money(it.dayChange, it.currency, signed = true), it.dayChangePercent),
+                total = Privacy.money(it.value, it.currency, enabled = mask),
+                day = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(it.dayChange, it.currency, signed = true), it.dayChangePercent)),
                 dayUp = it.dayChange?.let { change -> change >= 0.0 } ?: true,
-                gain = Fmt.money(it.gain, it.currency, signed = true) + " (" + Fmt.percent(it.gainPercent) + ")",
+                gain = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(it.gain, it.currency, signed = true), it.gainPercent)),
                 gainUp = it.gain >= 0.0,
                 series = it.series,
                 partial = !it.complete,
@@ -252,6 +286,7 @@ object Ui {
             sort = settings.sort,
             movers = movers,
             moversEnabled = settings.moversEnabled,
+            privacyMask = mask,
         )
     }
 
@@ -260,20 +295,23 @@ object Ui {
         val q = m.quotes[symbol]?.takeIf { it.hasPrice }
         val status = q?.let { MarketHours.status(it, now) }
         val holding = u.holdings[symbol]
+        val mask = u.settings.privacyMask
         val position = if (q != null && holding != null && holding.shares > 0.0) {
             val p = Portfolio.position(holding, q)
             PositionUi(
-                holding = quantity(context, q, holding.shares),
-                avgCost = Fmt.price(holding.costInQuoteUnits(q.currency).toDouble(), q.currency, q.priceHint),
-                value = Fmt.money(p.value, p.currency),
-                day = Fmt.amountAndPercent(Fmt.money(p.dayChange, p.currency, signed = true), q.changePercent),
+                holding = Privacy.masked(mask, quantity(context, q, holding.shares)),
+                avgCost = Privacy.masked(mask, Fmt.price(holding.costInQuoteUnits(q.currency).toDouble(), q.currency, q.priceHint)),
+                value = Privacy.money(p.value, p.currency, enabled = mask),
+                // The stock's own percentage stays visible; only the money part is private.
+                day = Fmt.amountAndPercent(Privacy.money(p.dayChange, p.currency, signed = true, enabled = mask), q.changePercent),
                 dayUp = q.isUp,
-                total = Fmt.money(p.gain, p.currency, signed = true) + " (" + Fmt.percent(p.gainPercent) + ")",
+                total = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(p.gain, p.currency, signed = true), p.gainPercent)),
                 totalUp = p.gain?.let { it >= 0.0 } ?: true,
             )
         } else null
         val ext = q?.let { ext(context, it, now, u.settings.extendedHours, detailed = true) }
         val name = item?.name ?: q?.name ?: Indices.POPULAR.firstOrNull { it.symbol == symbol }?.name ?: displaySymbol(symbol)
+        val dataStatus = quoteDataStatus(q, now, u.settings.refreshMinutes)
         return DetailUi(
             symbol = symbol,
             display = displaySymbol(symbol),
@@ -289,7 +327,7 @@ object Ui {
             extUp = ext?.second ?: true,
             status = if (q != null && status != null) statusText(context, q, status.phase, status.until, now, withExchange = false) else null,
             statusPhase = status?.phase,
-            dataStatus = quoteDataStatus(q, now, u.settings.refreshMinutes),
+            dataStatus = dataStatus,
             stats = stats(context, q),
             canHold = !(q?.isIndex ?: Indices.isCatalogIndex(symbol)) && q?.isCurrency != true,
             holding = holding,
@@ -297,26 +335,46 @@ object Ui {
             positionWarning = positionWarning(context, listOfNotNull(holding)),
             unitLabel = q?.let { unitName(context, it, 2.0) } ?: context.getString(R.string.unit_shares),
             alerts = u.alerts.filter { it.symbol == symbol }.map { a ->
+                val firedAt = if (a.lastFiredAt > 0L) time(context, a.lastFiredAt) else null
+                // Reminders are date-based: the engine evaluates them even when the price is
+                // stale, so they must not claim to be waiting for a fresh price.
+                val reminder = a.kind == AlertKind.EARNINGS || a.kind == AlertKind.DIVIDEND
+                val waiting = a.enabled && !reminder && (q == null || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
+                val daily = a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
                 AlertUi(
                     id = a.id,
-                    title = when (a.kind) {
-                        AlertKind.ABOVE -> context.getString(R.string.alert_above, price(q, a.value))
-                        AlertKind.BELOW -> context.getString(R.string.alert_below, price(q, a.value))
-                        AlertKind.MOVE -> context.getString(R.string.alert_move, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+                    title = alertTitle(context, q, a),
+                    subtitle = when {
+                        !a.enabled -> context.getString(R.string.alert_off)
+                        waiting -> context.getString(R.string.alert_waiting)
+                        !a.armed && firedAt != null -> context.getString(R.string.alert_fired_rearm, firedAt)
+                        !a.armed -> context.getString(R.string.alert_fired_rearm_short)
+                        firedAt != null && daily -> context.getString(R.string.alert_fired_daily, firedAt)
+                        firedAt != null -> context.getString(R.string.alert_fired, firedAt)
+                        daily -> context.getString(R.string.alert_armed_daily)
+                        else -> context.getString(R.string.alert_armed_crossing)
                     },
-                    subtitle = context.getString(
-                        when {
-                            !a.enabled -> R.string.alert_off
-                            a.kind == AlertKind.MOVE -> R.string.alert_once_a_day
-                            else -> R.string.alert_once
-                        }
-                    ),
                     enabled = a.enabled,
+                    armed = a.armed,
+                    firedAt = firedAt,
+                    waiting = waiting,
                 )
             },
             note = u.notes[symbol].orEmpty(),
             holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
         )
+    }
+
+    /** The list label for an alert kind, with its price or percentage when relevant. */
+    private fun alertTitle(context: Context, q: Quote?, a: PriceAlert): String = when (a.kind) {
+        AlertKind.ABOVE -> context.getString(R.string.alert_above, price(q, a.value))
+        AlertKind.BELOW -> context.getString(R.string.alert_below, price(q, a.value))
+        AlertKind.MOVE -> context.getString(R.string.alert_move, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+        AlertKind.PCT_PERIOD -> context.getString(R.string.alert_period, Fmt.number(a.value, 1), a.periodDays)
+        AlertKind.HIGH_52W -> context.getString(R.string.alert_high)
+        AlertKind.LOW_52W -> context.getString(R.string.alert_low)
+        AlertKind.EARNINGS -> context.getString(R.string.alert_earnings, a.periodDays)
+        AlertKind.DIVIDEND -> context.getString(R.string.alert_dividend, a.periodDays)
     }
 
     /** "10 shares", "0.05 BTC". */
@@ -328,7 +386,15 @@ object Ui {
         else -> context.getString(R.string.unit_shares)
     }
 
-    private fun row(context: Context, item: WatchItem, q: Quote?, holding: Holding?, extHours: Boolean, now: Long): StockRow {
+    private fun row(
+        context: Context,
+        item: WatchItem,
+        q: Quote?,
+        holding: Holding?,
+        extHours: Boolean,
+        privacyMask: Boolean,
+        now: Long,
+    ): StockRow {
         val has = q != null && q.hasPrice
         val ext = if (has && extHours) ext(context, q!!, now, true, detailed = false) else null
         val subtitle = listOfNotNull(item.name.takeIf { it.isNotBlank() }, q?.exchange?.takeIf { it.isNotBlank() }).joinToString(" · ")
@@ -347,7 +413,8 @@ object Ui {
             extUp = ext?.second ?: true,
             holding = if (has && holding != null && holding.shares > 0.0) {
                 val p = Portfolio.position(holding, q!!)
-                quantity(context, q, holding.shares) + " · " + Fmt.money(p.value, p.currency)
+                Privacy.quantity(holding.shares, privacyMask) + " " + unitName(context, q, holding.shares) +
+                    " · " + Privacy.money(p.value, p.currency, enabled = privacyMask)
             } else null,
             positionWarning = positionWarning(context, listOfNotNull(holding)),
             spark = q?.intraday?.map { it.price }.orEmpty(),
@@ -417,43 +484,49 @@ object Ui {
      * out when unknown, and so is a group left empty.
      */
     private fun stats(context: Context, q: Quote?): List<StatGroup> {
-        fun stat(label: Int, value: String, up: Boolean? = null) = StatUi(context.getString(label), value, up)
+        fun stat(kind: StatKind, label: Int, value: String, up: Boolean? = null) =
+            StatUi(context.getString(label), value, kind, up)
         val today = mutableListOf(
-            stat(R.string.open, priceOrDash(q, q?.open)),
-            stat(R.string.previous_close, priceOrDash(q, q?.previousClose)),
-            stat(R.string.day_high, priceOrDash(q, q?.dayHigh)),
-            stat(R.string.day_low, priceOrDash(q, q?.dayLow)),
+            stat(StatKind.OPEN, R.string.open, priceOrDash(q, q?.open)),
+            stat(StatKind.PREVIOUS_CLOSE, R.string.previous_close, priceOrDash(q, q?.previousClose)),
+            stat(StatKind.DAY_HIGH, R.string.day_high, priceOrDash(q, q?.dayHigh)),
+            stat(StatKind.DAY_LOW, R.string.day_low, priceOrDash(q, q?.dayLow)),
         )
         val year = mutableListOf(
-            stat(R.string.stat_high, priceOrDash(q, q?.yearHigh)),
-            stat(R.string.stat_low, priceOrDash(q, q?.yearLow)),
+            stat(StatKind.YEAR_HIGH, R.string.stat_high, priceOrDash(q, q?.yearHigh)),
+            stat(StatKind.YEAR_LOW, R.string.stat_low, priceOrDash(q, q?.yearLow)),
         )
         val trading = mutableListOf<StatUi>()
         val listing = mutableListOf<StatUi>()
         if (q != null) {
-            today += stat(R.string.day_change, Fmt.quoteChange(q), q.change?.let { q.isUp })
+            today += stat(StatKind.DAY_CHANGE, R.string.day_change, Fmt.quoteChange(q), q.change?.let { q.isUp })
             if (q.dayLow != null && q.dayLow > 0.0 && q.dayHigh != null && q.dayHigh >= q.dayLow) {
-                today += stat(R.string.day_swing, Fmt.percent((q.dayHigh - q.dayLow) / q.dayLow * 100.0, signed = false))
+                today += stat(StatKind.DAY_SWING, R.string.day_swing, Fmt.percent((q.dayHigh - q.dayLow) / q.dayLow * 100.0, signed = false))
             }
-            if (q.yearHigh != null && q.yearHigh > 0.0) year += stat(R.string.stat_from_high, Fmt.percent((q.price - q.yearHigh) / q.yearHigh * 100.0), q.price >= q.yearHigh)
-            if (q.yearLow != null && q.yearLow > 0.0) year += stat(R.string.stat_from_low, Fmt.percent((q.price - q.yearLow) / q.yearLow * 100.0), q.price >= q.yearLow)
-            trading += stat(R.string.volume, Fmt.compact(q.volume))
+            if (q.yearHigh != null && q.yearHigh > 0.0) year += stat(StatKind.FROM_HIGH, R.string.stat_from_high, Fmt.percent((q.price - q.yearHigh) / q.yearHigh * 100.0), q.price >= q.yearHigh)
+            if (q.yearLow != null && q.yearLow > 0.0) year += stat(StatKind.FROM_LOW, R.string.stat_from_low, Fmt.percent((q.price - q.yearLow) / q.yearLow * 100.0), q.price >= q.yearLow)
+            trading += stat(StatKind.VOLUME, R.string.volume, Fmt.compact(q.volume))
             val unit = Currencies.unit(q.currency)
             // Crypto volume is already quoted in money, so only listings get a value traded.
             if (unit.major.isNotBlank() && !q.isCrypto) {
+                // Price × volume is an approximation of the turnover, so it is always marked.
                 val traded = Fmt.available(q.volume) {
                     val amount = Fmt.compact((q.price * it * unit.factor).toLong())
                     Currencies.symbol(unit.major)?.let { it + amount } ?: "$amount ${unit.major}"
                 }
-                trading += stat(R.string.value_traded, traded)
+                trading += stat(
+                    StatKind.VALUE_TRADED,
+                    R.string.value_traded,
+                    Fmt.approximate(context.getString(R.string.value_approximate_marker), traded),
+                )
             }
             q.regular?.takeIf { it.end > it.start && it.end - it.start < 86_400_000L }?.let {
-                trading += stat(R.string.trading_hours, DateUtils.formatDateRange(context, it.start, it.end, DateUtils.FORMAT_SHOW_TIME))
+                trading += stat(StatKind.TRADING_HOURS, R.string.trading_hours, DateUtils.formatDateRange(context, it.start, it.end, DateUtils.FORMAT_SHOW_TIME))
             }
-            if (q.marketTime > 0L) trading += stat(R.string.last_trade, time(context, q.marketTime))
-            listing += stat(R.string.exchange, q.exchange.ifBlank { Fmt.UNAVAILABLE })
-            if (q.currency.isNotBlank()) listing += stat(R.string.currency, Currencies.unit(q.currency).major)
-            typeLabel(q.type)?.let { listing += stat(R.string.asset_type, context.getString(it)) }
+            if (q.marketTime > 0L) trading += stat(StatKind.LAST_TRADE, R.string.last_trade, time(context, q.marketTime))
+            listing += stat(StatKind.EXCHANGE, R.string.exchange, q.exchange.ifBlank { Fmt.UNAVAILABLE })
+            if (q.currency.isNotBlank()) listing += stat(StatKind.CURRENCY, R.string.currency, Currencies.unit(q.currency).major)
+            typeLabel(q.type)?.let { listing += stat(StatKind.ASSET_TYPE, R.string.asset_type, context.getString(it)) }
         }
         return listOf(
             StatGroup(context.getString(R.string.stats_today), today),
@@ -461,6 +534,26 @@ object Ui {
             StatGroup(context.getString(R.string.stats_trading), trading),
             StatGroup(context.getString(R.string.stats_listing), listing),
         ).filter { it.rows.isNotEmpty() }
+    }
+
+    /**
+     * The quote's key-stat groups with the rows the fundamentals card already shows dropped,
+     * so the merged card never lists volume or the 52-week extremes twice. The Today group
+     * always stays first.
+     */
+    fun keyStats(groups: List<StatGroup>, stats: Fundamentals.Stats?): List<StatGroup> {
+        val covered = buildSet {
+            if (stats?.volume != null) add(StatKind.VOLUME)
+            if (stats?.week52High != null || stats?.week52Low != null) {
+                add(StatKind.YEAR_HIGH)
+                add(StatKind.YEAR_LOW)
+            }
+        }
+        if (covered.isEmpty()) return groups
+        return groups.mapNotNull { group ->
+            val rows = group.rows.filterNot { it.kind in covered }
+            group.copy(rows = rows).takeIf { rows.isNotEmpty() }
+        }
     }
 
     private fun typeLabel(type: String): Int? = when (type) {

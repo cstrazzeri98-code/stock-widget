@@ -43,6 +43,17 @@ sealed interface Cadence {
 
 enum class HolidayPolicy { NEXT, PREVIOUS, SKIP }
 
+enum class RecordingMode { CONFIRM, AUTO_ESTIMATE }
+
+data class RecurringMarket(
+    val exchange: String,
+    val type: String,
+    val currency: String,
+    val zone: ZoneId,
+    val open: LocalTime? = null,
+    val close: LocalTime? = null,
+)
+
 data class RecurringPlan(
     val id: String,
     val symbol: String,
@@ -57,12 +68,20 @@ data class RecurringPlan(
     val fractionalScale: Int,
     val holidayPolicy: HolidayPolicy,
     val paused: Boolean = false,
+    val mode: RecordingMode = RecordingMode.CONFIRM,
+    val allowCloseFallback: Boolean = false,
+    val estimatedFees: BigDecimal = BigDecimal.ZERO,
+    val market: RecurringMarket? = null,
+    val resumeAt: Long? = null,
+    val cancelledAt: Long? = null,
+    val superseded: Boolean = false,
 ) {
     init {
         require((amountCash == null) != (shares == null))
         require((amountCash ?: shares!!).signum() > 0)
         require(endDate == null || endDate >= startDate)
         require(fractionalScale >= 0)
+        require(estimatedFees.signum() >= 0 && (amountCash == null || estimatedFees < amountCash))
     }
 }
 
@@ -72,6 +91,7 @@ data class OccurrenceState(
     val key: OccurrenceKey,
     val status: TransactionStatus,
     val transactionId: String? = null,
+    val requiresConfirmation: Boolean? = null,
 )
 
 data class Ledger(

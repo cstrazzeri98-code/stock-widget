@@ -37,7 +37,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /** Fixed card height, so a data update never moves the content below the ticker. */
-val TickerHeight = 72.dp
+val TickerHeight = 48.dp
+
+/** Height of the compact market-movers ticker. */
+val MoversTickerHeight = 32.dp
 
 /**
  * Timing and loop maths for [AutoTicker]. Pure functions, so the behaviour is unit-testable
@@ -128,6 +131,7 @@ fun <T> AutoTicker(
     enabled: Boolean,
     onItemClick: (T) -> Unit,
     modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = TickerHeight,
     itemContent: @Composable (T) -> Unit,
 ) {
     val context = LocalContext.current
@@ -201,7 +205,7 @@ fun <T> AutoTicker(
     LazyRow(
         state = listState,
         modifier = modifier
-            .height(TickerHeight)
+            .height(height)
             // Keyed on Unit: a quote update must never cancel the gesture (and its resume job)
             // while a finger is down, which would leave the row paused.
             .pointerInput(Unit) {

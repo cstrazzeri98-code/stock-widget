@@ -28,6 +28,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,24 +45,65 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.detail.DetailScreen
 import io.github.sebytzr16.stockwidget.ui.home.HomeScreen
+import io.github.sebytzr16.stockwidget.ui.news.FeedScreen
+import io.github.sebytzr16.stockwidget.ui.portfolio.PortfolioScreen
+import io.github.sebytzr16.stockwidget.ui.recurring.PlansScreen
+import io.github.sebytzr16.stockwidget.ui.recurring.RecurringInbox
 import io.github.sebytzr16.stockwidget.ui.search.SearchScreen
+import io.github.sebytzr16.stockwidget.ui.settings.LicensesScreen
 import io.github.sebytzr16.stockwidget.ui.settings.SettingsScreen
+import io.github.sebytzr16.stockwidget.ui.backup.BackupScreen
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import io.github.sebytzr16.stockwidget.ui.tools.BacktestScreen
+import io.github.sebytzr16.stockwidget.ui.tools.CalendarScreen
+import io.github.sebytzr16.stockwidget.ui.tools.CompareScreen
+import io.github.sebytzr16.stockwidget.ui.tools.DiversificationScreen
+import io.github.sebytzr16.stockwidget.ui.tools.GlossaryScreen
+import io.github.sebytzr16.stockwidget.ui.tools.HeatmapScreen
+import io.github.sebytzr16.stockwidget.ui.tools.ScenarioScreen
+import io.github.sebytzr16.stockwidget.ui.transactions.TransactionsScreen
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
-/** Screens are plain string routes on a saveable back stack: "home", "search", "settings", "detail:AAPL". */
+/** Screens are plain string routes on a saveable back stack: "home", "search", "feed", "settings", "detail:AAPL". */
 object Routes {
     const val HOME = "home"
     const val SEARCH = "search"
+    const val FEED = "feed"
     const val SETTINGS = "settings"
+    const val PORTFOLIO = "portfolio"
+    const val TRANSACTIONS = "transactions"
+    const val PLANS = "plans"
+    const val BACKUP = "backup"
+    const val LICENSES = "licenses"
+    const val HEATMAP = "heatmap"
     private const val DETAIL = "detail:"
+    private const val TRANSACTIONS_SYMBOL = "transactions:"
+
+    // Portfolio tools (Phase 3). 3A's "portfolio" route is added by its own package.
+    const val SCENARIO = "tools/scenario"
+    const val BACKTEST = "tools/backtest"
+    const val CALENDAR = "tools/calendar"
+    const val DIVERSIFICATION = "tools/diversification"
+    const val COMPARE = "tools/compare"
+    const val GLOSSARY = "glossary"
 
     fun detail(symbol: String) = DETAIL + symbol
     fun symbolOf(route: String): String? = if (route.startsWith(DETAIL)) route.removePrefix(DETAIL) else null
+
+    /** The transaction history, optionally limited to one symbol. */
+    fun transactions(symbol: String? = null): String =
+        if (symbol.isNullOrBlank()) TRANSACTIONS else TRANSACTIONS_SYMBOL + symbol
+
+    fun transactionsSymbolOf(route: String): String? =
+        if (route.startsWith(TRANSACTIONS_SYMBOL)) route.removePrefix(TRANSACTIONS_SYMBOL) else null
+
+    fun isTransactions(route: String): Boolean =
+        route == TRANSACTIONS || transactionsSymbolOf(route) != null
 }
 
 private val stackSaver = listSaver<SnapshotStateList<String>, String>(
@@ -82,6 +126,8 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
     val states = rememberSaveableStateHolder()
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
+    val repo = context.repository
+    var manualInbox by rememberSaveable { mutableStateOf(false) }
 
     fun forget(route: String) {
         if (route !in stack) states.removeState(route)
@@ -148,11 +194,56 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                     selected = selected,
                     onOpen = ::open,
                     onSearch = { push(Routes.SEARCH) },
+                    onFeed = { push(Routes.FEED) },
                     onSettings = { push(Routes.SETTINGS) },
+                    onPortfolio = { push(Routes.PORTFOLIO) },
+                    onHeatmap = { push(Routes.HEATMAP) },
                 )
                 Routes.SEARCH -> SearchScreen(vm, onBack = ::pop, onOpen = ::open)
-                Routes.SETTINGS -> SettingsScreen(vm, onBack = ::pop)
-                else -> Routes.symbolOf(route)?.let { DetailScreen(vm, it, showBack = !wide, onBack = ::pop) }
+                Routes.FEED -> FeedScreen(vm, onBack = ::pop)
+                Routes.SETTINGS -> SettingsScreen(
+                    vm,
+                    onBack = ::pop,
+                    onBackup = { push(Routes.BACKUP) },
+                    onOpen = ::push,
+                    onLicenses = { push(Routes.LICENSES) },
+                )
+                Routes.LICENSES -> LicensesScreen(onBack = ::pop)
+                Routes.PORTFOLIO -> PortfolioScreen(
+                    vm,
+                    onBack = ::pop,
+                    onOpen = ::open,
+                    onTransactions = { push(Routes.TRANSACTIONS) },
+                    onPlans = { push(Routes.PLANS) },
+                    onNavigate = ::push,
+                    onBackup = { push(Routes.BACKUP) },
+                )
+                Routes.TRANSACTIONS -> TransactionsScreen(vm, null, onBack = ::pop)
+                Routes.PLANS -> PlansScreen(repo, onBack = ::pop, onOpenInbox = { manualInbox = true })
+                Routes.BACKUP -> BackupScreen(onBack = ::pop)
+                Routes.SCENARIO -> ScenarioScreen(vm, onBack = ::pop)
+                Routes.BACKTEST -> BacktestScreen(vm, onBack = ::pop)
+                Routes.CALENDAR -> CalendarScreen(vm, onBack = ::pop)
+                Routes.DIVERSIFICATION -> DiversificationScreen(vm, onBack = ::pop)
+                Routes.COMPARE -> CompareScreen(vm, onBack = ::pop)
+                Routes.GLOSSARY -> GlossaryScreen(onBack = ::pop)
+                Routes.HEATMAP -> HeatmapScreen(vm, onOpen = ::open, onBack = ::pop)
+                else -> {
+                    val transactionsSymbol = Routes.transactionsSymbolOf(route)
+                    if (transactionsSymbol != null) {
+                        TransactionsScreen(vm, transactionsSymbol, onBack = ::pop)
+                    } else {
+                        Routes.symbolOf(route)?.let {
+                            DetailScreen(
+                                vm,
+                                it,
+                                showBack = !wide,
+                                onBack = ::pop,
+                                onTransactions = { symbol -> push(Routes.transactions(symbol)) },
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -189,6 +280,7 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
 
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding())
     }
+    RecurringInbox(repo, manualInbox, onManualDismiss = { manualInbox = false })
 }
 
 private const val PANES = "panes"

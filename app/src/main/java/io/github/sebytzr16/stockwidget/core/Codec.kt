@@ -1,5 +1,9 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsCodec
+import io.github.sebytzr16.stockwidget.core.tools.DividendEvent
+import io.github.sebytzr16.stockwidget.core.tools.EventsSnapshot
+import io.github.sebytzr16.stockwidget.core.tools.SplitEvent
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfigCodec
 import org.json.JSONArray
@@ -9,7 +13,9 @@ import org.json.JSONObject
 /** Hand-written JSON for what the app persists; no reflection, so R8 can shrink freely. */
 object Codec {
 
-    fun encodeUser(u: UserData): String = JSONObject().apply {
+    fun encodeUser(u: UserData): String = encodeUserObject(u).toString()
+
+    internal fun encodeUserObject(u: UserData): JSONObject = JSONObject().apply {
         put("v", 1)
         put("items", JSONArray().apply {
             u.items.forEach { put(JSONObject().put("s", it.symbol).put("n", it.name).put("p", it.pinned)) }
@@ -37,6 +43,11 @@ object Codec {
                 put(
                     JSONObject().put("id", it.id).put("s", it.symbol).put("k", it.kind.name)
                         .put("v", it.value).put("on", it.enabled).putOpt("d", it.lastFiredDay)
+                        .putOpt("n", it.periodDays.takeIf { days -> days > 0 })
+                        .putOpt("a", it.armed.takeIf { armed -> !armed })
+                        .putOpt("t", it.lastFiredAt.takeIf { at -> at > 0L })
+                        .putOpt("b", it.baseline?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("eventDays", it.remindedEventDays.takeIf { days -> days.isNotEmpty() }?.let { days -> JSONArray(days.sorted()) })
                 )
             }
         })
@@ -53,10 +64,14 @@ object Codec {
             u.widgetConfigs.forEach { (id, config) -> put(id.toString(), WidgetConfigCodec.encode(config)) }
             u.widgetConfigsRaw.forEach { (id, raw) -> put(id.toString(), JSONObject(raw)) }
         })
-    }.toString()
+        if (u.detachedWidgetIds.isNotEmpty()) {
+            put("widgetConfigsDetached", JSONArray().apply { u.detachedWidgetIds.forEach { put(it) } })
+        }
+    }
 
-    fun decodeUser(json: String): UserData {
-        val o = JSONObject(json)
+    fun decodeUser(json: String): UserData = decodeUser(JSONObject(json))
+
+    internal fun decodeUser(o: JSONObject): UserData {
         val items = o.optJSONArray("items").objects().mapNotNull { i ->
             val s = i.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             WatchItem(s, i.optString("n", s), i.optBoolean("p", false))
@@ -96,15 +111,34 @@ object Codec {
                 ?.takeIf { it.isSnapshotHolding }?.let { s to it }
         }.toMap()
         val alerts = o.optJSONArray("alerts").objects().mapNotNull { a ->
-            val kind = enumOr(a.optString("k"), AlertKind.ABOVE)
+            val kind = alertKind(a.optString("k"))
+            val known = kind != null
             val s = a.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val value = a.optDouble("v", 0.0)
+            val storedDays = a.optInt("n", 0)
             PriceAlert(
                 id = a.optLong("id", 0L),
                 symbol = s,
-                kind = kind,
-                value = a.optDouble("v", 0.0),
-                enabled = a.optBoolean("on", true),
+                // An unknown kind (a newer build, a downgrade or a spec-shaped file) must never
+                // become a live "above <value>" alert: keep it, but disabled, so it cannot fire.
+                kind = kind ?: AlertKind.ABOVE,
+                value = value,
+                enabled = a.optBoolean("on", true) && known,
                 lastFiredDay = if (a.isNull("d")) null else a.optString("d"),
+                periodDays = when {
+                    storedDays > 0 -> storedDays
+                    // A spec-shaped reminder may carry its days in "v" rather than "n".
+                    kind == AlertKind.EARNINGS || kind == AlertKind.DIVIDEND ->
+                        value.takeIf { it.isFinite() && it > 0.0 }?.toInt() ?: 0
+                    else -> 0
+                }.coerceIn(0, 30),
+                // Old files have no "a": a saved alert is armed unless it was switched off.
+                armed = (if (a.has("a")) a.optBoolean("a", false) else a.optBoolean("on", true)) && known,
+                lastFiredAt = a.optLong("t", 0L),
+                remindedEventDays = a.optJSONArray("eventDays")?.let { days ->
+                    (0 until days.length()).mapNotNull { i -> days.optLong(i, 0L).takeIf { it > 0L } }.toSet()
+                }.orEmpty(),
+                baseline = if (a.isNull("b")) null else a.optDouble("b", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
             )
         }
         val notes = o.optJSONObject("notes").entries { s, v -> (v as? String)?.let { s to it } }.toMap()
@@ -118,12 +152,16 @@ object Codec {
         val rawConfigs = LinkedHashMap<Int, String>()
         val decodedConfigs = LinkedHashMap<Int, WidgetConfig>()
         val configObject = o.optJSONObject("widgetConfigs")
+        val detached = o.optJSONArray("widgetConfigsDetached")
+        val detachedIds = (0 until (detached?.length() ?: 0)).mapNotNull {
+            detached?.optString(it)?.toIntOrNull()
+        }.toSet()
         if (configObject != null) {
             decodedConfigs += configObject.entries { id, v ->
                 val key = id.toIntOrNull() ?: return@entries null
                 val config = v as? JSONObject ?: return@entries null
-                if (WidgetConfigCodec.isFutureVersion(config)) {
-                    // A newer app owns this widget's config; keep its JSON untouched.
+                if (key in detachedIds || WidgetConfigCodec.isFutureVersion(config)) {
+                    // Detached ids await a launcher mapping. Future configs stay opaque.
                     rawConfigs[key] = config.toString()
                     null
                 } else {
@@ -150,7 +188,7 @@ object Codec {
         val widgetConfigs = legacy.filterKeys { it !in decodedConfigs && it !in rawConfigs } + decodedConfigs
         return UserData(
             listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
-            widgetConfigs, rawConfigs, watchlists, activeWatchlistId,
+            widgetConfigs, rawConfigs, watchlists, activeWatchlistId, detachedIds.intersect(rawConfigs.keys),
         )
     }
 
@@ -158,13 +196,22 @@ object Codec {
         get() = shares > 0.0 || (shares == 0.0 && (containsEstimates || hasInconsistency))
 
     fun encodeMarket(m: MarketData): String = JSONObject().apply {
-        put("v", 3)
+        put("v", 4)
         put("quotes", JSONObject().apply { m.quotes.forEach { (s, q) -> put(s, encodeQuote(q)) } })
         put("fx", JSONObject().apply { m.fx.forEach { (k, r) -> if (r.isFinite()) put(k, r) } })
         put("ok", m.lastSuccess)
         put("try", m.lastAttempt)
         putOpt("err", m.lastError)
         put("movers", JSONObject().apply { m.movers.forEach { (k, s) -> put(k, encodeMovers(s)) } })
+        put("events", JSONObject().apply { m.events.forEach { (s, e) -> put(s, encodeEvents(e)) } })
+        put("closes", JSONObject().apply {
+            m.dailyCloses.forEach { (symbol, points) ->
+                if (points.isNotEmpty()) put(symbol, JSONObject().put("t", JSONArray().apply { points.forEach { put(it.time) } })
+                    .put("p", JSONArray().apply { points.forEach { put(it.price) } }))
+            }
+        })
+        // Cached fundamentals: one entry per detail screen opened, never user data.
+        put("fund", FundamentalsCodec.encodeAll(m.fundamentals))
     }.toString()
 
     fun decodeMarket(json: String): MarketData {
@@ -188,6 +235,28 @@ object Codec {
                 null
             }
         }.associateBy { moversKey(it.region, it.category) }
+        // Events are optional and additive: files written before they existed simply have none.
+        val events = o.optJSONObject("events").entries { symbol, v ->
+            val snap = v as? JSONObject ?: return@entries null
+            try {
+                decodeEvents(symbol, snap)
+            } catch (_: JSONException) {
+                null
+            }
+        }.associateBy { it.symbol }
+        val dailyCloses = o.optJSONObject("closes").entries { symbol, value ->
+            val points = value as? JSONObject ?: return@entries null
+            val times = points.optJSONArray("t") ?: return@entries null
+            val prices = points.optJSONArray("p") ?: return@entries null
+            val count = minOf(times.length(), prices.length())
+            val list = ArrayList<PricePoint>(count)
+            for (i in 0 until count) {
+                val price = prices.optDouble(i, Double.NaN)
+                if (!price.isFinite() || price <= 0.0) continue
+                list += PricePoint(times.optLong(i), price)
+            }
+            if (list.isEmpty()) null else symbol to list.sortedBy { it.time }
+        }.toMap()
         return MarketData(
             quotes = quotes,
             fx = fx,
@@ -195,6 +264,52 @@ object Codec {
             lastAttempt = o.optLong("try", 0L),
             lastError = if (o.isNull("err")) null else o.optString("err"),
             movers = movers,
+            events = events,
+            dailyCloses = dailyCloses,
+            // Files written by earlier versions have no "fund" key; nothing else changes for them.
+            fundamentals = FundamentalsCodec.decodeAll(o.optJSONObject("fund")),
+        )
+    }
+
+    private fun encodeEvents(e: EventsSnapshot) = JSONObject().apply {
+        put("c", e.currency)
+        put("t", e.fetchedAt)
+        put("d", JSONArray().apply {
+            e.dividends.forEach { put(JSONArray().put(it.epochMs).put(it.amountPerShare.toPlainString())) }
+        })
+        put("s", JSONArray().apply {
+            e.splits.forEach {
+                put(JSONArray().put(it.epochMs).put(it.numerator.toPlainString()).put(it.denominator.toPlainString()))
+            }
+        })
+    }
+
+    private fun decodeEvents(symbol: String, o: JSONObject): EventsSnapshot {
+        val dividends = ArrayList<DividendEvent>()
+        val dividendArray = o.optJSONArray("d")
+        for (i in 0 until (dividendArray?.length() ?: 0)) {
+            val row = dividendArray?.optJSONArray(i) ?: continue
+            val time = row.optLong(0, 0L).takeIf { it > 0L } ?: continue
+            val amount = row.optString(1).toBigDecimalOrNull() ?: continue
+            if (amount.signum() < 0) continue
+            dividends += DividendEvent(symbol, time, amount)
+        }
+        val splits = ArrayList<SplitEvent>()
+        val splitArray = o.optJSONArray("s")
+        for (i in 0 until (splitArray?.length() ?: 0)) {
+            val row = splitArray?.optJSONArray(i) ?: continue
+            val time = row.optLong(0, 0L).takeIf { it > 0L } ?: continue
+            val numerator = row.optString(1).toBigDecimalOrNull() ?: continue
+            val denominator = row.optString(2).toBigDecimalOrNull() ?: continue
+            if (numerator.signum() <= 0 || denominator.signum() <= 0) continue
+            splits += SplitEvent(symbol, time, numerator, denominator)
+        }
+        return EventsSnapshot(
+            symbol = symbol,
+            currency = o.optString("c"),
+            dividends = dividends,
+            splits = splits,
+            fetchedAt = o.optLong("t", 0L),
         )
     }
 
@@ -252,6 +367,8 @@ object Codec {
         .put("movers", s.moversEnabled)
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
+        .put("privacyMask", s.privacyMask)
+        .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
 
     private fun decodeSettings(o: JSONObject?): Settings {
         if (o == null) return Settings()
@@ -284,6 +401,17 @@ object Codec {
                     enumValues<MoverCategory>().firstOrNull { it.name == name }
                 }.distinct().ifEmpty { d.moversCategories }
             },
+            privacyMask = o.optBoolean("privacyMask", d.privacyMask),
+            csvMapping = o.optJSONObject("csvMapping")?.let { m ->
+                val keys = m.keys()
+                buildMap {
+                    while (keys.hasNext()) {
+                        val key = keys.next()
+                        val header = m.optString(key)
+                        if (header.isNotBlank()) put(key, header)
+                    }
+                }
+            } ?: d.csvMapping,
         )
     }
 
@@ -304,6 +432,7 @@ object Codec {
         put("mt", q.marketTime)
         put("ft", q.fetchedAt)
         put("gmt", q.gmtOffsetSec)
+        putOpt("exchangeZone", q.exchangeZone)
         putOpt("pre", q.pre?.let { JSONArray().put(it.start).put(it.end) })
         putOpt("reg", q.regular?.let { JSONArray().put(it.start).put(it.end) })
         putOpt("post", q.post?.let { JSONArray().put(it.start).put(it.end) })
@@ -311,6 +440,10 @@ object Codec {
         put("xt", q.extTime)
         put("it", JSONArray().apply { q.intraday.forEach { put(it.time) } })
         put("ip", JSONArray().apply { q.intraday.forEach { put(it.price) } })
+        putOpt("mc", q.marketCap)
+        putOpt("ed", q.earningsDate)
+        putOpt("dd", q.dividendDate)
+        if (q.earningsDate != null || q.dividendDate != null) put("eventZone", true)
     }
 
     private fun decodeQuote(symbol: String, o: JSONObject, legacy: Boolean): Quote {
@@ -324,7 +457,7 @@ object Codec {
         val times = o.optJSONArray("it")
         val prices = o.optJSONArray("ip")
         val n = minOf(times?.length() ?: 0, prices?.length() ?: 0)
-        return Quote(
+        val quote = Quote(
             symbol = symbol,
             name = o.optString("n", symbol),
             price = number("p") ?: 0.0,
@@ -342,6 +475,7 @@ object Codec {
             marketTime = o.optLong("mt", 0L),
             fetchedAt = o.optLong("ft", 0L),
             gmtOffsetSec = o.optInt("gmt", 0),
+            exchangeZone = o.optString("exchangeZone", "").takeIf { it.isNotBlank() },
             pre = session(o.optJSONArray("pre")),
             regular = session(o.optJSONArray("reg")),
             post = session(o.optJSONArray("post")),
@@ -352,7 +486,16 @@ object Codec {
                 if (!price.isFinite() || price <= 0.0) throw JSONException("Invalid chart price")
                 PricePoint(times!!.getLong(it), price)
             },
+            marketCap = number("mc"),
+            earningsDate = o.optLong("ed", 0L).takeIf { it > 0L },
+            dividendDate = o.optLong("dd", 0L).takeIf { it > 0L },
         )
+        if (o.optBoolean("eventZone")) return quote
+        // Previous builds stored event calendar dates at UTC midnight.
+        fun localMidnight(value: Long?): Long? = value?.let {
+            eventCalendarDate(it, java.time.ZoneOffset.UTC).atStartOfDay(exchangeZone(quote)).toInstant().toEpochMilli()
+        }
+        return quote.copy(earningsDate = localMidnight(quote.earningsDate), dividendDate = localMidnight(quote.dividendDate))
     }
 
     private fun session(a: JSONArray?): Session? =
@@ -360,6 +503,19 @@ object Codec {
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
         enumValues<E>().firstOrNull { it.name == name } ?: fallback
+
+    /** Decodes old names and the descriptive names from the V2 spec to this build's kinds. */
+    private fun alertKind(name: String?): AlertKind? = when (name) {
+        "PRICE_ABOVE" -> AlertKind.ABOVE
+        "PRICE_BELOW" -> AlertKind.BELOW
+        "PCT_CHANGE_DAY" -> AlertKind.MOVE
+        "PCT_MOVE_PERIOD" -> AlertKind.PCT_PERIOD
+        "NEW_52W_HIGH" -> AlertKind.HIGH_52W
+        "NEW_52W_LOW" -> AlertKind.LOW_52W
+        "EARNINGS_REMINDER" -> AlertKind.EARNINGS
+        "DIVIDEND_REMINDER" -> AlertKind.DIVIDEND
+        else -> enumValues<AlertKind>().firstOrNull { it.name == name }
+    }
 
     private fun JSONArray?.objects(): List<JSONObject> =
         if (this == null) emptyList() else (0 until length()).mapNotNull { optJSONObject(it) }

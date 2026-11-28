@@ -1,34 +1,55 @@
 <p>Stock Widget keeps an eye on stocks, ETFs, indices and crypto for you, in the app and right on your home screen. No account, no ads, no tracking.</p>
 
-<p><b>Your list at a glance</b></p>
+<p><b>Your watchlists</b></p>
 <ul>
+<li>Keep several named watchlists and switch between them with one tap</li>
 <li>Prices, today's change in percent and amount, and a sparkline for every stock</li>
 <li>Indices strip with as many indices as you like, market status and a portfolio summary</li>
+<li>Market movers from Yahoo's public screener results</li>
+<li>Heatmap of your list as a grid coloured by the day's move</li>
 <li>Sort by name, change, price or position value; pin favorites to the top</li>
 </ul>
 
 <p><b>Six widgets</b></p>
 <ul>
 <li>Stock list, one stock, two stocks, a 4×1 ticker strip, portfolio, and a big chart</li>
-<li>Give each widget its own theme: System, Light, Dark or pure Black</li>
+<li>Choose the watchlist or stocks, size and theme in the widget editor, with a live preview</li>
+<li>Each widget can have its own theme: System, Light, Dark or pure Black</li>
 <li>Open and previous close at a glance, with a large intraday chart</li>
-<li>Pick any stock for a widget, and reconfigure it any time</li>
+<li>Reconfigure a placed widget any time</li>
 </ul>
 
 <p><b>Details that answer questions</b></p>
 <ul>
-<li>Charts from 1 day to all time, with drag-to-inspect</li>
-<li>Key stats: day change and range, 52-week high and low and how far the price is from them, volume, value traded, trading hours and more</li>
-<li>Pre- and after-hours prices</li>
-<li>News headlines and your own notes</li>
+<li>Line or candlestick charts from 1 day to all time, with drag-to-inspect, volume and 20/50/200-day moving averages</li>
+<li>Compare overlay, pre- and after-hours prices, and a fullscreen chart</li>
+<li>Key stats: day change and range, 52-week high and low and how far the price is from them, volume, value traded and trading hours</li>
+<li>Fundamentals cards: key stats, company profile, financial statements, dividends, analyst views, ownership, ETFs and crypto, when Yahoo has the data</li>
+<li>News headlines with categories and thumbnails, and your own notes</li>
 <li>Share a stock as an image card or text</li>
 </ul>
 
-<p><b>Portfolio and alerts</b></p>
+<p><b>Portfolio ledger</b></p>
 <ul>
-<li>Add shares and average cost to see value, today's change and total return</li>
-<li>Totals converted into one home currency</li>
-<li>Alerts when a stock crosses a price or moves a set percentage in a day</li>
+<li>Record buys, sells and dividends as transactions, with a recurring investment planner and a confirmation inbox</li>
+<li>Value, today's change, total return and performance, converted into one home currency</li>
+<li>Allocation donut, diversification and concentration checks</li>
+<li>CSV import and export through Android's file picker</li>
+<li>Scenario simulator to try a price move against your holdings, and an income calendar for known dividend dates</li>
+<li>Compare several stocks side by side</li>
+<li>A privacy mask to hide portfolio values at a glance</li>
+</ul>
+
+<p><b>Alerts and tools</b></p>
+<ul>
+<li>Alerts when a stock crosses a price, moves a set percentage in a day or over a chosen period, reaches a 52-week high or low, or before its earnings and dividend dates</li>
+<li>Glossary of the terms used in the app, and a licenses screen</li>
+</ul>
+
+<p><b>Your data stays yours</b></p>
+<ul>
+<li>Encrypted backup and restore through Android's file picker, with a passphrase you choose</li>
+<li>No accounts, no ads, no analytics, no telemetry</li>
 </ul>
 
 <p><b>Light on your phone</b></p>

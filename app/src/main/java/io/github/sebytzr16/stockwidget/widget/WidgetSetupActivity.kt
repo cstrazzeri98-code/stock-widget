@@ -102,7 +102,7 @@ class WidgetSetupActivity : ComponentActivity() {
         val current = repository.user.value
         val initial = current.widgetConfigFor(id, kind.configKind)
         val original = initial.takeIf { id in current.widgetConfigs || id in current.widgets || id in current.widgetThemes }
-        val readOnly = id in current.widgetConfigsRaw
+        val readOnly = id in current.widgetConfigsRaw && id !in current.detachedWidgetIds
         val options = manager.getAppWidgetOptions(id)
         val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
         val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 }

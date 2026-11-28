@@ -208,7 +208,7 @@ class RepositoryMoversTest {
 
         override suspend fun history(symbol: String, range: ChartRange) = unavailable
         override suspend fun search(query: String) = unavailable
-        override suspend fun news(symbol: String) = unavailable
+        override suspend fun news(symbol: String, includeRss: Boolean) = unavailable
         private val unavailable = ProviderResult.Failure(ProviderError.Unavailable)
     }
 
@@ -233,7 +233,7 @@ class RepositoryMoversTest {
         override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> = unavailable
         override suspend fun history(symbol: String, range: ChartRange) = unavailable
         override suspend fun search(query: String) = unavailable
-        override suspend fun news(symbol: String) = unavailable
+        override suspend fun news(symbol: String, includeRss: Boolean) = unavailable
     }
 
     private object QuoteProvider : MarketDataProvider {
@@ -242,7 +242,7 @@ class RepositoryMoversTest {
             ProviderResult.Success(Quote(symbol, name ?: symbol, price = 5.0))
         override suspend fun history(symbol: String, range: ChartRange) = unavailable
         override suspend fun search(query: String) = unavailable
-        override suspend fun news(symbol: String) = unavailable
+        override suspend fun news(symbol: String, includeRss: Boolean) = unavailable
     }
 
     private object SilentEffects : RepositoryEffects {

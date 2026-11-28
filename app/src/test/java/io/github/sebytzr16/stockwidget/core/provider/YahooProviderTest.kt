@@ -9,6 +9,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Instant
@@ -148,5 +150,35 @@ class YahooProviderTest {
         assertEquals(1, calls.get())
         provider.search("same")
         assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun credentialEndpointsMustUseAnExpectedHttpsYahooHost() {
+        assertTrue(YahooClient.isCredentialUrl("https://fc.yahoo.com"))
+        assertTrue(YahooClient.isCredentialUrl("https://query2.finance.yahoo.com/v1/test/getcrumb"))
+        assertFalse(YahooClient.isCredentialUrl("http://fc.yahoo.com"))
+        assertFalse(YahooClient.isCredentialUrl("https://fc.yahoo.com.invalid"))
+        assertFalse(YahooClient.isCredentialUrl("https://fc.yahoo.com@query2.finance.yahoo.com"))
+        assertFalse(YahooClient.isCredentialUrl("https://query1.finance.yahoo.com:8443"))
+    }
+
+    @Test(timeout = 5_000)
+    fun overlappingChartCallersShareTheParsedResponse() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val client = provider {
+            calls.incrementAndGet()
+            started.complete(Unit)
+            release.await()
+            YahooClient.Response(200, """{"chart":{"result":[{"meta":{"regularMarketPrice":100}}]}}""")
+        }.client
+        val first = async(start = CoroutineStart.UNDISPATCHED) { client.chart("AAPL", "1d", "5m", true) }
+        started.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { client.chart("AAPL", "1d", "5m", true) }
+        release.complete(Unit)
+
+        assertSame(first.await(), second.await())
+        assertEquals(1, calls.get())
     }
 }

@@ -23,6 +23,9 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     override suspend fun doWork(): Result {
         val repo = applicationContext.repository
         val now = inputData.getBoolean(KEY_NOW, false)
+        // Date-only reminders do not wait for an open market or a fresh price.
+        repo.refreshReminderFundamentals()
+        repo.checkDateReminders()
         if (!now && !repo.shouldRefreshInBackground(System.currentTimeMillis())) return Result.success()
         val result = repo.refresh(force = now)
         return if (result.ok == 0 && result.failed > 0 && runAttemptCount < 2) Result.retry() else Result.success()

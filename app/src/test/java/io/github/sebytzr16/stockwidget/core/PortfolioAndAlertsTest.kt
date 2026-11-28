@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -9,9 +10,10 @@ import org.junit.Test
 
 class PortfolioAndAlertsTest {
 
-    private val aapl = Quote("AAPL", price = 227.48, previousClose = 224.69, currency = "USD", fetchedAt = 1L)
-    private val vod = Quote("VOD.L", price = 70.42, previousClose = 69.58, currency = "GBp", fetchedAt = 1L)
-    private val asml = Quote("ASML.AS", price = 702.40, previousClose = 711.80, currency = "EUR", fetchedAt = 1L)
+    private val now = System.currentTimeMillis()
+    private val aapl = Quote("AAPL", price = 227.48, previousClose = 224.69, currency = "USD", fetchedAt = now, marketTime = now)
+    private val vod = Quote("VOD.L", price = 70.42, previousClose = 69.58, currency = "GBp", fetchedAt = now, marketTime = now)
+    private val asml = Quote("ASML.AS", price = 702.40, previousClose = 711.80, currency = "EUR", fetchedAt = now, marketTime = now)
     private val quotes = mapOf("AAPL" to aapl, "VOD.L" to vod, "ASML.AS" to asml)
 
     private val holdings = mapOf(
@@ -50,16 +52,20 @@ class PortfolioAndAlertsTest {
     }
 
     @Test
-    fun priceAlertsFireOnceAndSwitchOff() {
+    fun priceAlertsFireOnceThenDisarm() {
         val alerts = listOf(
             PriceAlert(1, "AAPL", AlertKind.ABOVE, 225.0),
             PriceAlert(2, "AAPL", AlertKind.BELOW, 200.0),
             PriceAlert(3, "AAPL", AlertKind.ABOVE, 230.0),
         )
-        val (hits, updated) = AlertRules.evaluate(alerts, quotes)
+        val result = AlertEngine.evaluate(alerts, quotes, now = now)
+        val hits = result.hits
+        val updated = result.updated
         assertEquals(listOf(1L), hits.map { it.alert.id })
-        assertFalse(updated[0].enabled)
-        assertTrue(updated[1].enabled && updated[2].enabled)
+        assertFalse(updated[0].armed)
+        assertTrue(updated[0].enabled)
+        assertTrue(updated[0].lastFiredAt > 0L)
+        assertTrue(updated[1].armed && updated[2].armed)
     }
 
     @Test
@@ -74,15 +80,15 @@ class PortfolioAndAlertsTest {
         assertNull(summary.dayChange)
         assertNull(summary.dayChangePercent)
         val move = PriceAlert(8, "AAPL", AlertKind.MOVE, 0.0)
-        assertTrue(AlertRules.evaluate(listOf(move), fresh).first.isEmpty())
+        assertTrue(AlertEngine.evaluate(listOf(move), fresh, now = now).hits.isEmpty())
     }
 
     @Test
     fun moveAlertsFireAtMostOncePerDay() {
         val alert = PriceAlert(4, "ASML.AS", AlertKind.MOVE, 1.0)
-        val (hits, updated) = AlertRules.evaluate(listOf(alert), quotes)
-        assertEquals(1, hits.size)
-        val (again, _) = AlertRules.evaluate(updated, quotes)
-        assertTrue(again.isEmpty())
+        val result = AlertEngine.evaluate(listOf(alert), quotes, now = now)
+        assertEquals(1, result.hits.size)
+        val again = AlertEngine.evaluate(result.updated, quotes, now = now)
+        assertTrue(again.hits.isEmpty())
     }
 }

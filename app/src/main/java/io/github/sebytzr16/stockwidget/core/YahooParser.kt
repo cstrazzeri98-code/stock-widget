@@ -1,13 +1,29 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.chart.ChartBar
+import io.github.sebytzr16.stockwidget.core.news.NewsClassifier
+import io.github.sebytzr16.stockwidget.core.news.NewsMedia
+import io.github.sebytzr16.stockwidget.core.tools.DividendEvent
+import io.github.sebytzr16.stockwidget.core.tools.EventSet
+import io.github.sebytzr16.stockwidget.core.tools.SplitEvent
 import org.json.JSONArray
 import org.json.JSONObject
+import java.math.BigDecimal
 import java.util.Locale
 
 /** Parses Yahoo Finance's keyless chart and search responses (org.json, no reflection). */
 object YahooParser {
 
-    data class Bar(val time: Long, val open: Double?, val high: Double?, val low: Double?, val close: Double)
+    data class Bar(
+        val time: Long,
+        val open: Double?,
+        val high: Double?,
+        val low: Double?,
+        val close: Double,
+        val volume: Long? = null,
+        /** Split- and dividend-adjusted close; daily and longer ranges report it. */
+        val adjClose: Double? = null,
+    )
 
     /** One chart response: the meta block plus its price bars. */
     data class Chart(
@@ -27,15 +43,22 @@ object YahooParser {
         val volume: Long? = null,
         val yearHigh: Double? = null,
         val yearLow: Double? = null,
+        val marketCap: Double? = null,
         val marketTime: Long = 0L,
         val gmtOffsetSec: Int = 0,
         val priceHint: Int = -1,
         val pre: Session? = null,
         val regular: Session? = null,
         val post: Session? = null,
+        /** Latest pre- or post-market price Yahoo reports in meta, and its time. */
+        val extPrice: Double? = null,
+        val extTime: Long = 0L,
         val bars: List<Bar> = emptyList(),
+        /** Dividends and splits, present only when the request asked for `events`. */
+        val events: EventSet = EventSet(),
         val error: String? = null,
         val errorCode: String? = null,
+        val exchangeZone: String? = null,
     )
 
     fun parseChart(json: String): Chart {
@@ -49,6 +72,13 @@ object YahooParser {
         val period = meta.optJSONObject("currentTradingPeriod")
         val symbol = str(meta, "symbol").orEmpty()
         val type = str(meta, "instrumentType").orEmpty()
+        // A one-day chart fetched with pre/post data reports the extended-hours price in meta.
+        val postPrice = num(meta, "postMarketPrice")
+        val prePrice = num(meta, "preMarketPrice")
+        val extPrice = postPrice ?: prePrice
+        val extTime = if (extPrice != null) {
+            (num(meta, if (postPrice != null) "postMarketTime" else "preMarketTime") ?: 0.0).toLong() * 1000L
+        } else 0L
         return Chart(
             symbol = symbol,
             currency = str(meta, "currency").orEmpty(),
@@ -68,15 +98,20 @@ object YahooParser {
                 ?.takeUnless { it == 0L && (type == "INDEX" || symbol.startsWith("^")) },
             yearHigh = num(meta, "fiftyTwoWeekHigh"),
             yearLow = num(meta, "fiftyTwoWeekLow"),
+            marketCap = num(meta, "marketCap"),
             marketTime = (num(meta, "regularMarketTime") ?: 0.0).toLong() * 1000L,
             gmtOffsetSec = meta.optInt("gmtoffset", 0),
             priceHint = meta.optInt("priceHint", -1),
             pre = session(period?.optJSONObject("pre")),
             regular = session(period?.optJSONObject("regular")),
             post = session(period?.optJSONObject("post")),
+            extPrice = extPrice,
+            extTime = extTime,
             bars = bars(result),
+            events = events(result.optJSONObject("events"), symbol),
             error = error,
             errorCode = errorCode,
+            exchangeZone = str(meta, "exchangeTimezoneName"),
         )
     }
 
@@ -122,6 +157,15 @@ object YahooParser {
             volume = chart.volume?.takeUnless { it == 0L && (type == "INDEX" || symbol.startsWith("^")) },
             yearHigh = chart.yearHigh ?: previous?.yearHigh,
             yearLow = chart.yearLow ?: previous?.yearLow,
+            // The pre-refresh extremes let an alert detect a genuine new high or low instead of
+            // comparing the price with the rolling extreme that already includes it.
+            yearHighPrior = previous?.yearHigh,
+            yearLowPrior = previous?.yearLow,
+            marketCap = chart.marketCap ?: previous?.marketCap,
+            // The chart response has no calendar; the repository fills dates from its cached
+            // fundamentals hook (knownEventDates) when one is available.
+            earningsDate = previous?.earningsDate,
+            dividendDate = previous?.dividendDate,
             currency = chart.currency.ifBlank { previous?.currency.orEmpty() },
             exchange = Exchanges.friendly(chart.exchangeName, chart.fullExchangeName)
                 .ifBlank { previous?.exchange.orEmpty() },
@@ -139,6 +183,7 @@ object YahooParser {
                 .takeIf { it.size >= 2 }?.let { Series.downsample(it, maxPoints) }
                 ?: previous?.intraday?.takeIf { it.size >= 2 }
                 ?: emptyList(),
+            exchangeZone = chart.exchangeZone ?: previous?.exchangeZone,
         )
     }
 
@@ -166,12 +211,42 @@ object YahooParser {
         return chart.bars.filter { Math.floorDiv(it.time + offset, day) == lastDay }.map { PricePoint(it.time, it.close) }
     }
 
-    /** A detail-chart range; the change is measured from the close before the range starts. */
-    fun toRangeSeries(chart: Chart, maxPoints: Int = 400): RangeSeries? {
-        val points = chart.bars.map { PricePoint(it.time, it.close) }
-        if (points.size < 2) return null
-        val reference = chart.chartPreviousClose?.takeIf { it > 0.0 } ?: points.first().price
-        return RangeSeries(Series.downsample(points, maxPoints), reference)
+    /**
+     * A detail-chart range; the change is measured from the close before the range starts.
+     * With [intraday] (a one-day chart), bars outside the regular session are marked as the
+     * pre- and post-market segment, and the extended-hours price comes from meta when Yahoo
+     * reports it or from the last of those bars when it doesn't.
+     */
+    fun toRangeSeries(chart: Chart, maxPoints: Int = 400, intraday: Boolean = false): RangeSeries? {
+        // Before today's open the response still holds the last session, which is not extended.
+        val window = if (intraday) Series.sessionOf(chart.bars.map { PricePoint(it.time, it.close) }, chart.regular) else null
+        val bars = chart.bars.map { bar ->
+            ChartBar(
+                time = bar.time,
+                open = bar.open,
+                high = bar.high,
+                low = bar.low,
+                close = bar.close,
+                volume = bar.volume,
+                adjClose = bar.adjClose,
+                extended = window != null && bar.time !in window,
+            )
+        }
+        if (bars.size < 2) return null
+        val reference = chart.chartPreviousClose?.takeIf { it > 0.0 } ?: bars.first().close
+        // Only a one-day chart plots extended hours, so only it keeps an extended-hours price;
+        // a daily response carries the same meta field, which is not part of its own range.
+        val extended = if (intraday) bars.lastOrNull { it.extended } else null
+        return RangeSeries(
+            points = Series.downsample(bars.map { PricePoint(it.time, it.close) }, maxPoints),
+            reference = reference,
+            currency = chart.currency,
+            bars = bars,
+            extPrice = if (intraday) chart.extPrice ?: extended?.close else null,
+            extTime = if (intraday) {
+                if (chart.extPrice != null) chart.extTime else extended?.time ?: 0L
+            } else 0L,
+        )
     }
 
     fun parseSearch(json: String): List<SearchResult> {
@@ -199,14 +274,42 @@ object YahooParser {
             val o = news.optJSONObject(i) ?: continue
             val title = str(o, "title") ?: continue
             val link = str(o, "link") ?: continue
+            val publisher = str(o, "publisher").orEmpty()
+            val thumbnail = NewsMedia.pick(resolutions(o.optJSONObject("thumbnail")))
+            val classification = NewsClassifier.classify(title, publisher, link)
             out += NewsItem(
                 title = title,
-                publisher = str(o, "publisher").orEmpty(),
+                publisher = publisher,
                 link = link,
                 time = o.optLong("providerPublishTime", 0L) * 1000L,
+                id = str(o, "uuid").orEmpty(),
+                summary = str(o, "summary") ?: str(o, "description"),
+                thumbnailUrl = thumbnail?.url,
+                thumbnailWidth = thumbnail?.width ?: 0,
+                thumbnailHeight = thumbnail?.height ?: 0,
+                category = classification.category,
+                sourceUrl = NewsMedia.domain(link),
+                relatedSymbols = relatedSymbols(o),
+                isUnverified = classification.unverified,
             )
         }
         return out
+    }
+
+    private fun resolutions(thumbnail: JSONObject?): List<NewsMedia.Thumbnail> {
+        val array = thumbnail?.optJSONArray("resolutions") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { i ->
+            val r = array.optJSONObject(i) ?: return@mapNotNull null
+            val url = str(r, "url") ?: return@mapNotNull null
+            NewsMedia.Thumbnail(url, r.optInt("width", 0), r.optInt("height", 0))
+        }
+    }
+
+    private fun relatedSymbols(o: JSONObject): List<String> {
+        val array = o.optJSONArray("relatedTickers") ?: return emptyList()
+        return (0 until array.length())
+            .mapNotNull { array.optString(it).takeIf { s -> s.isNotBlank() }?.uppercase(Locale.ROOT) }
+            .distinct()
     }
 
     private val TRADEABLE =
@@ -214,19 +317,54 @@ object YahooParser {
 
     private fun bars(result: JSONObject): List<Bar> {
         val times = result.optJSONArray("timestamp") ?: return emptyList()
-        val q = result.optJSONObject("indicators")?.optJSONArray("quote")?.optJSONObject(0)
-            ?: return emptyList()
-        val close = q.optJSONArray("close") ?: return emptyList()
-        val open = q.optJSONArray("open")
-        val high = q.optJSONArray("high")
-        val low = q.optJSONArray("low")
+        val indicators = result.optJSONObject("indicators")
+        val prices = indicators?.optJSONArray("quote")?.optJSONObject(0) ?: return emptyList()
+        val close = prices.optJSONArray("close") ?: return emptyList()
+        val open = prices.optJSONArray("open")
+        val high = prices.optJSONArray("high")
+        val low = prices.optJSONArray("low")
+        val volume = prices.optJSONArray("volume")
+        // Daily and longer responses also carry a whole adjusted-close series.
+        val adjClose = indicators.optJSONArray("adjclose")?.optJSONObject(0)?.optJSONArray("adjclose")
         val out = ArrayList<Bar>(times.length())
         for (i in 0 until times.length()) {
             val c = num(close, i) ?: continue
             if (c <= 0.0) continue
-            out += Bar(times.optLong(i) * 1000L, num(open, i), num(high, i), num(low, i), c)
+            out += Bar(times.optLong(i) * 1000L, num(open, i), num(high, i), num(low, i), c, count(volume, i), num(adjClose, i))
         }
         return out
+    }
+
+    /** Yahoo's `events` block: dividends and splits keyed by their epoch second. */
+    private fun events(o: JSONObject?, symbol: String): EventSet {
+        if (o == null) return EventSet()
+        val dividends = ArrayList<DividendEvent>()
+        o.optJSONObject("dividends")?.let { block ->
+            val keys = block.keys()
+            while (keys.hasNext()) {
+                val item = block.optJSONObject(keys.next()) ?: continue
+                val amount = num(item, "amount") ?: continue
+                val date = item.optLong("date", 0L).takeIf { it > 0L } ?: continue
+                dividends += DividendEvent(symbol, date * 1000L, BigDecimal.valueOf(amount))
+            }
+        }
+        val splits = ArrayList<SplitEvent>()
+        o.optJSONObject("splits")?.let { block ->
+            val keys = block.keys()
+            while (keys.hasNext()) {
+                val item = block.optJSONObject(keys.next()) ?: continue
+                val numerator = num(item, "numerator") ?: continue
+                val denominator = num(item, "denominator") ?: continue
+                val date = item.optLong("date", 0L).takeIf { it > 0L } ?: continue
+                splits += SplitEvent(
+                    symbol = symbol,
+                    epochMs = date * 1000L,
+                    numerator = BigDecimal.valueOf(numerator),
+                    denominator = BigDecimal.valueOf(denominator),
+                )
+            }
+        }
+        return EventSet(dividends.sortedBy { it.epochMs }, splits.sortedBy { it.epochMs })
     }
 
     private fun session(o: JSONObject?): Session? {
@@ -245,4 +383,9 @@ object YahooParser {
     private fun num(a: JSONArray?, i: Int): Double? =
         if (a == null || i >= a.length() || a.isNull(i)) null
         else a.optDouble(i, Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+
+    /** A share count: unlike a price, a reported zero is real and stays zero. */
+    private fun count(a: JSONArray?, i: Int): Long? =
+        if (a == null || i >= a.length() || a.isNull(i)) null
+        else a.optDouble(i, Double.NaN).takeIf { it.isFinite() && it >= 0.0 }?.toLong()
 }

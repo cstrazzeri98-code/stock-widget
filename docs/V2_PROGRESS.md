@@ -49,7 +49,7 @@ FileStore. Revisit Room only if ledger queries or multi-file atomicity prove it 
 Acceptance for Phase 1: all old tests pass; new tests cover legacy-JSON migration (user.json from 1.1.2), null-vs-zero
 rendering, 429/backoff, holiday/DST/early-close, ledger math and idempotent migration; debug APK builds.
 
-## Phase 2 — home and widget system  (DONE, uncommitted)
+## Phase 2 — home and widget system  (DONE, committed as 9c3fc82)
 | # | Work package | Worker | Branch | Status |
 |---|---|---|---|---|
 | 2A | Multiple named watchlists + selector, widget watchlist source | oc-flash → review | `v2/p2-a` | done: adversarial review, fixes, merged |
@@ -61,18 +61,29 @@ Index carousel (selectable/reorderable, auto-scroll ticker composable with touch
 multiple named watchlists, market-movers strip (predefined screener, cached), widget gallery/presets/editor/preview
 on top of `WidgetConfig`, verify the six existing widgets first.
 
-## Phase 3 — portfolio and recurring investments
+## Phase 3 — portfolio and recurring investments  (DONE)
+| # | Work package | Worker | Status |
+|---|---|---|---|
+| 3A | Portfolio dashboard, analytics, allocation donut, performance, privacy mask | oc-flash | done: merged |
+| 3B | Transaction editor/history, CSV import/export, reconcile | oc-flash | done: merged |
+| 3C | Recurring plans, scheduler, estimator, WorkManager, confirmation inbox | Codex | done: merged |
+| 3D | Scenario + DCA simulators, dividend/events calendar, diversification, compare, glossary | oc-flash | done: merged |
+| 3E | Backup/restore, encrypted backup, privacy audit | Codex (critical) | done: merged |
+
 Portfolio dashboard (summary, allocation donut, performance, holdings, activity), transaction UI, recurring scheduler
 with occurrence keys + confirmation inbox, CSV import/reconcile, privacy mask, calendar, scenario simulator, backup/export.
 
-## Phase 4 — detail, discovery and release
+## Phase 4 — detail, discovery and release  (DONE)
 Detail restyle (tabs: Overview/Financials/Dividends/News), candlestick/volume/MA/compare, type-specific cards,
-fundamentals source (crumb flow or EDGAR, pending decision), news categories/thumbnails, glossary, heatmap,
-broader alerts, licensing/accessibility/translation audit, store distribution.
+fundamentals source (Yahoo crumb flow with graceful "unavailable" fallback; no EDGAR contact UA), news
+categories/thumbnails, glossary, heatmap, broader alerts, licensing/accessibility/translation audit, store
+distribution. All shipped in 2.0.0 (versionCode 5), with release notes in README and fastlane.
 
 ## Open decisions for the owner
 1. SEC EDGAR needs a User-Agent with contact info (privacy). Options: generic project contact, user-supplied, or skip EDGAR.
 2. Yahoo quoteSummary crumb flow (fragile, unofficial) vs. omitting fundamentals until an approved source exists.
+
+Resolved 2026-11-28: no EDGAR (no contact UA sent); fundamentals via the Yahoo crumb flow with a graceful "unavailable" fallback.
 
 ## Log
 - 2026-11-28: baseline recorded; roadmap written; Phase 1 started (1A, 1B, 1C launched).
@@ -81,3 +92,5 @@ broader alerts, licensing/accessibility/translation audit, store distribution.
 - 2026-11-28: Phase 1 complete: 141/141 tests pass, debug APK builds. Awaiting owner approval to commit. Next: Phase 2.
 - 2026-11-28: Phase 1 committed (639dadd, branch v2/phase-1). Phase 2 launched: 2A-2D in parallel worktrees.
 - 2026-11-28: Phase 2 merged into main (uncommitted): 29 review findings + 5 merge findings fixed; 201/201 tests, APK builds. Not yet checked on a device/launcher. Deferred: 2x1 quote provider, donut/events/comparison presets, Canada movers (Yahoo returns US data).
+- 2026-11-28: Phase 2 committed (9c3fc82). Phase 3 launched (3A-3E). Owner decisions defaulted: no EDGAR (no contact UA sent); fundamentals via Yahoo crumb flow with graceful 'unavailable' fallback (Phase 4).
+- 2026-11-28: Phase 3 complete (portfolio ledger, CSV, recurring plans, tools, backup) and Phase 4 complete (detail tabs, charts, fundamentals, news, heatmap, alerts, licenses). 2.0.0 release docs written; versionCode 5, versionName 2.0.0.

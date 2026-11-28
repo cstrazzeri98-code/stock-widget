@@ -11,10 +11,11 @@ import java.io.IOException
 /**
  * Movers from Yahoo's keyless endpoints, over the shared [YahooClient] so rate limits and the
  * client's cooldown apply to app refreshes as a whole. One instance fetches one region and
- * category; the repository keeps a snapshot per pair.
+ * category; the repository keeps a snapshot per pair. The client is required because a private
+ * one would have a private cooldown: a screener 429 must back off chart requests too.
  */
 class YahooMovers(
-    private val client: YahooClient = YahooClient(),
+    private val client: YahooClient,
     private val region: MoverRegion = MoverRegion.US,
     private val category: MoverCategory = MoverCategory.GAINERS,
     private val now: () -> Long = System::currentTimeMillis,

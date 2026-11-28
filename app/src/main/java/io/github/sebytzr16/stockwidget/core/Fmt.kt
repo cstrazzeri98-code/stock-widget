@@ -22,6 +22,13 @@ object Fmt {
     inline fun <T : Any> available(value: T?, format: (T) -> String): String =
         value?.let(format) ?: UNAVAILABLE
 
+    /**
+     * Marks a derived amount as approximate, e.g. price × volume: "≈ $48.2M". Such a figure is
+     * an estimate of the money traded, never an exact turnover. [marker] is the translated
+     * prefix, so the symbol is not baked into the code.
+     */
+    fun approximate(marker: String, value: String): String = if (value == UNAVAILABLE) value else marker + value
+
     fun amountAndPercent(amount: String, changePercent: Double?): String =
         if (amount == UNAVAILABLE) UNAVAILABLE else "$amount (${percent(changePercent)})"
 
@@ -82,6 +89,16 @@ object Fmt {
                 isNegative(percent, 2) -> MINUS
                 else -> "+"
             }
+            sign + number(percent, 2, locale) + "%"
+        }
+
+    /**
+     * A percentage that is a value rather than a change, such as a margin or a fund weight:
+     * a loss keeps its minus ("−3.50%") but a gain gets no plus ("46.21%").
+     */
+    fun percentValue(value: Double?, locale: Locale = Locale.getDefault()): String =
+        available(value?.takeIf { it.isFinite() }) { percent ->
+            val sign = if (isNegative(percent, 2)) MINUS else ""
             sign + number(percent, 2, locale) + "%"
         }
 

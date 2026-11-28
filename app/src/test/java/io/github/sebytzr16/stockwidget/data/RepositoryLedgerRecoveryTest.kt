@@ -369,7 +369,7 @@ class RepositoryLedgerRecoveryTest {
         override suspend fun quote(symbol: String, name: String?, previous: Quote?) = unavailable
         override suspend fun history(symbol: String, range: ChartRange) = unavailable
         override suspend fun search(query: String) = unavailable
-        override suspend fun news(symbol: String) = unavailable
+        override suspend fun news(symbol: String, includeRss: Boolean) = unavailable
     }
 
     private object SilentEffects : RepositoryEffects {

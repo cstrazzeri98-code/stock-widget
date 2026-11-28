@@ -134,7 +134,7 @@ fun <T> Segmented(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> 
                 shape = SegmentedButtonDefaults.itemShape(index = i, count = options.size),
                 icon = {},
             ) {
-                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

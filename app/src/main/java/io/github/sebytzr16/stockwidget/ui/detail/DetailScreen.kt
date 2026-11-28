@@ -33,7 +33,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -70,38 +69,70 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.SearchResult
-import io.github.sebytzr16.stockwidget.core.Series
+import io.github.sebytzr16.stockwidget.core.chart.ChartMath
+import io.github.sebytzr16.stockwidget.core.chart.CompareLine
+import io.github.sebytzr16.stockwidget.core.chart.chartBars
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.ChartLoad
+import io.github.sebytzr16.stockwidget.ui.ChartRequest
 import io.github.sebytzr16.stockwidget.ui.DetailUi
+import io.github.sebytzr16.stockwidget.ui.FundamentalsLoad
 import io.github.sebytzr16.stockwidget.ui.NewsLoad
-import io.github.sebytzr16.stockwidget.ui.StatUi
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.CardTitle
 import io.github.sebytzr16.stockwidget.ui.components.LabeledValue
-import io.github.sebytzr16.stockwidget.ui.components.PriceChart
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
+import io.github.sebytzr16.stockwidget.ui.components.chart.ChartSettings
+import io.github.sebytzr16.stockwidget.ui.components.chart.ChartSettingsSaver
+import io.github.sebytzr16.stockwidget.ui.components.chart.ComparePickerSheet
+import io.github.sebytzr16.stockwidget.ui.components.chart.FullscreenChart
+import io.github.sebytzr16.stockwidget.ui.components.chart.StockChart
+import io.github.sebytzr16.stockwidget.ui.components.chart.chartCandidate
 import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
+import io.github.sebytzr16.stockwidget.ui.detail.cards.FundamentalsSection
+import io.github.sebytzr16.stockwidget.ui.detail.cards.KeyStatisticsCard
+import io.github.sebytzr16.stockwidget.ui.news.NewsSectionContent
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import io.github.sebytzr16.stockwidget.ui.transactions.TransactionEditor
 import java.util.Calendar
+import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScreen(vm: AppViewModel, symbol: String, showBack: Boolean, onBack: () -> Unit) {
+fun DetailScreen(
+    vm: AppViewModel,
+    symbol: String,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    onTransactions: (String) -> Unit = {},
+) {
     LaunchedEffect(symbol) { vm.select(symbol) }
     val detail by vm.detail.collectAsStateWithLifecycle()
-    val chart by vm.chart.collectAsStateWithLifecycle()
-    val news by vm.news.collectAsStateWithLifecycle()
-    val range by vm.range.collectAsStateWithLifecycle()
+    val selection by vm.selection.collectAsStateWithLifecycle()
+    val request = selection?.takeIf { it.symbol == symbol } ?: ChartRequest(symbol)
+    val range = request.range
+    val chartLoad by vm.chart.collectAsStateWithLifecycle()
+    val newsLoad by vm.news.collectAsStateWithLifecycle()
+    val fundamentalsLoad by vm.fundamentals.collectAsStateWithLifecycle()
+    val compareLoad by vm.compare.collectAsStateWithLifecycle()
+    val chart = chartLoad?.takeIf { it.request == request }?.value ?: ChartLoad.Loading
+    val news = newsLoad?.takeIf { it.request == symbol }?.value ?: NewsLoad.Loading
+    val fundamentals = fundamentalsLoad?.takeIf { it.request == symbol }?.value ?: FundamentalsLoad.Loading
+    val compare = compareLoad?.takeIf { it.request == request }?.value.orEmpty()
     val user by vm.user.collectAsStateWithLifecycle()
+    val ledger by vm.ledger.collectAsStateWithLifecycle()
+    val compareSymbols by vm.compareSymbols.collectAsStateWithLifecycle()
     var sheet by rememberSaveable(symbol) { mutableStateOf<String?>(null) }
-    var scrub by remember(symbol, range, chart) { mutableStateOf<Int?>(null) }
+    var fullscreen by rememberSaveable(symbol) { mutableStateOf(false) }
+    var chartSettings by rememberSaveable(symbol, stateSaver = ChartSettingsSaver) { mutableStateOf(ChartSettings()) }
+    var scrub by remember(symbol, range, chart) { mutableStateOf<Long?>(null) }
     val d = detail?.takeIf { it.symbol == symbol }
     val background = MaterialTheme.colorScheme.background
     val context = LocalContext.current
@@ -113,7 +144,7 @@ fun DetailScreen(vm: AppViewModel, symbol: String, showBack: Boolean, onBack: ()
         containerColor = background,
         topBar = {
             TopAppBar(
-                title = { Text(d?.display ?: displaySymbol(symbol), style = MaterialTheme.typography.titleLarge) },
+                title = { Text(d?.display ?: displaySymbol(symbol), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     if (showBack) {
                         IconButton(onClick = onBack) {
@@ -152,14 +183,32 @@ fun DetailScreen(vm: AppViewModel, symbol: String, showBack: Boolean, onBack: ()
         }
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
             Header(d, chart, range, scrub)
-            ChartSection(d, chart, range, onScrub = { scrub = it })
+            ChartSection(
+                d = d,
+                chart = chart,
+                range = range,
+                settings = chartSettings,
+                onSettings = { chartSettings = it },
+                compare = compare,
+                onScrub = { scrub = it },
+                onCompare = { sheet = "compare" },
+                onClearCompare = { vm.clearCompare() },
+                onFullscreen = { fullscreen = true },
+            )
             RangePicker(range, vm::setRange)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (d.canHold && d.quote != null) PositionCard(d, onEdit = { sheet = "hold" })
+                // One key-statistics card, then the type-specific fundamentals cards.
+                KeyStatisticsCard(d, fundamentals)
+                FundamentalsSection(d, fundamentals)
+                if (d.canHold && d.quote != null) PositionCard(
+                    d,
+                    onEdit = { sheet = "hold" },
+                    onAddTransaction = { sheet = "tx" },
+                    onHistory = { onTransactions(symbol) },
+                )
                 else d.positionWarning?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                StatsCard(d)
                 AlertsCard(d, alertsOn = user.settings.alertsEnabled, onAdd = { sheet = "alert" }, onToggle = vm::setAlertEnabled, onDelete = vm::deleteAlert)
                 NotesCard(d.note, onSave = { vm.setNote(symbol, it) })
             }
@@ -181,8 +230,8 @@ fun DetailScreen(vm: AppViewModel, symbol: String, showBack: Boolean, onBack: ()
         "alert" -> if (q != null) {
             AlertSheet(
                 q,
-                onCreate = { kind, value ->
-                    vm.addAlert(symbol, kind, value)
+                onCreate = { kind, value, days ->
+                    vm.addAlert(symbol, kind, value, days)
                     sheet = null
                     if (Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(context)) {
                         notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -194,11 +243,54 @@ fun DetailScreen(vm: AppViewModel, symbol: String, showBack: Boolean, onBack: ()
         "share" -> if (q != null) {
             ShareSheet(q, onCopied = { if (Build.VERSION.SDK_INT < 33) vm.message(R.string.msg_copied) }, onDismiss = { sheet = null })
         }
+        "tx" -> if (q != null) {
+            TransactionEditor(
+                history = ledger?.transactions.orEmpty().filter { it.symbol == symbol },
+                initial = null,
+                defaultSymbol = symbol,
+                defaultCurrency = q.currency,
+                readOnly = ledger == null || ledger?.isReadOnly == true,
+                onSave = { draft ->
+                    vm.saveTransaction(draft, null)
+                    sheet = null
+                },
+                onDismiss = { sheet = null },
+            )
+        }
+        "compare" -> ComparePickerSheet(
+            base = symbol,
+            watchlist = user.items.map { chartCandidate(it.symbol, it.name) },
+            indices = Indices.POPULAR.map { chartCandidate(it.symbol, it.short) },
+            selected = compareSymbols,
+            max = AppViewModel.MAX_COMPARE,
+            onToggle = { vm.toggleCompare(it) },
+            onClear = { vm.clearCompare() },
+            onDismiss = { sheet = null },
+        )
+    }
+    // Kept open across range changes: the dialog shows the load itself instead of closing.
+    if (fullscreen && d != null) {
+        FullscreenChart(
+            display = d.display,
+            chart = chart,
+            symbol = symbol,
+            quote = q,
+            range = range,
+            settings = chartSettings,
+            onSettings = { chartSettings = it },
+            compare = compare,
+            onScrub = { scrub = it },
+            // Stacks one window at a time, so the picker never fights the full-screen view.
+            onCompare = { fullscreen = false; sheet = "compare" },
+            onClearCompare = { vm.clearCompare() },
+            onDismiss = { fullscreen = false },
+            rangeChips = { RangePicker(range, vm::setRange) },
+        )
     }
 }
 
 @Composable
-private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?) {
+private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrubTime: Long?) {
     val context = LocalContext.current
     val q = d.quote
     Column(Modifier.padding(horizontal = 20.dp)) {
@@ -210,7 +302,8 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
         }
         // Until a range has loaded, the header keeps showing today's move.
         val series = (chart as? ChartLoad.Ready)?.series
-        val point = scrub?.let { series?.points?.getOrNull(it) }
+        // The chart reports the moment being inspected; the header shows its nearest point.
+        val point = scrubTime?.let { time -> series?.points?.minByOrNull { abs(it.time - time) } }
         val price = point?.price ?: q.price
         val reference = (if (series == null) q.previousClose else series.reference)?.takeIf { it > 0.0 }
         val delta = reference?.let { price - it }
@@ -230,10 +323,17 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
             else -> stringResource(rangeCaption(range))
         }
         Text(Fmt.price(price, q.currency, q.priceHint), style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = 6.dp))
+        val arrow = if (delta == null) null else stringResource(if (delta >= 0.0) R.string.trend_up else R.string.trend_down)
         Text(
             buildAnnotatedString {
-                withStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium)) {
-                    append(Fmt.amountAndPercent(Fmt.signedPrice(delta, q.currency, Fmt.priceDecimals(q.price, q.priceHint)), pct))
+                if (delta == null || arrow == null) {
+                    withStyle(SpanStyle(color = secondary)) { append(Fmt.UNAVAILABLE) }
+                } else {
+                    withStyle(SpanStyle(color = color, fontWeight = FontWeight.Medium)) {
+                        append(arrow)
+                        append(" ")
+                        append(Fmt.amountAndPercent(Fmt.signedPrice(delta, q.currency, Fmt.priceDecimals(q.price, q.priceHint)), pct))
+                    }
                 }
                 withStyle(SpanStyle(color = secondary)) { append("  $suffix") }
             },
@@ -249,6 +349,23 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
         if (d.holidayHint) {
             Text(
                 stringResource(R.string.holiday_calendar_missing),
+                style = MaterialTheme.typography.labelSmall,
+                color = secondary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        // The quote's own timestamp, so a delayed price is never mistaken for a live one.
+        val stamp = q.marketTime.takeIf { it > 0L } ?: q.fetchedAt.takeIf { it > 0L }
+        if (stamp != null) {
+            Text(
+                stringResource(
+                    R.string.detail_data_time,
+                    DateUtils.formatDateTime(
+                        context,
+                        stamp,
+                        DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME,
+                    ),
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = secondary,
                 modifier = Modifier.padding(top = 4.dp),
@@ -270,38 +387,51 @@ private fun StatusChip(text: String, phase: MarketPhase?) {
 }
 
 @Composable
-private fun ChartSection(d: DetailUi, chart: ChartLoad, range: ChartRange, onScrub: (Int?) -> Unit) {
+private fun ChartSection(
+    d: DetailUi,
+    chart: ChartLoad,
+    range: ChartRange,
+    settings: ChartSettings,
+    onSettings: (ChartSettings) -> Unit,
+    compare: List<CompareLine>,
+    onScrub: (Long?) -> Unit,
+    onCompare: () -> Unit,
+    onClearCompare: () -> Unit,
+    onFullscreen: () -> Unit,
+) {
     val context = LocalContext.current
     val q = d.quote
     val text3 = LocalPalette.current.text3
-    Box(Modifier.fillMaxWidth().padding(top = 12.dp).height(232.dp), contentAlignment = Alignment.Center) {
+    // The controls take a row of their own, so the plot is a little taller than it used to be.
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(268.dp), contentAlignment = Alignment.Center) {
         when (chart) {
-            is ChartLoad.Ready -> {
-                val prices = remember(chart) { chart.series.points.map { it.price } }
-                val positions = remember(chart, range) {
-                    if (range == ChartRange.D1) Series.sessionPositions(chart.series.points, q?.regular) else null
-                }
-                val reference = chart.series.reference
-                PriceChart(
-                    prices = prices,
-                    reference = reference,
-                    showReference = range == ChartRange.D1,
-                    up = (q?.price ?: prices.last()) >= (reference ?: prices.first()),
-                    onScrub = onScrub,
-                    modifier = Modifier.fillMaxSize(),
-                    positions = positions,
-                )
-            }
+            is ChartLoad.Ready -> StockChart(
+                series = chart.series,
+                symbol = d.symbol,
+                quote = q,
+                range = range,
+                settings = settings,
+                onSettings = onSettings,
+                compare = compare,
+                onScrub = onScrub,
+                modifier = Modifier.fillMaxSize(),
+                onCompare = onCompare,
+                onClearCompare = onClearCompare,
+                onFullscreen = onFullscreen,
+            )
             ChartLoad.Loading -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
             ChartLoad.Failed -> Text(stringResource(R.string.chart_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             ChartLoad.Empty -> Text(stringResource(R.string.chart_empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
-    val points = (chart as? ChartLoad.Ready)?.series?.points
-    if (points != null && points.size >= 2) {
-        // A one-day chart spans its whole session; other ranges span their points.
-        val session = if (range == ChartRange.D1) Series.sessionOf(points, q?.regular) else null
-        val times = if (session != null) listOf(session.start, (session.start + session.end) / 2, session.end)
+    val series = (chart as? ChartLoad.Ready)?.series
+    if (series != null && series.points.size >= 2) {
+        val points = series.points
+        // A one-day chart spans its whole session, extended hours included when it draws them.
+        val window = remember(series, range, q?.regular, q?.pre, q?.post) {
+            if (range == ChartRange.D1) ChartMath.dayWindow(series.chartBars(), q?.regular, q?.pre, q?.post) else null
+        }
+        val times = if (window != null) listOf(window.start, (window.start + window.end) / 2, window.end)
         else listOf(points.first().time, points[points.size / 2].time, points.last().time)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             times.forEachIndexed { i, t ->
@@ -339,7 +469,7 @@ private fun RangePicker(selected: ChartRange, onPick: (ChartRange) -> Unit) {
 }
 
 @Composable
-private fun PositionCard(d: DetailUi, onEdit: () -> Unit) {
+private fun PositionCard(d: DetailUi, onEdit: () -> Unit, onAddTransaction: () -> Unit, onHistory: () -> Unit) {
     val p = d.position
     SectionCard {
         CardTitle(stringResource(R.string.your_position)) {
@@ -360,6 +490,10 @@ private fun PositionCard(d: DetailUi, onEdit: () -> Unit) {
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.add_position))
             }
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onAddTransaction) { Text(stringResource(R.string.add_transaction)) }
+                TextButton(onClick = onHistory) { Text(stringResource(R.string.transaction_history)) }
+            }
         } else {
             Row(Modifier.padding(top = 4.dp)) {
                 LabeledValue(stringResource(R.string.holding), p.holding, Modifier.weight(1f))
@@ -370,53 +504,15 @@ private fun PositionCard(d: DetailUi, onEdit: () -> Unit) {
                 LabeledValue(stringResource(R.string.today), p.day, Modifier.weight(1f), valueColor = trendColor(p.dayUp))
             }
             LabeledValue(stringResource(R.string.total_return), p.total, Modifier.padding(top = 12.dp), valueColor = trendColor(p.totalUp))
-        }
-    }
-}
-
-/** Key stats in one card: a small heading per group, then a label and its value on each row. */
-@Composable
-private fun StatsCard(d: DetailUi) {
-    SectionCard {
-        CardTitle(stringResource(R.string.key_stats))
-        d.stats.forEachIndexed { g, group ->
-            Text(
-                group.title,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = if (g == 0) 4.dp else 20.dp, bottom = 2.dp),
-            )
-            group.rows.forEachIndexed { i, stat ->
-                if (i > 0) RowDivider()
-                StatRow(stat)
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onAddTransaction) { Text(stringResource(R.string.add_transaction)) }
+                TextButton(onClick = onHistory) { Text(stringResource(R.string.transaction_history)) }
             }
         }
     }
 }
 
-@Composable
-private fun StatRow(stat: StatUi) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            stat.label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(16.dp))
-        Text(
-            stat.value,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = stat.up?.let { trendColor(it) } ?: MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.End,
-        )
-    }
-}
-
+/** Price alerts with their re-arm state, plus the background-refresh note. */
 @Composable
 private fun AlertsCard(d: DetailUi, alertsOn: Boolean, onAdd: () -> Unit, onToggle: (Long, Boolean) -> Unit, onDelete: (Long) -> Unit) {
     val text3 = LocalPalette.current.text3
@@ -447,6 +543,12 @@ private fun AlertsCard(d: DetailUi, alertsOn: Boolean, onAdd: () -> Unit, onTogg
                 Switch(checked = a.enabled, onCheckedChange = { onToggle(a.id, it) })
             }
         }
+        Text(
+            stringResource(R.string.alert_background_note),
+            style = MaterialTheme.typography.labelSmall,
+            color = text3,
+            modifier = Modifier.padding(top = if (d.alerts.isEmpty()) 8.dp else 12.dp),
+        )
     }
 }
 
@@ -483,33 +585,7 @@ private fun NotesCard(note: String, onSave: (String) -> Unit) {
 @Composable
 private fun NewsSection(news: NewsLoad) {
     val context = LocalContext.current
-    val text3 = LocalPalette.current.text3
-    Column(Modifier.padding(top = 20.dp)) {
-        Text(stringResource(R.string.news), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
-        when (news) {
-            NewsLoad.Loading -> LinearProgressIndicator(Modifier.fillMaxWidth().padding(20.dp))
-            NewsLoad.Failed -> Text(stringResource(R.string.news_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-            is NewsLoad.Ready -> {
-                if (news.items.isEmpty()) {
-                    Text(stringResource(R.string.news_none), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-                }
-                news.items.forEachIndexed { i, n ->
-                    if (i > 0) Box(Modifier.padding(horizontal = 20.dp)) { RowDivider() }
-                    Row(
-                        Modifier.fillMaxWidth().clickable { openLink(context, n.link) }.padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(n.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            val ago = if (n.time > 0L) DateUtils.getRelativeTimeSpanString(n.time, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS, DateUtils.FORMAT_ABBREV_RELATIVE).toString() else ""
-                            Text(listOf(n.publisher, ago).filter { it.isNotBlank() }.joinToString(" · "), style = MaterialTheme.typography.labelSmall, color = text3, modifier = Modifier.padding(top = 4.dp))
-                        }
-                        AppIcon(R.drawable.ic_external, null, Modifier.padding(top = 3.dp).size(16.dp), tint = text3)
-                    }
-                }
-            }
-        }
-    }
+    NewsSectionContent(news, onOpen = { openLink(context, it) })
 }
 
 private fun openLink(context: Context, link: String) {

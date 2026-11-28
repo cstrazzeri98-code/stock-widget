@@ -24,8 +24,8 @@ android {
         applicationId = "io.github.sebytzr16.stockwidget"
         minSdk = 26
         targetSdk = 36
-        versionCode = 4
-        versionName = "1.1.2"
+        versionCode = 5
+        versionName = "2.0.0"
     }
 
     signingConfigs {

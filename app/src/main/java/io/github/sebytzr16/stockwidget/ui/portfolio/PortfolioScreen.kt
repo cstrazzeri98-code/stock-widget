@@ -1,0 +1,939 @@
+package io.github.sebytzr16.stockwidget.ui.portfolio
+
+import android.text.format.DateUtils
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Badge
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.ChartRange
+import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.Privacy
+import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.ledger.Transaction
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
+import io.github.sebytzr16.stockwidget.core.portfolio.AllocationDimension
+import io.github.sebytzr16.stockwidget.core.portfolio.AllocationResult
+import io.github.sebytzr16.stockwidget.core.portfolio.AllocationSlice
+import io.github.sebytzr16.stockwidget.core.portfolio.HoldingAnalytics
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalytics
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalyticsSummary
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
+import io.github.sebytzr16.stockwidget.core.recurring.recurringReviews
+import io.github.sebytzr16.stockwidget.ui.AppViewModel
+import io.github.sebytzr16.stockwidget.ui.Routes
+import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.CardTitle
+import io.github.sebytzr16.stockwidget.ui.components.SectionCard
+import io.github.sebytzr16.stockwidget.ui.components.trendColor
+import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
+import java.math.BigDecimal
+import java.math.RoundingMode
+import kotlin.math.atan2
+import kotlin.math.min
+
+/** Colors for allocation slices, chosen to stay distinguishable in light and dark themes. */
+private val SliceColors = listOf(
+    Color(0xFF0F6E6E), Color(0xFF3A7BD5), Color(0xFF8A5CF6), Color(0xFFD97706),
+    Color(0xFFC42B2F), Color(0xFF12783A), Color(0xFF0891B2), Color(0xFFDB2777),
+    Color(0xFF65A30D), Color(0xFF7C3AED), Color(0xFFEA580C), Color(0xFF475569),
+)
+
+private sealed interface HistoryLoad {
+    data object Loading : HistoryLoad
+    data object Empty : HistoryLoad
+    data object Failed : HistoryLoad
+    data class Ready(val history: PortfolioHistory) : HistoryLoad
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PortfolioScreen(
+    vm: AppViewModel,
+    onBack: () -> Unit,
+    onOpen: (String) -> Unit,
+    onTransactions: () -> Unit = {},
+    onPlans: () -> Unit = {},
+    onNavigate: (String) -> Unit = {},
+    onBackup: () -> Unit = {},
+) {
+    val user by vm.user.collectAsStateWithLifecycle()
+    val market by vm.market.collectAsStateWithLifecycle()
+    val currentLedger by vm.ledger.collectAsStateWithLifecycle()
+    val inboxCount = remember(currentLedger) {
+        currentLedger?.recurringReviews(promptOnly = false)?.size ?: 0
+    }
+    val mask = user.settings.privacyMask
+    val home = user.settings.homeCurrency
+    val ledger = remember(user.holdings, home, market.quotes, market.fx) { vm.ledger() }
+    // A missing or read-only ledger must not look like an empty portfolio: Home still shows the
+    // legacy holdings, so say the dashboard cannot be computed instead of printing zeroes.
+    val ledgerUnavailable = ledger == null || ledger.isReadOnly
+    val transactions = ledger?.transactions.orEmpty()
+    val summary = remember(transactions, market.quotes, market.fx, home) {
+        PortfolioAnalytics.summary(transactions, market.quotes, market.fx, home)
+    }
+    var dimension by remember { mutableStateOf(AllocationDimension.ASSET) }
+    val allocation = remember(summary.holdings, dimension) { PortfolioAnalytics.allocation(summary.holdings, dimension) }
+    var range by remember { mutableStateOf(ChartRange.M3) }
+    val history by produceState<HistoryLoad>(
+        HistoryLoad.Loading, range, user.holdings, home, market.lastSuccess, market.fx,
+    ) {
+        value = HistoryLoad.Loading
+        value = try {
+            vm.portfolioHistory(range)?.let { HistoryLoad.Ready(it) } ?: HistoryLoad.Empty
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            HistoryLoad.Failed
+        }
+    }
+    val background = MaterialTheme.colorScheme.background
+
+    Scaffold(
+        containerColor = background,
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.portfolio), style = MaterialTheme.typography.titleLarge) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        AppIcon(R.drawable.ic_back, stringResource(R.string.portfolio_back), tint = MaterialTheme.colorScheme.onSurface)
+                    }
+                },
+                actions = {
+                    IconButton(onClick = { vm.updateSettings { it.copy(privacyMask = !it.privacyMask) } }) {
+                        AppIcon(
+                            if (mask) R.drawable.ic_eye_off else R.drawable.ic_eye,
+                            stringResource(if (mask) R.string.privacy_show else R.string.privacy_hide),
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = background, scrolledContainerColor = background),
+            )
+        },
+    ) { padding ->
+        LazyColumn(
+            Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item(key = "summary") { SummaryCard(summary, mask, ledgerUnavailable) }
+            item(key = "actions") {
+                PortfolioActions(
+                    inboxCount = inboxCount,
+                    onTransactions = onTransactions,
+                    onPlans = onPlans,
+                    onNavigate = onNavigate,
+                    onBackup = onBackup,
+                )
+            }
+            item(key = "allocation") {
+                AllocationCard(
+                    allocation = allocation,
+                    dimension = dimension,
+                    onDimension = { dimension = it },
+                    mask = mask,
+                    home = home,
+                    unavailable = ledgerUnavailable,
+                )
+            }
+            item(key = "performance") {
+                PerformanceCard(
+                    load = history,
+                    range = range,
+                    onRange = { range = it },
+                    mask = mask,
+                    home = home,
+                    unavailable = ledgerUnavailable,
+                )
+            }
+            item(key = "holdings-title") {
+                CardTitle(stringResource(R.string.portfolio_holdings)) {
+                    Text(
+                        summary.holdings.size.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (summary.holdings.isEmpty()) {
+                item(key = "holdings-empty") {
+                    Text(
+                        stringResource(if (ledgerUnavailable) R.string.portfolio_ledger_unavailable else R.string.portfolio_holdings_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                items(summary.holdings, key = { it.symbol }) { holding ->
+                    HoldingRow(holding, mask, home, onClick = { onOpen(holding.symbol) })
+                }
+            }
+            item(key = "activity-title") { CardTitle(stringResource(R.string.portfolio_activity)) }
+            val recent = transactions.sortedByDescending { it.tradeTime }.take(10)
+            if (recent.isEmpty()) {
+                item(key = "activity-empty") {
+                    Text(
+                        stringResource(if (ledgerUnavailable) R.string.portfolio_ledger_unavailable else R.string.portfolio_activity_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            } else {
+                items(recent) { trade -> ActivityRow(trade, mask) }
+            }
+        }
+    }
+}
+
+/** The portfolio hub: every ledger and analytics entry point lives here. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PortfolioActions(
+    inboxCount: Int,
+    onTransactions: () -> Unit,
+    onPlans: () -> Unit,
+    onNavigate: (String) -> Unit,
+    onBackup: () -> Unit,
+) {
+    SectionCard {
+        CardTitle(stringResource(R.string.group_portfolio_tools))
+        FlowRow(
+            Modifier.padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ActionButton(stringResource(R.string.transactions), onClick = onTransactions)
+            ActionButton(stringResource(R.string.recurring_plans), badge = inboxCount, onClick = onPlans)
+            ActionButton(stringResource(R.string.tools_scenario), onClick = { onNavigate(Routes.SCENARIO) })
+            ActionButton(stringResource(R.string.tools_backtest), onClick = { onNavigate(Routes.BACKTEST) })
+            ActionButton(stringResource(R.string.tools_calendar), onClick = { onNavigate(Routes.CALENDAR) })
+            ActionButton(stringResource(R.string.tools_compare), onClick = { onNavigate(Routes.COMPARE) })
+            ActionButton(stringResource(R.string.tools_diversification), onClick = { onNavigate(Routes.DIVERSIFICATION) })
+            ActionButton(stringResource(R.string.backup_title), onClick = onBackup)
+        }
+        if (inboxCount > 0) {
+            Text(
+                stringResource(R.string.recurring_review_count, inboxCount),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ActionButton(label: String, badge: Int = 0, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        if (badge > 0) {
+            Spacer(Modifier.width(6.dp))
+            Badge { Text(badge.toString()) }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SummaryCard(summary: PortfolioAnalyticsSummary, mask: Boolean, unavailable: Boolean) {
+    SectionCard {
+        if (unavailable) {
+            CardTitle(stringResource(R.string.portfolio_value))
+            Text(
+                stringResource(R.string.portfolio_ledger_unavailable),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    stringResource(R.string.portfolio_value),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    Privacy.money(summary.marketValue?.toDouble(), summary.currency, enabled = mask),
+                    style = MaterialTheme.typography.headlineLarge,
+                    maxLines = 1,
+                )
+            }
+            Text(summary.currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val dayUp = (summary.dailyChange?.signum() ?: 0) >= 0
+        Text(
+            stringResource(R.string.portfolio_day_change) + " " +
+                Privacy.money(summary.dailyChange?.toDouble(), summary.currency, signed = true, enabled = mask),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (summary.dailyChange == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(dayUp),
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        val totalReturn = PortfolioAnalytics.totalReturn(summary)
+        if (totalReturn != null) {
+            FlowRow(
+                Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Metric(stringResource(R.string.total_return), Privacy.money(totalReturn.toDouble(), summary.currency, signed = true, enabled = mask), trendColor(totalReturn.signum() >= 0))
+                Metric(
+                    stringResource(R.string.portfolio_invested),
+                    Privacy.money(summary.invested?.toDouble(), summary.currency, enabled = mask),
+                    termId = "cost_basis",
+                )
+            }
+        }
+        if (!summary.complete) {
+            if (summary.missingPrices.isNotEmpty()) {
+                Text(stringResource(R.string.portfolio_partial_prices), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+            }
+            if (summary.missingFx.isNotEmpty() || !summary.contributionsComplete) {
+                Text(stringResource(R.string.portfolio_partial_fx), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+            }
+        }
+        if (summary.containsEstimates) {
+            Text(stringResource(R.string.portfolio_partial_estimates), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+        }
+        if (summary.hasInconsistencies) {
+            Text(stringResource(R.string.portfolio_partial_inconsistent), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+        }
+        if (!summary.dailyChangeComplete) {
+            Text(stringResource(R.string.portfolio_partial_day_change), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+        }
+        FlowRow(
+            Modifier.padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Metric(
+                stringResource(R.string.portfolio_net_contributions),
+                Privacy.money(summary.netContributions?.toDouble(), summary.currency, enabled = mask),
+                termId = "net_contributions",
+            )
+            Metric(
+                stringResource(R.string.portfolio_realized),
+                Privacy.money(summary.realizedGain?.toDouble(), summary.currency, signed = true, enabled = mask),
+                summary.realizedGain?.let { trendColor(it.signum() >= 0) } ?: MaterialTheme.colorScheme.onSurface,
+                termId = "realized_gain",
+            )
+            Metric(
+                stringResource(R.string.portfolio_unrealized),
+                Privacy.money(summary.unrealizedGain?.toDouble(), summary.currency, signed = true, enabled = mask),
+                summary.unrealizedGain?.let { trendColor(it.signum() >= 0) } ?: MaterialTheme.colorScheme.onSurface,
+                termId = "unrealized_gain",
+            )
+            Metric(stringResource(R.string.portfolio_dividends), Privacy.money(summary.dividends?.toDouble(), summary.currency, enabled = mask))
+            Metric(stringResource(R.string.portfolio_fees), Privacy.money(summary.fees?.toDouble(), summary.currency, enabled = mask))
+        }
+        }
+    }
+}
+
+@Composable
+private fun Metric(
+    label: String,
+    value: String,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    termId: String? = null,
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (termId != null) InfoTerm(termId)
+        }
+        Text(value, style = MaterialTheme.typography.bodyLarge, color = color, maxLines = 1)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AllocationCard(
+    allocation: AllocationResult,
+    dimension: AllocationDimension,
+    onDimension: (AllocationDimension) -> Unit,
+    mask: Boolean,
+    home: String,
+    unavailable: Boolean,
+) {
+    var selected by remember(allocation.dimension, allocation.slices) {
+        mutableStateOf(allocation.slices.firstOrNull()?.key)
+    }
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_allocation)) { InfoTerm("allocation") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AllocationDimension.entries.forEach { value ->
+                FilterChip(
+                    selected = value == dimension,
+                    onClick = { onDimension(value) },
+                    label = { Text(allocationDimensionLabel(value), style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+        if (unavailable) {
+            Text(
+                stringResource(R.string.portfolio_ledger_unavailable),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (allocation.total == null || allocation.slices.isEmpty()) {
+            Text(
+                stringResource(R.string.portfolio_allocation_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Donut(
+                    allocation = allocation,
+                    selected = selected,
+                    onSelect = { selected = it },
+                    mask = mask,
+                    home = home,
+                    modifier = Modifier.size(132.dp),
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    val slice = allocation.slices.firstOrNull { it.key == selected }
+                    if (slice != null) {
+                        Text(
+                            sliceLabel(slice, allocation.dimension),
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            Privacy.percent(slice.percent.toDouble(), signed = false, enabled = mask),
+                            style = MaterialTheme.typography.headlineSmall,
+                        )
+                        Text(
+                            Privacy.money(slice.value.toDouble(), home, enabled = mask),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (slice.key == PortfolioAnalytics.OTHER_KEY && slice.symbols.isNotEmpty()) {
+                            Text(
+                                slice.symbols.joinToString(", ") { displaySymbol(it) },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+            Column(Modifier.padding(top = 8.dp)) {
+                allocation.slices.forEach { slice ->
+                    LegendRow(
+                        slice = slice,
+                        dimension = allocation.dimension,
+                        mask = mask,
+                        home = home,
+                        selected = slice.key == selected,
+                        onClick = { selected = slice.key },
+                    )
+                }
+            }
+            if (allocation.missingSymbols.isNotEmpty()) {
+                Text(
+                    stringResource(R.string.portfolio_partial_prices),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalPalette.current.text3,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Donut(
+    allocation: AllocationResult,
+    selected: String?,
+    onSelect: (String) -> Unit,
+    mask: Boolean,
+    home: String,
+    modifier: Modifier = Modifier,
+) {
+    val description = stringResource(R.string.portfolio_allocation)
+    val total = allocation.total?.toDouble() ?: return
+    val slices = allocation.slices
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Canvas(
+            Modifier.fillMaxSize().semantics { contentDescription = description }
+                .pointerInput(allocation.dimension, slices) {
+                    detectTapGestures { point ->
+                        val radius = min(size.width, size.height) / 2f
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val dx = point.x - center.x
+                        val dy = point.y - center.y
+                        val distance = kotlin.math.sqrt(dx * dx + dy * dy)
+                        if (distance < radius * 0.3f || distance > radius) return@detectTapGestures
+                        var angle = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat() + 90f
+                        if (angle < 0f) angle += 360f
+                        var start = 0f
+                        for (slice in slices) {
+                            val sweep = (slice.percent.toDouble() / 100.0 * 360.0).toFloat()
+                            if (angle >= start && angle < start + sweep) {
+                                onSelect(slice.key)
+                                return@detectTapGestures
+                            }
+                            start += sweep
+                        }
+                    }
+                },
+        ) {
+            val radius = min(size.width, size.height) / 2f
+            val stroke = radius * 0.26f
+            var start = -90f
+            slices.forEach { slice ->
+                val sweep = (slice.percent.toDouble() / 100.0 * 360.0).toFloat()
+                drawArc(
+                    color = SliceColors[slice.colorIndex % SliceColors.size].copy(alpha = if (selected == null || slice.key == selected) 1f else 0.35f),
+                    startAngle = start,
+                    sweepAngle = sweep,
+                    useCenter = false,
+                    // Inset by half the widest stroke so the ring stays inside the canvas.
+                    topLeft = Offset(size.width / 2f - radius + stroke * 0.56f, size.height / 2f - radius + stroke * 0.56f),
+                    size = androidx.compose.ui.geometry.Size((radius - stroke * 0.56f) * 2f, (radius - stroke * 0.56f) * 2f),
+                    style = Stroke(width = if (slice.key == selected) stroke * 1.12f else stroke, cap = StrokeCap.Butt),
+                )
+                start += sweep
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                Privacy.money(total, home, enabled = mask),
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.width(76.dp),
+            )
+            Text(
+                stringResource(R.string.portfolio_value),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LegendRow(
+    slice: AllocationSlice,
+    dimension: AllocationDimension,
+    mask: Boolean,
+    home: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (selected) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(9.dp).clip(CircleShape).background(SliceColors[slice.colorIndex % SliceColors.size]))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            sliceLabel(slice, dimension),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            Privacy.percent(slice.percent.toDouble(), signed = false, enabled = mask),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            Privacy.money(slice.value.toDouble(), home, enabled = mask),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.width(88.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PerformanceCard(
+    load: HistoryLoad,
+    range: ChartRange,
+    onRange: (ChartRange) -> Unit,
+    mask: Boolean,
+    home: String,
+    unavailable: Boolean,
+) {
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_performance))
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                ChartRange.M1 to R.string.portfolio_chip_1m,
+                ChartRange.M3 to R.string.portfolio_chip_3m,
+                ChartRange.Y1 to R.string.portfolio_chip_1y,
+            ).forEach { (value, label) ->
+                FilterChip(
+                    selected = value == range,
+                    onClick = { onRange(value) },
+                    label = { Text(stringResource(label), style = MaterialTheme.typography.labelSmall) },
+                )
+            }
+        }
+        if (unavailable) {
+            Text(
+                stringResource(R.string.portfolio_ledger_unavailable),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+        } else {
+        when (load) {
+            HistoryLoad.Loading -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+            }
+            HistoryLoad.Empty -> Text(
+                stringResource(R.string.portfolio_history_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+            HistoryLoad.Failed -> Text(
+                stringResource(R.string.chart_failed),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+            is HistoryLoad.Ready -> {
+                HistoryChart(load.history, mask, home)
+                if (load.history.partial) {
+                    Text(
+                        stringResource(R.string.portfolio_history_partial),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalPalette.current.text3,
+                    )
+                }
+            }
+        }
+        Text(
+            stringResource(R.string.portfolio_methodology),
+            style = MaterialTheme.typography.labelSmall,
+            color = LocalPalette.current.text3,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        }
+    }
+}
+
+@Composable
+private fun HistoryChart(history: PortfolioHistory, mask: Boolean, home: String) {
+    if (history.points.size < 2) return
+    val valueColor = LocalPalette.current.upLine
+    val contributionColor = LocalPalette.current.text3
+    val values = history.points.map { it.marketValue?.toDouble() }
+    val contributions = aligned(history.points.map { it.contributions?.toDouble() })
+    val all = (values + contributions).filterNotNull()
+    if (all.isEmpty()) return
+    var min = all.minOrNull() ?: return
+    var max = all.maxOrNull() ?: return
+    if (max - min < 1e-9) {
+        max += 1.0
+        min -= 1.0
+    }
+    Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        LegendDot(valueColor, stringResource(R.string.portfolio_value), mask, moneyOf(values.lastOrNull(), home))
+        LegendDot(contributionColor, stringResource(R.string.portfolio_net_contributions), mask, moneyOf(contributions.lastOrNull(), home))
+    }
+    Canvas(Modifier.fillMaxWidth().height(150.dp).padding(top = 8.dp)) {
+        fun x(i: Int): Float = size.width * i / (history.points.size - 1).coerceAtLeast(1)
+        fun y(v: Double): Float = (size.height * (1 - (v - min) / (max - min))).toFloat()
+        fun line(series: List<Double?>, color: Color, dashed: Boolean) {
+            val path = Path()
+            var started = false
+            series.forEachIndexed { index, value ->
+                if (value == null) {
+                    // A gap is unknown data, not a value: break the line instead of bridging it.
+                    started = false
+                    return@forEachIndexed
+                }
+                if (!started) {
+                    path.moveTo(x(index), y(value))
+                    started = true
+                } else path.lineTo(x(index), y(value))
+            }
+            if (started) {
+                drawPath(
+                    path,
+                    color,
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        cap = StrokeCap.Round,
+                        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())) else null,
+                    ),
+                )
+            }
+        }
+        line(contributions, contributionColor, dashed = true)
+        line(values, valueColor, dashed = false)
+    }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String, mask: Boolean, value: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(8.dp).clip(CircleShape).background(color))
+        Spacer(Modifier.width(6.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(4.dp))
+        Text(Privacy.masked(mask, value), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium)
+    }
+}
+
+private fun aligned(values: List<Double?>): List<Double?> {
+    var last: Double? = null
+    return values.map { value ->
+        if (value != null) last = value
+        last
+    }
+}
+
+private fun moneyOf(value: Double?, home: String): String = Fmt.money(value, home)
+
+@Composable
+private fun HoldingRow(holding: HoldingAnalytics, mask: Boolean, home: String, onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(displaySymbol(holding.symbol), style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                    Text(
+                        Privacy.quantity(holding.quantity.toDouble(), mask) + " · " +
+                            Privacy.money(holding.averageCost?.toDouble(), holding.currency, enabled = mask),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        Privacy.money(holding.marketValue?.toDouble(), home, enabled = mask),
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                    )
+                    val gain = holding.unrealized
+                    val percent = returnPercent(gain, holding.costBasis)
+                    val text = if (gain == null) Fmt.UNAVAILABLE else
+                        Privacy.money(gain.toDouble(), home, signed = true, enabled = mask) +
+                            " (" + Privacy.percent(percent?.toDouble(), enabled = mask) + ")"
+                    Text(
+                        text,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = when {
+                            gain == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                            gain.signum() >= 0 -> trendColor(true)
+                            else -> trendColor(false)
+                        },
+                        maxLines = 1,
+                    )
+                }
+            }
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.portfolio_allocation_percent) + " " +
+                            Privacy.percent(holding.allocationPercent?.toDouble(), signed = false, enabled = mask),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    InfoTerm("allocation")
+                }
+                if (holding.containsEstimates) {
+                    Text(stringResource(R.string.position_estimated), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                    InfoTerm("estimate")
+                }
+                if (holding.hasInconsistency) {
+                    Text(stringResource(R.string.position_needs_review), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
+            }
+        }
+    }
+}
+
+private fun returnPercent(gain: BigDecimal?, cost: BigDecimal?): BigDecimal? {
+    if (gain == null || cost == null || cost.signum() <= 0) return null
+    return gain.multiply(BigDecimal.valueOf(100)).divide(cost, 4, RoundingMode.HALF_UP)
+}
+
+@Composable
+private fun ActivityRow(trade: Transaction, mask: Boolean) {
+    val context = LocalContext.current
+    val currency = trade.currency
+    val quantity = trade.quantity?.let { Fmt.quantity(it.toDouble()) } ?: Fmt.UNAVAILABLE
+    val price = trade.unitPrice?.let { Fmt.price(it.toDouble(), currency) } ?: Fmt.UNAVAILABLE
+    val date = remember(trade.tradeTime) {
+        DateUtils.formatDateTime(
+            context, trade.tradeTime,
+            DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME,
+        )
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                context.getString(transactionTypeLabel(trade.type)) + " · " + displaySymbol(trade.symbol),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                context.getString(
+                    R.string.portfolio_tx_status,
+                    context.getString(transactionStatusLabel(trade.status)),
+                    context.getString(transactionSourceLabel(trade.source)),
+                ) + " · " + date,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            context.getString(
+                R.string.portfolio_tx_meta,
+                Privacy.masked(mask, quantity),
+                Privacy.masked(mask, price),
+            ),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 8.dp),
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun allocationDimensionLabel(dimension: AllocationDimension): String = stringResource(
+    when (dimension) {
+        AllocationDimension.ASSET -> R.string.portfolio_dimension_asset
+        AllocationDimension.CURRENCY -> R.string.portfolio_dimension_currency
+        AllocationDimension.ASSET_TYPE -> R.string.portfolio_dimension_type
+        AllocationDimension.EXCHANGE -> R.string.portfolio_dimension_exchange
+        AllocationDimension.SECTOR -> R.string.portfolio_dimension_sector
+    }
+)
+
+@Composable
+private fun sliceLabel(slice: AllocationSlice, dimension: AllocationDimension): String = when {
+    slice.key == PortfolioAnalytics.OTHER_KEY -> stringResource(R.string.portfolio_other)
+    slice.key == PortfolioAnalytics.UNKNOWN_KEY -> stringResource(R.string.portfolio_unknown)
+    dimension == AllocationDimension.ASSET -> displaySymbol(slice.key)
+    dimension == AllocationDimension.ASSET_TYPE -> stringResource(assetTypeLabel(slice.key))
+    else -> slice.key
+}
+
+private fun assetTypeLabel(type: String): Int = when (type) {
+    "EQUITY" -> R.string.type_stock
+    "ETF" -> R.string.type_etf
+    "INDEX" -> R.string.type_index
+    "CRYPTOCURRENCY" -> R.string.type_crypto
+    "CURRENCY" -> R.string.type_currency
+    "FUTURE" -> R.string.type_future
+    "MUTUALFUND" -> R.string.type_fund
+    else -> R.string.portfolio_unknown
+}
+
+private fun transactionTypeLabel(type: TransactionType): Int = when (type) {
+    TransactionType.BUY -> R.string.tx_buy
+    TransactionType.SELL -> R.string.tx_sell
+    TransactionType.DIVIDEND -> R.string.tx_dividend
+    TransactionType.FEE -> R.string.tx_fee
+    TransactionType.SPLIT -> R.string.tx_split
+    TransactionType.OPENING_BALANCE -> R.string.tx_opening
+    TransactionType.CORRECTION -> R.string.tx_correction
+    TransactionType.POSITION_ADJUSTMENT -> R.string.tx_adjustment
+}
+
+private fun transactionStatusLabel(status: TransactionStatus): Int = when (status) {
+    TransactionStatus.CONFIRMED -> R.string.tx_status_confirmed
+    TransactionStatus.ESTIMATED -> R.string.tx_status_estimated
+    TransactionStatus.PENDING -> R.string.tx_status_pending
+    TransactionStatus.SKIPPED -> R.string.tx_status_skipped
+}
+
+private fun transactionSourceLabel(source: TransactionSource): Int = when (source) {
+    TransactionSource.MANUAL -> R.string.tx_source_manual
+    TransactionSource.ESTIMATED -> R.string.tx_source_estimated
+    TransactionSource.IMPORTED -> R.string.tx_source_imported
+    TransactionSource.MIGRATED -> R.string.tx_source_migrated
+}

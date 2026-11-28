@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -64,6 +65,7 @@ import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
+import io.github.sebytzr16.stockwidget.ui.Routes
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.ContentMaxWidth
 import io.github.sebytzr16.stockwidget.ui.components.GroupLabel
@@ -76,7 +78,13 @@ import java.util.Currency
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun SettingsScreen(
+    vm: AppViewModel,
+    onBack: () -> Unit,
+    onBackup: () -> Unit = {},
+    onOpen: (String) -> Unit = {},
+    onLicenses: () -> Unit = {},
+) {
     val user by vm.user.collectAsStateWithLifecycle()
     val s = user.settings
     val context = LocalContext.current
@@ -93,7 +101,7 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
         containerColor = background,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         AppIcon(R.drawable.ic_back, stringResource(R.string.back), tint = MaterialTheme.colorScheme.onSurface)
@@ -230,6 +238,17 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     }
                 }
 
+                Group(stringResource(R.string.group_portfolio_tools)) {
+                    ValueRow(
+                        stringResource(R.string.tools_glossary),
+                        stringResource(R.string.tools_glossary_hint),
+                        null,
+                        onClick = { onOpen(Routes.GLOSSARY) },
+                    )
+                    RowDivider()
+                    ValueRow(stringResource(R.string.backup_title), null, null, onClick = onBackup)
+                }
+
                 Group(stringResource(R.string.group_about)) {
                     ValueRow(stringResource(R.string.version), null, BuildConfig.VERSION_NAME, onClick = {})
                     RowDivider()
@@ -240,6 +259,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                     ValueRow(stringResource(R.string.license), stringResource(R.string.license_hint), null, icon = R.drawable.ic_external) {
                         open(context, context.getString(R.string.source_url) + "/blob/main/LICENSE")
                     }
+                    RowDivider()
+                    ValueRow(stringResource(R.string.licenses), stringResource(R.string.licenses_hint), null, onClick = onLicenses)
                     RowDivider()
                     ValueRow(stringResource(R.string.privacy), stringResource(R.string.privacy_hint), null, icon = R.drawable.ic_external) {
                         open(context, context.getString(R.string.source_url) + "/blob/main/PRIVACY.md")

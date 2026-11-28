@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -30,6 +33,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -42,7 +47,6 @@ import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.system.ShareCard
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
-import io.github.sebytzr16.stockwidget.ui.components.Segmented
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -123,76 +127,228 @@ fun HoldingSheet(d: DetailUi, q: Quote, onSave: (HoldingInput?) -> Unit, onDismi
     }
 }
 
-/** A new price alert: above or below a price, or a daily move of a given percentage. */
+/** A new price alert: a price crossing, a move, a new 52-week extreme or a reminder. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AlertSheet(q: Quote, onCreate: (AlertKind, Double) -> Unit, onDismiss: () -> Unit) {
+fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: () -> Unit) {
     var kind by rememberSaveable { mutableStateOf(AlertKind.ABOVE) }
     val decimals = Fmt.priceDecimals(q.price, q.priceHint)
     var above by rememberSaveable { mutableStateOf(Fmt.plain(rounded(q.price * 1.05, decimals))) }
     var below by rememberSaveable { mutableStateOf(Fmt.plain(rounded(q.price * 0.95, decimals))) }
     var move by rememberSaveable { mutableStateOf(Fmt.plain(5.0)) }
+    var periodMove by rememberSaveable { mutableStateOf(Fmt.plain(5.0)) }
+    var periodDaysText by rememberSaveable { mutableStateOf("5") }
+    var daysBeforeText by rememberSaveable { mutableStateOf("1") }
+
+    val hasYearHigh = q.yearHigh != null && q.yearHigh > 0.0
+    val hasYearLow = q.yearLow != null && q.yearLow > 0.0
+    val hasEarnings = q.earningsDate != null && q.earningsDate > 0L
+    val hasDividend = q.dividendDate != null && q.dividendDate > 0L
+    fun available(k: AlertKind): Boolean = when (k) {
+        AlertKind.HIGH_52W -> hasYearHigh
+        AlertKind.LOW_52W -> hasYearLow
+        AlertKind.EARNINGS -> hasEarnings
+        AlertKind.DIVIDEND -> hasDividend
+        else -> true
+    }
+    val kindAvailable = available(kind)
+
     val text = when (kind) {
         AlertKind.ABOVE -> above
         AlertKind.BELOW -> below
         AlertKind.MOVE -> move
+        AlertKind.PCT_PERIOD -> periodMove
+        AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBeforeText
+        else -> ""
     }
     val value = Fmt.parse(text)
+    val periodDays = periodDaysText.toIntOrNull()
+    val daysBefore = daysBeforeText.toIntOrNull()
     val error = when {
-        value == null || value <= 0.0 -> if (text.isBlank()) null else stringResource(R.string.alert_error_number)
-        kind == AlertKind.ABOVE && value <= q.price -> stringResource(R.string.alert_error_above, q.displaySymbol)
-        kind == AlertKind.BELOW && value >= q.price -> stringResource(R.string.alert_error_below, q.displaySymbol)
-        kind == AlertKind.MOVE && value > 100.0 -> stringResource(R.string.alert_error_move)
+        !kindAvailable -> null
+        kind == AlertKind.ABOVE -> when {
+            text.isBlank() -> null
+            value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
+            value <= q.price -> stringResource(R.string.alert_error_above, q.displaySymbol)
+            else -> null
+        }
+        kind == AlertKind.BELOW -> when {
+            text.isBlank() -> null
+            value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
+            value >= q.price -> stringResource(R.string.alert_error_below, q.displaySymbol)
+            else -> null
+        }
+        kind == AlertKind.MOVE -> when {
+            text.isBlank() -> null
+            value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
+            value > 100.0 -> stringResource(R.string.alert_error_move)
+            else -> null
+        }
+        kind == AlertKind.PCT_PERIOD -> when {
+            text.isBlank() -> null
+            value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
+            value > 100.0 -> stringResource(R.string.alert_error_move)
+            periodDays == null || periodDays !in 1..30 -> stringResource(R.string.alert_error_days)
+            else -> null
+        }
+        kind == AlertKind.EARNINGS || kind == AlertKind.DIVIDEND -> when {
+            text.isBlank() -> null
+            daysBefore == null || daysBefore !in 1..30 -> stringResource(R.string.alert_error_days)
+            else -> null
+        }
         else -> null
     }
-    val valid = value != null && value > 0.0 && error == null
+    val valid = kindAvailable && when (kind) {
+        AlertKind.ABOVE -> value != null && value > 0.0 && value > q.price
+        AlertKind.BELOW -> value != null && value > 0.0 && value < q.price
+        AlertKind.MOVE -> value != null && value > 0.0 && value <= 100.0
+        AlertKind.PCT_PERIOD -> value != null && value > 0.0 && value <= 100.0 && periodDays != null && periodDays in 1..30
+        AlertKind.HIGH_52W -> hasYearHigh
+        AlertKind.LOW_52W -> hasYearLow
+        AlertKind.EARNINGS -> hasEarnings && daysBefore != null && daysBefore in 1..30
+        AlertKind.DIVIDEND -> hasDividend && daysBefore != null && daysBefore in 1..30
+    }
 
     Sheet(onDismiss) {
         SheetTitle(
             stringResource(R.string.new_alert),
             stringResource(R.string.alert_now, q.displaySymbol, Fmt.price(q.price, q.currency, q.priceHint)),
         )
-        Segmented(
-            options = listOf(
-                AlertKind.ABOVE to stringResource(R.string.alert_kind_above),
-                AlertKind.BELOW to stringResource(R.string.alert_kind_below),
-                AlertKind.MOVE to stringResource(R.string.alert_kind_move),
-            ),
-            selected = kind,
-            onSelect = { kind = it },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = text,
-            onValueChange = {
-                when (kind) {
-                    AlertKind.ABOVE -> above = it
-                    AlertKind.BELOW -> below = it
-                    AlertKind.MOVE -> move = it
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AlertKind.entries.forEach { option ->
+                val availableNow = available(option)
+                val label = alertKindLabel(option)
+                val reason = if (availableNow) null else when (option) {
+                    AlertKind.EARNINGS -> stringResource(R.string.alert_date_unknown, stringResource(R.string.earnings))
+                    AlertKind.DIVIDEND -> stringResource(R.string.alert_date_unknown, stringResource(R.string.dividend))
+                    else -> stringResource(R.string.alert_52w_unavailable)
                 }
-            },
-            label = { Text(stringResource(if (kind == AlertKind.MOVE) R.string.field_move else R.string.field_price)) },
-            suffix = { Text(if (kind == AlertKind.MOVE) "%" else currencyLabel(q.currency)) },
-            isError = error != null,
-            supportingText = {
-                Text(
-                    error ?: when (kind) {
-                        AlertKind.MOVE -> stringResource(R.string.alert_hint_move, q.displaySymbol)
-                        else -> stringResource(R.string.alert_hint_price)
-                    }
+                FilterChip(
+                    selected = kind == option,
+                    // No cached data means the option cannot be chosen, not a live alert that
+                    // would silently never fire.
+                    enabled = availableNow,
+                    onClick = { kind = option },
+                    label = { Text(label, style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                    modifier = if (reason == null) Modifier else Modifier.semantics {
+                        contentDescription = "$label. $reason"
+                    },
                 )
-            },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
-        )
+            }
+        }
+        if (!hasEarnings || !hasDividend) {
+            Text(
+                stringResource(R.string.alert_reminders_unavailable),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+        when {
+            !kindAvailable -> Text(
+                when (kind) {
+                    AlertKind.EARNINGS -> stringResource(R.string.alert_date_unknown, stringResource(R.string.earnings))
+                    AlertKind.DIVIDEND -> stringResource(R.string.alert_date_unknown, stringResource(R.string.dividend))
+                    else -> stringResource(R.string.alert_52w_unavailable)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            kind == AlertKind.HIGH_52W || kind == AlertKind.LOW_52W -> Text(
+                stringResource(
+                    if (kind == AlertKind.HIGH_52W) R.string.alert_hint_high else R.string.alert_hint_low,
+                    q.displaySymbol,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            kind == AlertKind.EARNINGS || kind == AlertKind.DIVIDEND -> OutlinedTextField(
+                value = daysBeforeText,
+                onValueChange = { daysBeforeText = it },
+                label = { Text(stringResource(R.string.field_days_before)) },
+                isError = error != null,
+                supportingText = { Text(error ?: stringResource(R.string.alert_hint_reminder)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
+            else -> {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = {
+                        when (kind) {
+                            AlertKind.ABOVE -> above = it
+                            AlertKind.BELOW -> below = it
+                            AlertKind.MOVE -> move = it
+                            AlertKind.PCT_PERIOD -> periodMove = it
+                            else -> Unit
+                        }
+                    },
+                    label = { Text(stringResource(if (kind == AlertKind.ABOVE || kind == AlertKind.BELOW) R.string.field_price else R.string.field_move)) },
+                    suffix = { Text(if (kind == AlertKind.ABOVE || kind == AlertKind.BELOW) currencyLabel(q.currency) else "%") },
+                    isError = error != null,
+                    supportingText = {
+                        Text(
+                            error ?: when (kind) {
+                                AlertKind.MOVE -> stringResource(R.string.alert_hint_move, q.displaySymbol)
+                                AlertKind.PCT_PERIOD -> stringResource(R.string.alert_hint_period, q.displaySymbol)
+                                else -> stringResource(R.string.alert_hint_price)
+                            }
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                )
+                if (kind == AlertKind.PCT_PERIOD) {
+                    OutlinedTextField(
+                        value = periodDaysText,
+                        onValueChange = { periodDaysText = it },
+                        label = { Text(stringResource(R.string.field_period_days)) },
+                        isError = error != null,
+                        supportingText = { Text(error ?: stringResource(R.string.alert_hint_period_days)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    )
+                }
+            }
+        }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-            Button(onClick = { onCreate(kind, value!!) }, enabled = valid, modifier = Modifier.padding(start = 8.dp)) {
+            Button(
+                onClick = {
+                    val days = when (kind) {
+                        AlertKind.PCT_PERIOD -> periodDays ?: 0
+                        AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBefore ?: 0
+                        else -> 0
+                    }
+                    onCreate(kind, value ?: 0.0, days)
+                },
+                enabled = valid,
+                modifier = Modifier.padding(start = 8.dp),
+            ) {
                 Text(stringResource(R.string.create_alert))
             }
         }
     }
 }
+
+@Composable
+private fun alertKindLabel(kind: AlertKind): String = stringResource(
+    when (kind) {
+        AlertKind.ABOVE -> R.string.alert_kind_above
+        AlertKind.BELOW -> R.string.alert_kind_below
+        AlertKind.MOVE -> R.string.alert_kind_move
+        AlertKind.PCT_PERIOD -> R.string.alert_kind_period
+        AlertKind.HIGH_52W -> R.string.alert_kind_high
+        AlertKind.LOW_52W -> R.string.alert_kind_low
+        AlertKind.EARNINGS -> R.string.alert_kind_earnings
+        AlertKind.DIVIDEND -> R.string.alert_kind_dividend
+    }
+)
 
 /** Share as an image card or text, or copy the text. */
 @Composable

@@ -1,0 +1,372 @@
+package io.github.sebytzr16.stockwidget.core.alerts
+
+import io.github.sebytzr16.stockwidget.core.AlertKind
+import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.PricePoint
+import io.github.sebytzr16.stockwidget.core.Quote
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.Instant
+import kotlin.math.abs
+
+class AlertEngineTest {
+
+    private val now = 1_798_000_000_000L
+    private val day = 86_400_000L
+
+    private fun quote(
+        price: Double = 100.0,
+        previousClose: Double? = null,
+        marketTime: Long = now,
+        fetchedAt: Long = now,
+        yearHigh: Double? = null,
+        yearLow: Double? = null,
+        yearHighPrior: Double? = null,
+        yearLowPrior: Double? = null,
+        earnings: Long? = null,
+        dividend: Long? = null,
+    ) = Quote(
+        symbol = "AAPL",
+        price = price,
+        previousClose = previousClose,
+        fetchedAt = fetchedAt,
+        marketTime = marketTime,
+        yearHigh = yearHigh,
+        yearLow = yearLow,
+        yearHighPrior = yearHighPrior,
+        yearLowPrior = yearLowPrior,
+        earningsDate = earnings,
+        dividendDate = dividend,
+    )
+
+    private fun run(
+        alert: PriceAlert,
+        q: Quote,
+        closes: List<PricePoint> = emptyList(),
+        at: Long = now,
+    ) = AlertEngine.evaluate(listOf(alert), mapOf("AAPL" to q), mapOf("AAPL" to closes), at, 30)
+
+    @Test
+    fun priceAboveFiresOnceAndRearmsAfterMargin() {
+        val alert = PriceAlert(1, "AAPL", AlertKind.ABOVE, 100.0)
+        val first = run(alert, quote(price = 101.0))
+        assertEquals(listOf(1L), first.hits.map { it.alert.id })
+        assertFalse(first.updated[0].armed)
+
+        // Still above the threshold: no repeat and no re-arm.
+        val still = run(first.updated[0], quote(price = 100.4))
+        assertTrue(still.hits.isEmpty())
+        assertFalse(still.updated[0].armed)
+
+        // Back below threshold less the 0.5% margin: re-armed, but nothing fires.
+        val rearmed = run(still.updated[0], quote(price = 99.4))
+        assertTrue(rearmed.hits.isEmpty())
+        assertTrue(rearmed.updated[0].armed)
+
+        val again = run(rearmed.updated[0], quote(price = 101.0))
+        assertEquals(1, again.hits.size)
+    }
+
+    @Test
+    fun priceBelowFiresOnceAndRearmsAfterMargin() {
+        val alert = PriceAlert(2, "AAPL", AlertKind.BELOW, 100.0)
+        val first = run(alert, quote(price = 99.0))
+        assertEquals(1, first.hits.size)
+        assertFalse(first.updated[0].armed)
+
+        val still = run(first.updated[0], quote(price = 99.8))
+        assertTrue(still.hits.isEmpty())
+        assertFalse(still.updated[0].armed)
+
+        val rearmed = run(still.updated[0], quote(price = 100.6))
+        assertTrue(rearmed.hits.isEmpty())
+        assertTrue(rearmed.updated[0].armed)
+    }
+
+    @Test
+    fun staleQuoteNeverFiresAndIsReportedWaiting() {
+        val alert = PriceAlert(3, "AAPL", AlertKind.ABOVE, 100.0)
+        // Ten days old with no live session: far past the four-day closed-market window.
+        val result = run(alert, quote(price = 101.0, fetchedAt = now - 10 * day, marketTime = now - 10 * day))
+        assertTrue(result.hits.isEmpty())
+        assertEquals(setOf(3L), result.waiting)
+        assertTrue(result.updated[0].armed)
+    }
+
+    @Test
+    fun missingQuoteIsWaiting() {
+        val alert = PriceAlert(4, "AAPL", AlertKind.ABOVE, 100.0)
+        val result = AlertEngine.evaluate(listOf(alert), emptyMap(), emptyMap(), now, 30)
+        assertTrue(result.hits.isEmpty())
+        assertEquals(setOf(4L), result.waiting)
+    }
+
+    @Test
+    fun dailyMoveFiresAtMostOncePerDay() {
+        val alert = PriceAlert(5, "AAPL", AlertKind.MOVE, 2.0)
+        val first = run(alert, quote(price = 103.0, previousClose = 100.0))
+        assertEquals(1, first.hits.size)
+        assertEquals(3.0, first.hits[0].percent!!, 1e-9)
+        assertEquals(AlertEngine.localDay(quote()), first.updated[0].lastFiredDay)
+
+        val same = run(first.updated[0], quote(price = 103.0, previousClose = 100.0))
+        assertTrue(same.hits.isEmpty())
+
+        val tomorrow = quote(price = 103.0, previousClose = 100.0, marketTime = now + day, fetchedAt = now + day)
+        val next = run(first.updated[0], tomorrow, at = now + day)
+        assertEquals(1, next.hits.size)
+    }
+
+    @Test
+    fun periodMoveUsesClosestEarlierCloseAcrossGaps() {
+        val closes = listOf(
+            PricePoint(now - 11 * day, 100.0),
+            PricePoint(now - 8 * day, 105.0), // a three-day weekend gap
+            PricePoint(now - 1 * day, 110.0),
+        )
+        val q = quote(price = 115.0)
+        // Seven days back from the latest point is day -8, the closest earlier close.
+        val percent = AlertEngine.periodPercent(closes, q, 7)!!
+        assertEquals((115.0 - 105.0) / 105.0 * 100.0, percent, 1e-9)
+
+        val alert = PriceAlert(6, "AAPL", AlertKind.PCT_PERIOD, 8.0, periodDays = 7)
+        val result = run(alert, q, closes)
+        assertEquals(1, result.hits.size)
+        assertTrue(abs(result.hits[0].percent!! - percent) < 1e-9)
+    }
+
+    @Test
+    fun periodMoveWithoutEnoughHistoryDoesNothing() {
+        val alert = PriceAlert(7, "AAPL", AlertKind.PCT_PERIOD, 1.0, periodDays = 30)
+        val result = run(alert, quote(price = 120.0), listOf(PricePoint(now - 2 * day, 100.0)))
+        assertTrue(result.hits.isEmpty())
+        assertNull(AlertEngine.periodPercent(listOf(PricePoint(now - 2 * day, 100.0)), quote(price = 120.0), 30))
+    }
+
+    @Test
+    fun new52WeekHighNeedsToBeatTheStoredBaseline() {
+        val alert = PriceAlert(8, "AAPL", AlertKind.HIGH_52W, 0.0, baseline = 100.0)
+        // A real break: the price is above the pre-refresh high even though the rolling high
+        // in the same response is equal to the price.
+        val broken = run(alert, quote(price = 101.0, yearHigh = 101.0))
+        assertEquals(1, broken.hits.size)
+        assertEquals(101.0, broken.updated[0].baseline!!, 1e-9)
+
+        // A mere touch of the old high is not a new high.
+        assertTrue(run(alert, quote(price = 100.0, yearHigh = 100.0)).hits.isEmpty())
+        // A quote that only knows the rolling high cannot be compared with itself.
+        assertTrue(run(alert.copy(baseline = null), quote(price = 101.0, yearHigh = 101.0)).hits.isEmpty())
+    }
+
+    @Test
+    fun new52WeekHighFallsBackToThePriorRefreshExtreme() {
+        val alert = PriceAlert(14, "AAPL", AlertKind.HIGH_52W, 0.0)
+        val result = run(alert, quote(price = 101.0, yearHigh = 101.0, yearHighPrior = 100.0))
+        assertEquals(1, result.hits.size)
+        assertEquals(101.0, result.updated[0].baseline!!, 1e-9)
+        // Next day at the same level: it already fired at 101, so no repeat without a higher high.
+        val tomorrow = quote(
+            price = 101.0, yearHigh = 101.0, yearHighPrior = 101.0,
+            marketTime = now + day, fetchedAt = now + day,
+        )
+        assertTrue(run(result.updated[0], tomorrow, at = now + day).hits.isEmpty())
+    }
+
+    @Test
+    fun new52WeekLowNeedsToBeatTheStoredBaseline() {
+        val alert = PriceAlert(9, "AAPL", AlertKind.LOW_52W, 0.0, baseline = 60.0)
+        val broken = run(alert, quote(price = 59.0, yearLow = 59.0))
+        assertEquals(1, broken.hits.size)
+        assertEquals(59.0, broken.updated[0].baseline!!, 1e-9)
+        // Touching the old low is not a new low.
+        assertTrue(run(alert, quote(price = 60.0, yearLow = 60.0)).hits.isEmpty())
+        assertTrue(run(alert.copy(baseline = null), quote(price = 59.0, yearLow = 59.0)).hits.isEmpty())
+    }
+
+    @Test
+    fun earningsReminderFiresOnceInsideItsWindow() {
+        val date = now + 2 * day
+        val alert = PriceAlert(10, "AAPL", AlertKind.EARNINGS, 0.0, periodDays = 3)
+        val first = run(alert, quote(earnings = date))
+        assertEquals(1, first.hits.size)
+        val again = run(first.updated[0], quote(earnings = date))
+        assertTrue(again.hits.isEmpty())
+        // Outside the window: too early.
+        val early = run(alert, quote(earnings = now + 10 * day))
+        assertTrue(early.hits.isEmpty())
+    }
+
+    @Test
+    fun dividendReminderNeedsADateAndDays() {
+        val alert = PriceAlert(11, "AAPL", AlertKind.DIVIDEND, 0.0, periodDays = 1)
+        assertTrue(run(alert, quote(dividend = null)).hits.isEmpty())
+        assertEquals(1, run(alert, quote(dividend = now + day)).hits.size)
+        assertTrue(run(alert.copy(periodDays = 0), quote(dividend = now + day)).hits.isEmpty())
+    }
+
+    @Test
+    fun disabledAlertNeverFiresOrWaits() {
+        val alert = PriceAlert(12, "AAPL", AlertKind.ABOVE, 100.0, enabled = false)
+        val result = run(alert, quote(price = 101.0))
+        assertTrue(result.hits.isEmpty())
+        assertTrue(result.waiting.isEmpty())
+    }
+
+    @Test
+    fun staleQuoteNeverFiresMovePeriodOr52WeekKinds() {
+        val old = now - 10 * day
+        val closes = listOf(PricePoint(old - 10 * day, 50.0))
+        val alerts = listOf(
+            PriceAlert(20, "AAPL", AlertKind.MOVE, 1.0),
+            PriceAlert(21, "AAPL", AlertKind.PCT_PERIOD, 1.0, periodDays = 5),
+            PriceAlert(22, "AAPL", AlertKind.HIGH_52W, 0.0, baseline = 50.0),
+            PriceAlert(23, "AAPL", AlertKind.LOW_52W, 0.0, baseline = 500.0),
+        )
+        val q = quote(
+            price = 200.0, previousClose = 100.0, fetchedAt = old, marketTime = old,
+            yearHigh = 200.0, yearLow = 50.0,
+        )
+        val result = AlertEngine.evaluate(alerts, mapOf("AAPL" to q), mapOf("AAPL" to closes), now, 30)
+        assertTrue(result.hits.isEmpty())
+        assertEquals(setOf(20L, 21L, 22L, 23L), result.waiting)
+    }
+
+    @Test
+    fun dailyMoveFiresAgainOnTheNextSessionWhileTheMarketIsClosed() {
+        val alert = PriceAlert(24, "AAPL", AlertKind.MOVE, 2.0)
+        val first = run(alert, quote(price = 103.0, previousClose = 100.0))
+        assertEquals(1, first.hits.size)
+        val nextDay = now + day
+        val nextQuote = quote(
+            price = 104.0, previousClose = 100.0,
+            marketTime = nextDay, fetchedAt = nextDay,
+        )
+        val next = run(first.updated[0], nextQuote, at = nextDay)
+        assertEquals(1, next.hits.size)
+        assertEquals(4.0, next.hits[0].percent!!, 1e-9)
+    }
+
+    @Test
+    fun periodMoveRejectsABaseCloseOlderThanTheWindow() {
+        // The only older close is two months back: measuring from it would report a 5-day move
+        // that is really a 60-day move.
+        val closes = listOf(PricePoint(now - 60 * day, 100.0))
+        val q = quote(price = 120.0)
+        assertNull(AlertEngine.periodPercent(closes, q, 5))
+        val alert = PriceAlert(25, "AAPL", AlertKind.PCT_PERIOD, 5.0, periodDays = 5)
+        assertTrue(run(alert, q, closes).hits.isEmpty())
+    }
+
+    @Test
+    fun dateRemindersRunWithAStalePriceAndClosedMarket() {
+        val earnings = now + 2 * day
+        val alert = PriceAlert(26, "AAPL", AlertKind.EARNINGS, 0.0, periodDays = 3)
+        val stale = quote(fetchedAt = now - 10 * day, marketTime = now - 10 * day, earnings = earnings)
+        // The price pass refuses a stale quote...
+        assertTrue(run(alert, stale).hits.isEmpty())
+        // ...but the date-only pass still evaluates the reminder.
+        val result = AlertEngine.evaluateDateReminders(listOf(alert), mapOf("AAPL" to stale), now)
+        assertEquals(1, result.hits.size)
+        assertTrue(result.waiting.isEmpty())
+    }
+
+    @Test
+    fun missingOrOldTradeCannotFireOrRearmEvenWhenTheMarketIsClosed() {
+        val alert = PriceAlert(30, "AAPL", AlertKind.ABOVE, 100.0)
+        val armed = run(alert, quote(price = 105.0, marketTime = 0))
+        val unarmed = run(alert.copy(armed = false), quote(price = 90.0, marketTime = now - 4 * day - 1))
+        assertTrue(armed.hits.isEmpty())
+        assertEquals(setOf(alert.id), armed.waiting)
+        assertEquals(setOf(alert.id), unarmed.waiting)
+        assertFalse(unarmed.updated.single().armed)
+        val lastClose = quote(price = 105.0, fetchedAt = now - 2 * day, marketTime = now - 3 * day)
+        assertEquals(1, run(alert, lastClose).hits.size)
+        val open = lastClose.copy(type = "CRYPTOCURRENCY", fetchedAt = now)
+        assertTrue(run(alert, open).hits.isEmpty())
+    }
+
+    @Test
+    fun rollingExtremesReplaceExpiredRecordsAndOnlyFireOncePerTradingDay() {
+        val cases = listOf(
+            PriceAlert(31, "AAPL", AlertKind.HIGH_52W, 0.0, baseline = 200.0) to
+                quote(price = 105.0, yearHigh = 105.0, yearHighPrior = 100.0),
+            PriceAlert(32, "AAPL", AlertKind.LOW_52W, 0.0, baseline = 1.0) to
+                quote(price = 95.0, yearLow = 95.0, yearLowPrior = 100.0),
+        )
+        for ((alert, price) in cases) {
+            val first = run(alert, price)
+            assertEquals(1, first.hits.size)
+            assertEquals(price.price, first.updated.single().baseline!!, 0.0)
+            assertTrue(run(first.updated.single(), price).hits.isEmpty())
+        }
+    }
+
+    @Test
+    fun periodMoveUsesExchangeDatesAcrossUtcMidnightAndTheNewerSameDayPrice() {
+        fun time(iso: String) = Instant.parse(iso).toEpochMilli()
+        val closes = listOf(
+            PricePoint(time("2026-11-25T14:30:00Z"), 80.0),
+            PricePoint(time("2026-11-26T14:30:00Z"), 100.0),
+            PricePoint(time("2026-11-27T14:30:00Z"), 110.0),
+        )
+        val q = quote(price = 120.0, marketTime = time("2026-11-28T00:05:00Z"))
+            .copy(exchangeZone = "America/New_York")
+        assertEquals("2026-11-27", AlertEngine.localDay(q))
+        assertEquals(20.0, AlertEngine.periodPercent(closes, q, 1)!!, 0.0)
+        assertEquals(20.0, AlertEngine.periodPercent(closes, q.copy(marketTime = time("2026-11-27T20:00:00Z")), 1)!!, 0.0)
+        assertEquals(10.0, AlertEngine.periodPercent(closes, q.copy(marketTime = time("2026-11-27T14:00:00Z")), 1)!!, 0.0)
+    }
+
+    @Test
+    fun remindersDeduplicateByAlertAndUtcEventDateAcrossReschedules() {
+        val alert = PriceAlert(33, "AAPL", AlertKind.EARNINGS, 0.0, periodDays = 5)
+        val other = alert.copy(id = 34)
+        val event = now + 2 * day
+        fun reminders(alerts: List<PriceAlert>, date: Long) =
+            AlertEngine.evaluateDateReminders(alerts, mapOf("AAPL" to quote(earnings = date)), now)
+        val first = reminders(listOf(alert), event)
+        val repeated = reminders(first.updated + other, event + 1_000L)
+        assertEquals(listOf(other.id), repeated.hits.map { it.alert.id })
+        val moved = reminders(repeated.updated, event + day)
+        assertEquals(listOf(alert.id, other.id), moved.hits.map { it.alert.id })
+        assertTrue(reminders(moved.updated, event).hits.isEmpty())
+    }
+
+    @Test
+    fun commitRejectsChangedDisabledDeletedAndRecreatedAlerts() {
+        val alerts = (1L..5L).map { PriceAlert(it, "AAPL", AlertKind.ABOVE, 100.0) }
+        val result = AlertEngine.evaluate(alerts, mapOf("AAPL" to quote(price = 105.0)), now = now)
+        val (keep, disabled, deleted, edited, recreated) = alerts
+        val added = PriceAlert(6, "AAPL", AlertKind.ABOVE, 100.0)
+        val current = listOf(keep, disabled.copy(enabled = false), edited.copy(value = 110.0), recreated.copy(), added)
+        val committed = commitAlertEvaluation(current, alerts, result)
+        assertEquals(listOf(keep.id), committed.hits.map { it.alert.id })
+        assertEquals(result.updated.first(), committed.updated.first())
+        assertEquals(current.drop(1), committed.updated.drop(1))
+        assertTrue(committed.updated.none { it.id == deleted.id })
+        assertTrue(commitAlertEvaluation(committed.updated, alerts, result).hits.isEmpty())
+    }
+
+    @Test
+    fun reminderUsesExchangeMidnightForTheStartAndEndOfItsWindow() {
+        fun time(iso: String) = Instant.parse(iso).toEpochMilli()
+        val alert = PriceAlert(35, "AAPL", AlertKind.EARNINGS, 0.0, periodDays = 1)
+        val q = quote(earnings = time("2026-12-02T18:00:00Z")).copy(exchangeZone = "Asia/Tokyo")
+        fun at(now: String) = AlertEngine.evaluateDateReminders(listOf(alert), mapOf("AAPL" to q), time(now))
+        assertTrue(at("2026-12-01T14:59:59Z").hits.isEmpty())
+        assertEquals(1, at("2026-12-01T15:00:00Z").hits.size)
+        assertTrue(at("2026-12-02T15:00:00Z").hits.isEmpty())
+    }
+
+    @Test
+    fun legacyReminderFiringIsMigratedWithoutNotifyingAgain() {
+        val event = now + 2 * day
+        val alert = PriceAlert(35, "AAPL", AlertKind.EARNINGS, 0.0, periodDays = 4, lastFiredAt = now - day)
+        val result = AlertEngine.evaluateDateReminders(listOf(alert), mapOf("AAPL" to quote(earnings = event)), now)
+        assertTrue(result.hits.isEmpty())
+        assertEquals(setOf(event / day), result.updated.single().remindedEventDays)
+    }
+}

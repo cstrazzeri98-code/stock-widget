@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.ui.home
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,6 +13,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -39,7 +41,7 @@ import io.github.sebytzr16.stockwidget.ui.components.AppIcon
  * menu to switch lists, create one, rename it or delete it. No extra screen or navigation.
  */
 @Composable
-fun WatchlistSelector(vm: AppViewModel) {
+fun WatchlistSelector(vm: AppViewModel, count: Int = 0, trailing: @Composable RowScope.() -> Unit = {}) {
     val user by vm.user.collectAsStateWithLifecycle()
     val lists = user.watchlists
     if (lists.isEmpty()) return
@@ -54,7 +56,7 @@ fun WatchlistSelector(vm: AppViewModel) {
     var deleting by remember { mutableStateOf(false) }
 
     Row(
-        Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp),
+        Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
@@ -64,9 +66,11 @@ fun WatchlistSelector(vm: AppViewModel) {
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 180.dp),
+                    modifier = Modifier.widthIn(max = 150.dp),
                 )
-                Text(" ▾", style = MaterialTheme.typography.titleSmall)
+                if (count > 0) Text("  $count", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                Spacer(Modifier.width(4.dp))
+                AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 lists.forEach { list ->
@@ -99,12 +103,11 @@ fun WatchlistSelector(vm: AppViewModel) {
                 )
             }
         }
-        Spacer(Modifier.width(4.dp))
-        TextButton(onClick = { creating = true }) {
-            AppIcon(R.drawable.ic_add, null, Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.watchlist_new))
+        IconButton(onClick = { creating = true }) {
+            AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
+        Spacer(Modifier.weight(1f))
+        trailing()
     }
 
     if (creating) {

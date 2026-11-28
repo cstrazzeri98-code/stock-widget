@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class YahooMoversTest {
@@ -66,6 +67,22 @@ class YahooMoversTest {
             YahooClient.Response(200, """{"finance":{"result":[{"quotes":[]}]}}""")
         }
         assertEquals(ProviderResult.Failure(ProviderError.Unavailable), provider.movers())
+    }
+
+    @Test(timeout = 5_000)
+    fun aRateLimitCoolsDownEveryProviderSharingTheClient() = runBlocking {
+        val calls = AtomicInteger()
+        val client = YahooClient(YahooClient.USER_AGENT, clock::get, { waits += it; clock.addAndGet(it) }, { it / 5 }) {
+            calls.incrementAndGet()
+            YahooClient.Response(429, retryAfter = "20")
+        }
+        val gainers = YahooMovers(client, MoverRegion.US, MoverCategory.GAINERS, clock::get)
+        val trending = YahooMovers(client, MoverRegion.US, MoverCategory.TRENDING, clock::get)
+
+        assertEquals(ProviderResult.Failure(ProviderError.RateLimited(20_000L)), gainers.movers())
+        // Same client: the second provider is cooled down before it touches the network.
+        assertEquals(ProviderResult.Failure(ProviderError.RateLimited(20_000L)), trending.movers())
+        assertEquals(1, calls.get())
     }
 
     @Test(timeout = 5_000)

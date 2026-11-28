@@ -13,6 +13,7 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.Portfolio
+import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetField
@@ -178,13 +179,17 @@ object WidgetRenderer {
             }
             showContent(views)
             val label = context.getString(R.string.widget_portfolio_label, summary.currency)
+            val mask = user.settings.privacyMask
             style.text(views, R.id.label, 12f, secondary = true)
             views.setTextViewText(R.id.label, if (summary.complete) label else label + " · " + context.getString(R.string.widget_partial))
-            field(views, style, R.id.value, 26f, if (WidgetField.PRICE in fields) Fmt.money(summary.value, summary.currency) else null, autoSize = true)
+            field(views, style, R.id.value, 26f,
+                if (WidgetField.PRICE in fields) Privacy.money(summary.value, summary.currency, enabled = mask) else null, autoSize = true)
             val day = amountAndPercent(fields, WidgetField.CHANGE_ABS, WidgetField.CHANGE_PCT,
                 Fmt.money(summary.dayChange, summary.currency, signed = true), summary.dayChangePercent)
+                ?.let { Privacy.masked(mask, it) }
             val gain = amountAndPercent(fields, WidgetField.GAIN_ABS, WidgetField.GAIN_PCT,
                 Fmt.money(summary.gain, summary.currency, signed = true), summary.gainPercent)
+                ?.let { Privacy.masked(mask, it) }
             val dayUp = summary.dayChange?.let { it >= 0.0 }
             info(views, style, R.id.today_label, if (day != null) context.getString(R.string.today) else "")
             info(views, style, R.id.total_label, if (gain != null) context.getString(R.string.total_return) else "")

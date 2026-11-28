@@ -33,6 +33,8 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -82,7 +84,6 @@ import io.github.sebytzr16.stockwidget.ui.PortfolioUi
 import io.github.sebytzr16.stockwidget.ui.StockRow
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.AutoTicker
-import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 import io.github.sebytzr16.stockwidget.ui.components.Sparkline
 import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
@@ -113,7 +114,10 @@ fun HomeScreen(
     selected: String?,
     onOpen: (String) -> Unit,
     onSearch: () -> Unit,
+    onFeed: () -> Unit,
     onSettings: () -> Unit,
+    onPortfolio: () -> Unit,
+    onHeatmap: () -> Unit,
 ) {
     val ui by vm.home.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -124,7 +128,14 @@ fun HomeScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             if (editing) EditHeader(onDone = { editing = false })
-            else HomeHeader(ui, onRefresh = vm::refresh, onSettings = onSettings)
+            else HomeHeader(
+                ui,
+                onRefresh = vm::refresh,
+                onFeed = onFeed,
+                onSettings = onSettings,
+                onPortfolio = onPortfolio,
+                onHeatmap = onHeatmap,
+            )
         },
         bottomBar = {
             if (!editing) {
@@ -152,15 +163,28 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         ) { chip -> IndexCard(chip) }
                     }
-                    ui.portfolio?.let { p -> item(key = "portfolio") { PortfolioCard(p) } }
-                        ?: ui.portfolioWarning?.let { warning ->
+                    ui.portfolio?.let { p ->
+                        item(key = "portfolio") {
+                            PortfolioCard(
+                                p = p,
+                                privacyMask = ui.privacyMask,
+                                onTogglePrivacy = { vm.updateSettings { s -> s.copy(privacyMask = !s.privacyMask) } },
+                                onClick = onPortfolio,
+                            )
+                        }
+                    } ?: ui.portfolioWarning?.let { warning ->
                             item(key = "portfolio-warning") {
                                 Text(warning, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelSmall)
                             }
                         }
-                    item(key = "watchlists") { WatchlistSelector(vm) }
                     item(key = "header") {
-                        ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
+                        if (vm.user.collectAsStateWithLifecycle().value.watchlists.isEmpty()) {
+                            ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
+                        } else {
+                            WatchlistSelector(vm, ui.rows.size) {
+                                ListActions(ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
+                            }
+                        }
                     }
                     if (ui.rows.isEmpty()) item(key = "empty") { EmptyList(onAdd = vm::add) }
                     items(ui.rows, key = { it.symbol }) { row ->
@@ -182,14 +206,22 @@ fun HomeScreen(
 }
 
 @Composable
-private fun HomeHeader(ui: HomeUi, onRefresh: () -> Unit, onSettings: () -> Unit) {
+private fun HomeHeader(
+    ui: HomeUi,
+    onRefresh: () -> Unit,
+    onFeed: () -> Unit,
+    onSettings: () -> Unit,
+    onPortfolio: () -> Unit,
+    onHeatmap: () -> Unit,
+) {
     val dot = marketDotColor(ui.statusPhase)
+    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.title_stocks), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.title_stocks), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             ui.status?.let { status ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(7.dp).clip(CircleShape).background(dot))
@@ -198,9 +230,33 @@ private fun HomeHeader(ui: HomeUi, onRefresh: () -> Unit, onSettings: () -> Unit
                 }
             }
         }
+        IconButton(onClick = onPortfolio) {
+            AppIcon(R.drawable.ic_chart, stringResource(R.string.portfolio))
+        }
         IconButton(onClick = onRefresh, enabled = !ui.refreshing) {
             if (ui.refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             else AppIcon(R.drawable.ic_refresh, stringResource(R.string.refresh))
+        }
+        Box {
+            IconButton(onClick = { menu = true }) {
+                AppIcon(R.drawable.ic_more, stringResource(R.string.more_options))
+            }
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.news_feed)) },
+                    onClick = {
+                        menu = false
+                        onFeed()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.heatmap_title)) },
+                    onClick = {
+                        menu = false
+                        onHeatmap()
+                    },
+                )
+            }
         }
         IconButton(onClick = onSettings) { AppIcon(R.drawable.ic_settings, stringResource(R.string.settings)) }
     }
@@ -213,7 +269,7 @@ private fun EditHeader(onDone: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.title_edit), style = MaterialTheme.typography.headlineMedium)
+            Text(stringResource(R.string.title_edit), style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(stringResource(R.string.edit_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Button(onClick = onDone) { Text(stringResource(R.string.done)) }
@@ -251,8 +307,8 @@ private fun IndexCard(c: IndexChip) {
         },
         modifier = Modifier.fillMaxHeight(),
     ) {
-        Column(Modifier.widthIn(min = 148.dp).fillMaxHeight().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(c.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Column(Modifier.widthIn(min = 140.dp).fillMaxHeight().padding(horizontal = 10.dp, vertical = 5.dp)) {
+            Text(if (c.holidayHint) c.name + " · " + stringResource(R.string.holiday_calendar_missing) else c.name, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(c.value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
@@ -267,35 +323,39 @@ private fun IndexCard(c: IndexChip) {
                 Spacer(Modifier.weight(1f))
                 // No intraday series yet: leave the slot empty instead of drawing a flat line.
                 if (c.spark.size >= 2) {
-                    Sparkline(c.spark, c.up, Modifier.padding(start = 8.dp).size(52.dp, 24.dp))
+                    Sparkline(c.spark, c.up, Modifier.padding(start = 8.dp).size(44.dp, 18.dp))
                 } else {
-                    Spacer(Modifier.padding(start = 8.dp).size(52.dp, 24.dp))
+                    Spacer(Modifier.padding(start = 8.dp).size(44.dp, 18.dp))
                 }
-            }
-            if (c.holidayHint) {
-                Text(
-                    stringResource(R.string.holiday_calendar_missing),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LocalPalette.current.text3,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }
 }
 
 @Composable
-private fun PortfolioCard(p: PortfolioUi) {
+private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy: () -> Unit, onClick: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
     val today = stringResource(R.string.today)
     val totalReturn = stringResource(R.string.total_return)
     val dayColor = trendColor(p.dayUp)
     val gainColor = trendColor(p.gainUp)
-    SectionCard(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        Column(Modifier.padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.portfolio), style = MaterialTheme.typography.labelMedium, color = secondary, modifier = Modifier.weight(1f))
             Text(p.currency, style = MaterialTheme.typography.labelSmall, color = secondary)
+            IconButton(onClick = onTogglePrivacy) {
+                AppIcon(
+                    if (privacyMask) R.drawable.ic_eye_off else R.drawable.ic_eye,
+                    stringResource(if (privacyMask) R.string.privacy_show else R.string.privacy_hide),
+                    Modifier.size(18.dp),
+                )
+            }
         }
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
@@ -322,6 +382,7 @@ private fun PortfolioCard(p: PortfolioUi) {
             }
             Sparkline(p.series, p.dayUp, Modifier.padding(bottom = 4.dp).size(96.dp, 52.dp))
         }
+        }
     }
 }
 
@@ -343,6 +404,14 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
         )
+        ListActions(sort, canEdit, onSort, onEdit)
+    }
+}
+
+@Composable
+private fun ListActions(sort: SortMode, canEdit: Boolean, onSort: () -> Unit, onEdit: () -> Unit) {
+    val sortText = stringResource(sortLabel(sort))
+    val sortDescription = stringResource(R.string.sort_by, sortText)
         TextButton(
             onClick = onSort,
             colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
@@ -353,7 +422,6 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
             Text(sortText)
         }
         if (canEdit) TextButton(onClick = onEdit) { Text(stringResource(R.string.edit)) }
-    }
 }
 
 @Composable
