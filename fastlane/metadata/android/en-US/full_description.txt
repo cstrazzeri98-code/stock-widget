@@ -21,8 +21,8 @@
 
 <p><b>Details that answer questions</b></p>
 <ul>
-<li>Line or candlestick charts from 1 day to all time, with drag-to-inspect, volume and 20/50/200-day moving averages</li>
-<li>Compare overlay, pre- and after-hours prices, and a fullscreen chart</li>
+<li>A clean line chart from 1 day to all time with drag-to-inspect; a small options menu adds candlesticks, volume and 20/50/200-day moving averages</li>
+<li>Compare overlay, optional pre- and after-hours prices, and a fullscreen chart</li>
 <li>Key stats: day change and range, 52-week high and low and how far the price is from them, volume, value traded and trading hours</li>
 <li>Fundamentals cards: key stats, company profile, financial statements, dividends, analyst views, ownership, ETFs and crypto, when Yahoo has the data</li>
 <li>News headlines with categories and thumbnails, and your own notes</li>
@@ -33,6 +33,7 @@
 <ul>
 <li>Record buys, sells and dividends as transactions, with a recurring investment planner and a confirmation inbox</li>
 <li>Value, today's change, total return and performance, converted into one home currency</li>
+<li>Edit or close any position straight from the portfolio screen</li>
 <li>Allocation donut, diversification and concentration checks</li>
 <li>CSV import and export through Android's file picker</li>
 <li>Scenario simulator to try a price move against your holdings, and an income calendar for known dividend dates</li>

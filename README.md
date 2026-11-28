@@ -6,11 +6,11 @@ A light, fast Android app and set of home-screen widgets for keeping an eye on s
 
 - **Named watchlists.** Keep several lists (for example long-term, crypto, Europe) and switch between them with one tap. Widgets can follow any list.
 - **Indices and movers.** An index ticker strip you can arrange yourself, plus a market-movers strip built from Yahoo's public screener results.
-- **Portfolio ledger.** Record buys, sells and dividends as transactions instead of a single average cost. Recurring investment plans are tracked with a confirmation inbox, and holdings are recomputed from the ledger. Money math uses exact decimal arithmetic.
+- **Portfolio ledger.** Record buys, sells and dividends as transactions instead of a single average cost. Recurring investment plans are tracked with a confirmation inbox, and holdings are recomputed from the ledger. Edit or close any position straight from the portfolio screen. Money math uses exact decimal arithmetic.
 - **CSV import and export.** Move transactions in and out through Android's file picker, with a preview and duplicate handling on import.
 - **Portfolio tools.** Allocation donut, diversification and concentration checks, a scenario simulator to try a price move against your holdings, an income calendar for known dividend dates, and side-by-side comparison of several stocks.
 - **Encrypted backup and restore.** Export your watchlists, holdings, transactions, plans, alerts and settings to a file, optionally protected with a passphrase you choose. Restore is confirmed before anything is replaced, and the app keeps a pre-restore copy.
-- **Richer detail pages.** Line or candlestick charts with volume, 20/50/200-day moving averages, a comparison overlay, pre- and after-hours shading and a fullscreen mode. Fundamentals cards cover key stats, company profile, financial statements, dividends, analyst views, ownership, ETFs and crypto when Yahoo has the data.
+- **Richer detail pages.** A clean regular-session chart by default; a small options menu adds candlesticks, volume, 20/50/200-day moving averages, a comparison overlay, pre- and after-hours shading and a fullscreen mode. Fundamentals cards cover key stats, company profile, financial statements, dividends, analyst views, ownership, ETFs and crypto when Yahoo has the data.
 - **News feed.** Headlines for the stocks you watch and hold, grouped by category and shown with thumbnails when available.
 - **Heatmap.** See your list or a market group as a grid coloured by the day's move.
 - **Broader alerts.** Price crossings, daily or multi-day percentage moves, new 52-week highs and lows, and reminders before earnings and dividends, checked by the shared background refresh.
@@ -20,7 +20,7 @@ A light, fast Android app and set of home-screen widgets for keeping an eye on s
 
 <p align="center">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/1.png" width="24%" alt="Home: your watchlist with prices, today's change and sparklines">
-  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="24%" alt="A stock's detail page with its chart">
+  <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/2.png" width="24%" alt="A stock's detail page with a clean 1-day chart and an options menu">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/3.png" width="24%" alt="Widgets: stock list, ticker strip and chart">
   <img src="fastlane/metadata/android/en-US/images/phoneScreenshots/4.png" width="24%" alt="Detail page with fundamentals cards">
 </p>
