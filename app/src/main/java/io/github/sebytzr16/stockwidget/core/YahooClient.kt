@@ -50,6 +50,13 @@ class YahooClient internal constructor(
     suspend fun news(symbol: String): List<NewsItem> =
         YahooParser.parseNews(get("v1/finance/search?q=${enc(symbol)}&quotesCount=0&newsCount=8&listsCount=0"))
 
+    /** A predefined screener (gainers, losers, most active); keyless, no crumb. */
+    suspend fun screener(id: String, region: String, count: Int = 25): String =
+        get("v1/finance/screener/predefined/saved?scrIds=${enc(id)}&count=$count&region=${enc(region)}")
+
+    /** Yahoo's provider-defined trending symbols for a region; keyless, no crumb. */
+    suspend fun trending(region: String): String = get("v1/finance/trending/${enc(region)}")
+
     private suspend fun get(path: String): String {
         val key = HOSTS.first() + path
         val call = synchronized(lock) {

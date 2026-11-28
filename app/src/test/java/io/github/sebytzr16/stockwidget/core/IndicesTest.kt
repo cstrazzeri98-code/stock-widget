@@ -56,7 +56,19 @@ class IndicesTest {
         assertTrue(Indices.isCatalogIndex("000001.SS"))
         assertTrue(Indices.isCatalogIndex("^AXJO"))
         assertTrue(Indices.isCatalogIndex("^GSPC"))
+        assertTrue(Indices.isCatalogIndex("ftsemib.mi"))
         assertFalse(Indices.isCatalogIndex("BTC-USD"))
         assertFalse(Indices.isCatalogIndex("TSLA"))
+    }
+
+    /** A quote is an index when the catalog knows it, even with no caret and no type from the API. */
+    @Test
+    fun quotesWithoutACaretAreIndices() {
+        assertTrue(Quote("000001.SS").isIndex)
+        assertTrue(Quote("FTSEMIB.MI").isIndex)
+        assertTrue(Quote("FTSEMIB.MI", type = "EQUITY").isIndex)
+        assertTrue(Quote("^GSPC").isIndex)
+        assertFalse(Quote("AAPL", type = "EQUITY").isIndex)
+        assertFalse(Quote("BTC-USD", type = "CRYPTOCURRENCY").isIndex)
     }
 }

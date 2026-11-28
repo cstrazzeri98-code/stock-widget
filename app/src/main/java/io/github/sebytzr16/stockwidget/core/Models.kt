@@ -102,6 +102,13 @@ enum class WidgetTheme { SYSTEM, LIGHT, DARK, BLACK }
 
 enum class SortMode { CUSTOM, NAME, CHANGE, PRICE, VALUE }
 
+/** How fast the home index ticker scrolls, in device-independent pixels per second. */
+enum class IndexTickerSpeed(val dpPerSecond: Float) {
+    SLOW(12f),
+    NORMAL(24f),
+    FAST(40f),
+}
+
 data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val pureBlack: Boolean = false,
@@ -114,9 +121,28 @@ data class Settings(
     val homeCurrency: String = "",
     val sort: SortMode = SortMode.CUSTOM,
     val indices: List<String> = DEFAULT_INDICES,
+    /** Slowly scrolls the index row above the watchlist. */
+    val indexTickerEnabled: Boolean = true,
+    val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
+    /** The home-screen movers strip; on by default, all provider categories shown. */
+    val moversEnabled: Boolean = true,
+    val moversRegion: MoverRegion = MoverRegion.US,
+    val moversCategories: List<MoverCategory> = DEFAULT_MOVERS_CATEGORIES,
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
+
+        /**
+         * Categories shown in this order by default. Trending comes last because Yahoo's
+         * trending endpoint returns symbols only, so a strip that starts there would open with
+         * a row of empty change columns; the screeners always carry price and change.
+         */
+        val DEFAULT_MOVERS_CATEGORIES = listOf(
+            MoverCategory.GAINERS,
+            MoverCategory.LOSERS,
+            MoverCategory.MOST_ACTIVE,
+            MoverCategory.TRENDING,
+        )
     }
 }
 
@@ -140,6 +166,10 @@ data class UserData(
      * Such ids are read-only here (see `core/widget/WidgetConfigUpdates.kt`).
      */
     val widgetConfigsRaw: Map<Int, String> = emptyMap(),
+    /** Named lists of symbols in the user's order; [items] holds their per-symbol data. */
+    val watchlists: List<Watchlist> = listOf(defaultWatchlist(items)),
+    /** The list the app shows; falls back to the first list when the id is unknown. */
+    val activeWatchlistId: String = DEFAULT_WATCHLIST_ID,
 )
 
 /** The last fetched market data. Rebuilt on every refresh. */
@@ -150,6 +180,8 @@ data class MarketData(
     val lastSuccess: Long = 0L,
     val lastAttempt: Long = 0L,
     val lastError: String? = null,
+    /** Movers lists keyed by region and category (see [moversKey]); cached with the quotes. */
+    val movers: Map<String, MoversSnapshot> = emptyMap(),
 )
 
 data class SearchResult(val symbol: String, val name: String, val exchange: String, val type: String)

@@ -9,7 +9,7 @@ import org.json.JSONException
 import java.io.IOException
 
 class YahooProvider(
-    private val client: YahooClient = YahooClient(),
+    internal val client: YahooClient = YahooClient(),
     private val now: () -> Long = System::currentTimeMillis,
 ) : MarketDataProvider {
 

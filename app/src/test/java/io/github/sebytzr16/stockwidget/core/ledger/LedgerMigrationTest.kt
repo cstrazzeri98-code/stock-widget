@@ -6,6 +6,7 @@ import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.StorageNoticeKind
+import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.data.removeWatchItem
 import io.github.sebytzr16.stockwidget.data.restoreWatchItem
 import org.json.JSONObject
@@ -113,7 +114,7 @@ class LedgerMigrationTest {
         val ledger = requireNotNull(store.loadLedger(market).ledger)
         val holdings = ledger.displayHoldings()
         val before = store.loadUser().copy(holdings = holdings)
-        val (removed, undo) = requireNotNull(before.removeWatchItem("AAPL"))
+        val (removed, undo) = requireNotNull(before.removeWatchItem("AAPL", before.activeWatchlist().id))
         assertTrue(removed.items.isEmpty())
         assertTrue(removed.notes.isEmpty())
         assertEquals(before.alerts, removed.alerts)

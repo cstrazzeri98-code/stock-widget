@@ -7,6 +7,7 @@ import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -88,6 +89,78 @@ class CodecTest {
         val decoded = Codec.decodeMarket(encoded)
         assertEquals(input, decoded)
         assertEquals(0L, decoded.quotes.getValue("HALT").volume!!)
+    }
+
+    @Test
+    fun missingTickerSettingsUseDefaults() {
+        val decoded = Codec.decodeUser("""{"settings":{"theme":"DARK"}}""")
+        assertTrue(decoded.settings.indexTickerEnabled)
+        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
+        assertEquals(Settings.DEFAULT_INDICES, decoded.settings.indices)
+    }
+
+    @Test
+    fun tickerSettingsRoundTrip() {
+        val settings = Settings(indexTickerEnabled = false, indexTickerSpeed = IndexTickerSpeed.FAST)
+        val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings)))
+        assertEquals(settings, decoded.settings)
+    }
+
+    @Test
+    fun unknownTickerSpeedFallsBackToSlow() {
+        val decoded = Codec.decodeUser("""{"settings":{"ticker":false,"tickerSpeed":"WARP"}}""")
+        assertFalse(decoded.settings.indexTickerEnabled)
+        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
+    }
+
+    @Test
+    fun moversRoundTripWithUnknownsNull() {
+        val snapshot = MoversSnapshot(
+            region = MoverRegion.US,
+            category = MoverCategory.GAINERS,
+            items = listOf(
+                Mover("AAPL", "Apple Inc.", 227.48, 1.24, 48_200_000L, MoverCategory.GAINERS),
+                Mover("XYZ", null, null, null, null, MoverCategory.GAINERS),
+            ),
+            fetchedAt = 123L,
+            universeLabel = "United States",
+        )
+        val input = MarketData(movers = mapOf(moversKey(MoverRegion.US, MoverCategory.GAINERS) to snapshot))
+        assertEquals(input, Codec.decodeMarket(Codec.encodeMarket(input)))
+    }
+
+    @Test
+    fun legacyMarketAndSettingsGetMoversDefaults() {
+        val fixture = javaClass.getResource("/market-1.1.2.json")!!.readText()
+        assertTrue(Codec.decodeMarket(fixture).movers.isEmpty())
+        val defaults = Codec.decodeUser("""{"items":[]}""").settings
+        assertTrue(defaults.moversEnabled)
+        assertEquals(MoverRegion.US, defaults.moversRegion)
+        assertEquals(Settings.DEFAULT_MOVERS_CATEGORIES, defaults.moversCategories)
+        // A screener category comes first, so a new user never opens on symbol-only trending.
+        assertEquals(MoverCategory.GAINERS, defaults.moversCategories.first())
+    }
+
+    @Test
+    fun customMoversSettingsRoundTrip() {
+        val settings = Settings(
+            moversEnabled = false,
+            moversRegion = MoverRegion.US,
+            moversCategories = listOf(MoverCategory.TRENDING, MoverCategory.MOST_ACTIVE),
+        )
+        val user = UserData(settings = settings)
+        assertEquals(settings, Codec.decodeUser(Codec.encodeUser(user)).settings)
+        val explicitlyEmpty = UserData(settings = Settings(moversCategories = emptyList()))
+        assertTrue(Codec.decodeUser(Codec.encodeUser(explicitlyEmpty)).settings.moversCategories.isEmpty())
+    }
+
+    @Test
+    fun unknownMoversValuesFallBackInsteadOfSilencingTheStrip() {
+        val downgraded = Codec.decodeUser(
+            """{"items":[],"settings":{"moversRegion":"CA","moversCategories":["GONE","ALSO_GONE"]}}"""
+        ).settings
+        assertEquals(MoverRegion.US, downgraded.moversRegion)
+        assertEquals(Settings.DEFAULT_MOVERS_CATEGORIES, downgraded.moversCategories)
     }
 
     @Test

@@ -8,17 +8,27 @@ import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Holding
+import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.MarketHours
 import io.github.sebytzr16.stockwidget.core.MarketPhase
+import io.github.sebytzr16.stockwidget.core.MoverCategory
+import io.github.sebytzr16.stockwidget.core.MoverRegion
 import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
+import io.github.sebytzr16.stockwidget.core.activeWatchItems
+import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.moversFor
+import io.github.sebytzr16.stockwidget.core.moversKey
+import io.github.sebytzr16.stockwidget.core.orderedWatchItems
 import io.github.sebytzr16.stockwidget.core.quoteDataStatus
+import io.github.sebytzr16.stockwidget.core.resolveWidgetSymbols
+import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 
 data class StockRow(
     val symbol: String,
@@ -41,7 +51,36 @@ data class StockRow(
 /** A row in edit mode: no prices, so a refresh never disturbs a drag in progress. */
 data class EditItem(val symbol: String, val display: String, val name: String, val pinned: Boolean)
 
-data class IndexChip(val symbol: String, val name: String, val value: String, val change: String, val up: Boolean)
+data class IndexChip(
+    val symbol: String,
+    val name: String,
+    val value: String,
+    val change: String,
+    val up: Boolean,
+    /** False while the quote is missing: the card shows dashes and a neutral background. */
+    val hasPrice: Boolean = true,
+    val spark: List<Double> = emptyList(),
+    /** True when this exchange's holiday calendar is only weekends, so statuses may be off. */
+    val holidayHint: Boolean = false,
+)
+
+/** One item in the home-screen movers strip. [up] is null when Yahoo reported no change. */
+data class MoverItemUi(
+    val symbol: String,
+    val display: String,
+    val change: String,
+    val price: String?,
+    val up: Boolean?,
+)
+
+/** One movers list ready to show: its label, fetch time and items. */
+data class MoversUi(
+    val key: String,
+    val categoryLabel: String,
+    val universeLabel: String,
+    val updated: String?,
+    val items: List<MoverItemUi>,
+)
 
 data class PortfolioUi(
     val currency: String,
@@ -60,6 +99,8 @@ data class HomeUi(
     /** The list in its saved order (pinned first), for edit mode. */
     val editRows: List<EditItem> = emptyList(),
     val indices: List<IndexChip> = emptyList(),
+    val tickerEnabled: Boolean = true,
+    val tickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     val portfolio: PortfolioUi? = null,
     val portfolioWarning: String? = null,
     val status: String? = null,
@@ -68,6 +109,9 @@ data class HomeUi(
     val lastError: String? = null,
     val refreshing: Boolean = false,
     val sort: SortMode = SortMode.CUSTOM,
+    /** Movers lists for the enabled categories, in the user's order; empty when disabled. */
+    val movers: List<MoversUi> = emptyList(),
+    val moversEnabled: Boolean = false,
 )
 
 data class PositionUi(
@@ -108,6 +152,8 @@ data class DetailUi(
     val unitLabel: String,
     val alerts: List<AlertUi>,
     val note: String,
+    /** True when the exchange only models weekends, so the status may be shown as open on holidays. */
+    val holidayHint: Boolean = false,
 )
 
 /** Builds display models from the repository's state. Pure formatting; no I/O. */
@@ -118,39 +164,38 @@ object Ui {
         if (holdings.any { it.hasInconsistency }) add(context.getString(R.string.position_needs_review))
     }.joinToString(" · ").ifEmpty { null }
 
-    /** The list in the order the user chose to sort it, pinned stocks first. */
-    fun sorted(u: UserData, m: MarketData): List<WatchItem> {
-        val home = u.settings.homeCurrency
-        val ordered = u.items.filter { it.pinned } + u.items.filterNot { it.pinned }
-        return when (u.settings.sort) {
-            SortMode.CUSTOM -> ordered
-            SortMode.NAME -> ordered.sortedBy { displaySymbol(it.symbol) }
-            SortMode.CHANGE -> ordered.sortedByDescending { m.quotes[it.symbol]?.changePercent ?: Double.NEGATIVE_INFINITY }
-            SortMode.PRICE -> ordered.sortedByDescending { valueIn(m, it.symbol, home) }
-            SortMode.VALUE -> ordered.sortedByDescending { item ->
-                val q = m.quotes[item.symbol]
-                val h = u.holdings[item.symbol]
-                if (q == null || !q.hasPrice || h == null) -1.0 else {
-                    val p = Portfolio.position(h, q)
-                    (p.value ?: 0.0) * (Portfolio.rate(m.fx, p.currency, home) ?: 0.0)
-                }
-            }
-        }.let { list -> list.filter { it.pinned } + list.filterNot { it.pinned } }
+    /** The active list in the order the user chose to sort it, pinned stocks first. */
+    fun sorted(u: UserData, m: MarketData): List<WatchItem> = u.orderedWatchItems(m, u.activeWatchItems())
+
+    /**
+     * The rows a list widget shows: the symbols of its own list (not the active one), in the
+     * app's sort order. A symbol without a watch item still gets a row.
+     */
+    fun widgetItems(u: UserData, m: MarketData, config: WidgetConfig): List<WatchItem> {
+        val bySymbol = u.items.associateBy { it.symbol }
+        val listed = resolveWidgetSymbols(u, config).distinct().map { bySymbol[it] ?: WatchItem(it, it) }
+        return u.orderedWatchItems(m, listed)
     }
 
     fun home(context: Context, u: UserData, m: MarketData, refreshing: Boolean, now: Long): HomeUi {
         val settings = u.settings
+        val listed = u.activeWatchItems()
         val rows = sorted(u, m).map { row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, now) }
-        val editRows = (u.items.filter { it.pinned } + u.items.filterNot { it.pinned })
+        val editRows = (listed.filter { it.pinned } + listed.filterNot { it.pinned })
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
-        val indices = settings.indices.mapNotNull { s ->
-            val q = m.quotes[s]?.takeIf { it.hasPrice } ?: return@mapNotNull null
+        // One chip per chosen index, even before its quote arrives: dropping it would make the
+        // row appear or disappear and shift the whole list.
+        val indices = settings.indices.map { s ->
+            val q = m.quotes[s]?.takeIf { it.hasPrice }
             IndexChip(
                 symbol = s,
-                name = Indices.short(s) ?: q.name,
-                value = Fmt.number(q.price, Fmt.priceDecimals(q.price, q.priceHint)),
-                change = Fmt.percent(q.changePercent),
-                up = q.isUp,
+                name = Indices.short(s) ?: q?.name ?: displaySymbol(s),
+                value = q?.let { Fmt.number(it.price, Fmt.priceDecimals(it.price, it.priceHint)) } ?: Fmt.UNAVAILABLE,
+                change = Fmt.percent(q?.changePercent),
+                up = q?.isUp ?: true,
+                hasPrice = q != null,
+                spark = q?.intraday?.map { it.price }.orEmpty(),
+                holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
             )
         }
         val summary = Portfolio.summarize(u.holdings, m.quotes, m.fx, settings.homeCurrency)
@@ -170,10 +215,33 @@ object Ui {
         }
         val primary = primaryQuote(u.items, m)
         val status = primary?.let { MarketHours.status(it, now) }
+        val movers = if (settings.moversEnabled) {
+            moversFor(m.movers, settings.moversRegion, settings.moversCategories).map { snap ->
+                MoversUi(
+                    key = moversKey(snap.region, snap.category),
+                    categoryLabel = context.getString(moverCategoryLabel(snap.category)),
+                    universeLabel = context.getString(moverRegionLabel(snap.region)),
+                    updated = if (snap.fetchedAt > 0L) time(context, snap.fetchedAt) else null,
+                    items = snap.items.map { mover ->
+                        MoverItemUi(
+                            symbol = mover.symbol,
+                            display = displaySymbol(mover.symbol),
+                            change = Fmt.percent(mover.changePct),
+                            price = mover.price?.let { Fmt.number(it, Fmt.priceDecimals(it)) },
+                            up = mover.changePct?.let { it >= 0.0 },
+                        )
+                    },
+                )
+            }
+        } else {
+            emptyList()
+        }
         return HomeUi(
             rows = rows,
             editRows = editRows,
             indices = indices,
+            tickerEnabled = settings.indexTickerEnabled,
+            tickerSpeed = settings.indexTickerSpeed,
             portfolio = portfolio,
             portfolioWarning = portfolioWarning,
             status = primary?.let { q -> status?.let { statusText(context, q, it.phase, it.until, now, withExchange = true) } },
@@ -182,6 +250,8 @@ object Ui {
             lastError = m.lastError,
             refreshing = refreshing,
             sort = settings.sort,
+            movers = movers,
+            moversEnabled = settings.moversEnabled,
         )
     }
 
@@ -212,7 +282,7 @@ object Ui {
                 q?.exchange?.takeIf { it.isNotBlank() },
                 q?.currency?.takeIf { it.isNotBlank() }?.let { if (it == "GBp") "GBX" else it },
             ).joinToString(" · "),
-            inList = item != null,
+            inList = u.activeWatchlist().symbols.contains(symbol),
             pinned = item?.pinned == true,
             quote = q,
             ext = ext?.first,
@@ -221,7 +291,7 @@ object Ui {
             statusPhase = status?.phase,
             dataStatus = quoteDataStatus(q, now, u.settings.refreshMinutes),
             stats = stats(context, q),
-            canHold = !(q?.isIndex ?: symbol.startsWith("^")) && q?.isCurrency != true,
+            canHold = !(q?.isIndex ?: Indices.isCatalogIndex(symbol)) && q?.isCurrency != true,
             holding = holding,
             position = position,
             positionWarning = positionWarning(context, listOfNotNull(holding)),
@@ -245,6 +315,7 @@ object Ui {
                 )
             },
             note = u.notes[symbol].orEmpty(),
+            holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
         )
     }
 
@@ -409,9 +480,14 @@ object Ui {
     private fun price(q: Quote?, value: Double): String =
         if (q == null) Fmt.number(value, 2) else Fmt.price(value, q.currency, q.priceHint)
 
-    private fun valueIn(m: MarketData, symbol: String, home: String): Double {
-        val q = m.quotes[symbol]?.takeIf { it.hasPrice } ?: return -1.0
-        val unit = Currencies.unit(q.currency)
-        return q.price * unit.factor * (Portfolio.rate(m.fx, unit.major, home) ?: 1.0)
+    private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
+        MoverCategory.TRENDING -> R.string.movers_trending
+        MoverCategory.GAINERS -> R.string.movers_gainers
+        MoverCategory.LOSERS -> R.string.movers_losers
+        MoverCategory.MOST_ACTIVE -> R.string.movers_most_active
+    }
+
+    private fun moverRegionLabel(region: MoverRegion): Int = when (region) {
+        MoverRegion.US -> R.string.movers_universe_us
     }
 }

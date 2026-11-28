@@ -12,7 +12,7 @@ import org.json.JSONObject
  * ```
  * "widgetConfigs": {
  *   "42": {
- *     "v": 1,                          // WidgetConfig.version
+ *     "v": 2,                          // WidgetConfig.version
  *     "k": "SINGLE",                   // WidgetKind.name
  *     "src": {"t":"symbols","l":["AAPL"]},   // t: symbols|watchlist|portfolio|indices|movers
  *     "f": ["PRICE","CHANGE_PCT"],     // WidgetField.name, declaration order
@@ -53,16 +53,39 @@ object WidgetConfigCodec {
         } else {
             (0 until fieldsJson.length()).mapNotNull { enumOrNull<WidgetField>(fieldsJson.optString(it)) }.toSet()
         }
-        return WidgetConfig(
-            version = o.optInt("v", WidgetConfig.CURRENT_VERSION),
-            appWidgetId = appWidgetId,
-            kind = kind,
-            source = source,
-            fields = fields,
-            appearance = decodeAppearance(o.optJSONObject("a"), kind),
-            presetId = if (o.isNull("preset")) null else o.optString("preset").takeIf { it.isNotBlank() },
+        return migrate(
+            WidgetConfig(
+                version = o.optInt("v", WidgetConfig.CURRENT_VERSION),
+                appWidgetId = appWidgetId,
+                kind = kind,
+                source = source,
+                fields = fields,
+                appearance = decodeAppearance(o.optJSONObject("a"), kind),
+                presetId = if (o.isNull("preset")) null else o.optString("preset").takeIf { it.isNotBlank() },
+            ),
         )
     }
+
+    /**
+     * Chart's 1.1.2 template showed the change both as an amount and a percent, but the stored
+     * v1 fields listed only [WidgetField.CHANGE_PCT]. Upgrade that exact shape once, here, and
+     * remember it by the version bump; a config the user edited (different fields or no preset)
+     * is left alone, and the live preset is never consulted, so editing the preset later cannot
+     * retroactively change old widgets.
+     */
+    private val chartFieldsBefore2 = setOf(
+        WidgetField.PRICE, WidgetField.CHANGE_PCT, WidgetField.OPEN, WidgetField.PREV_CLOSE,
+        WidgetField.CHART, WidgetField.TIMESTAMP,
+    )
+
+    private fun migrate(config: WidgetConfig): WidgetConfig =
+        if (config.version < 2 && config.kind == WidgetKind.CHART && config.presetId == "chart.default" &&
+            config.fields == chartFieldsBefore2
+        ) {
+            config.copy(version = WidgetConfig.CURRENT_VERSION, fields = config.fields + WidgetField.CHANGE_ABS)
+        } else {
+            config
+        }
 
     /** True when this entry was written by a newer app and must be kept unchanged. */
     fun isFutureVersion(o: JSONObject): Boolean =

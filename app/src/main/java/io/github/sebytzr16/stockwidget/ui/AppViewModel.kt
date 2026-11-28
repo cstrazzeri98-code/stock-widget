@@ -101,6 +101,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selected.value = symbol
             _range.value = ChartRange.D1
         }
+        // Movers and other untracked symbols have no cached quote yet; fetch this one directly.
+        if (repo.market.value.quotes[symbol] == null) {
+            viewModelScope.launch { repo.refresh(force = false, only = setOf(symbol)) }
+        }
     }
 
     fun setRange(range: ChartRange) {
@@ -199,18 +203,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val r = repo.refresh(force = true)
             r.failureMessage()?.let { _messages.send(UiMessage.Text(R.string.msg_refresh_failed, it)) }
+            repo.refreshMovers(force = true)
         }
     }
 
     fun onForeground() {
-        viewModelScope.launch { repo.refresh(force = false) }
+        viewModelScope.launch {
+            repo.refresh(force = false)
+            repo.refreshMovers()
+        }
     }
 
     fun isTracked(symbol: String): Boolean = repo.isTracked(symbol)
 
     fun add(result: SearchResult) {
-        if (repo.isTracked(result.symbol)) return
-        repo.add(result.symbol, result.name)
+        if (!repo.add(result.symbol, result.name)) return
         _messages.trySend(UiMessage.Text(R.string.msg_added, displaySymbol(result.symbol)))
     }
 
@@ -227,6 +234,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun reorder(symbols: List<String>) {
         repo.reorder(symbols)
     }
+
+    // ---- Named lists --------------------------------------------------------------------
+
+    fun setActiveWatchlist(id: String) = repo.setActiveWatchlist(id)
+
+    fun createWatchlist(name: String) {
+        repo.createWatchlist(name)
+    }
+
+    fun renameWatchlist(id: String, name: String) = repo.renameWatchlist(id, name)
+
+    fun deleteWatchlist(id: String) = repo.deleteWatchlist(id)
 
     fun setSort(mode: SortMode) = repo.updateSettings { it.copy(sort = mode) }
 

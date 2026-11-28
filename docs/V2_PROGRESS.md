@@ -49,7 +49,14 @@ FileStore. Revisit Room only if ledger queries or multi-file atomicity prove it 
 Acceptance for Phase 1: all old tests pass; new tests cover legacy-JSON migration (user.json from 1.1.2), null-vs-zero
 rendering, 429/backoff, holiday/DST/early-close, ledger math and idempotent migration; debug APK builds.
 
-## Phase 2 — home and widget system
+## Phase 2 — home and widget system  (DONE, uncommitted)
+| # | Work package | Worker | Branch | Status |
+|---|---|---|---|---|
+| 2A | Multiple named watchlists + selector, widget watchlist source | oc-flash → review | `v2/p2-a` | done: adversarial review, fixes, merged |
+| 2B | AutoTicker composable, index carousel, index picker/reorder, `^` fix, holiday-coverage hint | oc-flash → review | `v2/p2-b` | done: adversarial review, fixes, merged |
+| 2C | Market movers (Yahoo screener/trending), cache, movers strip | oc-flash → review | `v2/p2-c` | done: adversarial review, fixes, merged |
+| 2D | Verify six widgets, per-widget rendering, presets, editor + live preview | Codex → oc-flash review | `v2/p2-d` | done: adversarial review, fixes, merged |
+
 Index carousel (selectable/reorderable, auto-scroll ticker composable with touch-pause, reduced motion, lifecycle),
 multiple named watchlists, market-movers strip (predefined screener, cached), widget gallery/presets/editor/preview
 on top of `WidgetConfig`, verify the six existing widgets first.
@@ -72,3 +79,5 @@ broader alerts, licensing/accessibility/translation audit, store distribution.
 - 2026-11-28: 1A+1B+1C merged into main working tree (uncommitted): 92/92 tests pass, debug APK builds. 1D (Codex) and 1E (oc-flash) launched in parallel.
 - 2026-11-28: 1D+1E merged into main (uncommitted; one Repository.kt conflict resolved by hand): 131/131 tests pass, debug APK 11.5 MB. Final ledger verification review running.
 - 2026-11-28: Phase 1 complete: 141/141 tests pass, debug APK builds. Awaiting owner approval to commit. Next: Phase 2.
+- 2026-11-28: Phase 1 committed (639dadd, branch v2/phase-1). Phase 2 launched: 2A-2D in parallel worktrees.
+- 2026-11-28: Phase 2 merged into main (uncommitted): 29 review findings + 5 merge findings fixed; 201/201 tests, APK builds. Not yet checked on a device/launcher. Deferred: 2x1 quote provider, donut/events/comparison presets, Canada movers (Yahoo returns US data).

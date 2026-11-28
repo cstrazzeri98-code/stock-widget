@@ -41,6 +41,12 @@
             android:id="@+id/info"
             style="@style/WidgetText.Info"
             android:text="@string/widget_sample_info" />
+
+        <TextView
+            android:id="@+id/extra_info"
+            style="@style/WidgetText.Info"
+            android:maxLines="2"
+            android:visibility="gone" />
     </LinearLayout>
 
     <!-- The chart takes all the room the text leaves, a little shorter than the text beside it. -->

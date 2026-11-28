@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.SearchResult
+import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
@@ -57,7 +58,7 @@ fun SearchScreen(vm: AppViewModel, onBack: () -> Unit, onOpen: (String) -> Unit)
     val ui by vm.search.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val user by vm.user.collectAsStateWithLifecycle()
-    val tracked = remember(user) { user.items.map { it.symbol }.toSet() }
+    val tracked = remember(user) { user.activeWatchlist().symbols.toSet() }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 

@@ -14,6 +14,14 @@ object Codec {
         put("items", JSONArray().apply {
             u.items.forEach { put(JSONObject().put("s", it.symbol).put("n", it.name).put("p", it.pinned)) }
         })
+        // Named lists of symbol references; "items" above stays the per-symbol data and its
+        // order, so a downgrade still shows the same watchlist.
+        put("watchlists", JSONArray().apply {
+            u.watchlists.forEach { w ->
+                put(JSONObject().put("id", w.id).put("n", w.name).put("s", JSONArray().apply { w.symbols.forEach { put(it) } }))
+            }
+        })
+        put("active", u.activeWatchlistId)
         put("holdings", JSONObject().apply {
             u.holdings.filterValues { it.isSnapshotHolding }.forEach { (s, h) ->
                 put(s, JSONObject().put("q", h.shares).put("c", h.avgCost)
@@ -53,6 +61,27 @@ object Codec {
             val s = i.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             WatchItem(s, i.optString("n", s), i.optBoolean("p", false))
         }.distinctBy { it.symbol }
+        // Files from 1.1.2 and earlier have no "watchlists": they migrate to one default list
+        // with the item order. Unknown symbols and duplicate list ids are tolerated.
+        val storedLists = o.optJSONArray("watchlists")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map { w ->
+                val symbols = w.optJSONArray("s")
+                Watchlist(
+                    id = w.optString("id"),
+                    name = w.optString("n"),
+                    symbols = if (symbols == null) emptyList()
+                    else (0 until symbols.length()).mapNotNull { symbols.optString(it).takeIf { s -> s.isNotBlank() } },
+                )
+            }
+        }
+        val (watchlists, activeWatchlistId) = normalizeWatchlists(
+            storedLists,
+            items,
+            o.optString("active").takeIf { it.isNotBlank() },
+        )
+        // A list that references a symbol without a watch item (an older or hand-edited file)
+        // keeps the reference and gets a bare item, so the stock stays visible and editable.
+        val listedItems = itemsWithListedSymbols(items, watchlists)
         val holdings = o.optJSONObject("holdings").entries { s, v ->
             (v as? JSONObject)?.let {
                 Holding(
@@ -120,8 +149,8 @@ object Codec {
         val legacy = WidgetConfigCodec.migrateLegacy(widgets, widgetThemes)
         val widgetConfigs = legacy.filterKeys { it !in decodedConfigs && it !in rawConfigs } + decodedConfigs
         return UserData(
-            items, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
-            widgetConfigs, rawConfigs,
+            listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
+            widgetConfigs, rawConfigs, watchlists, activeWatchlistId,
         )
     }
 
@@ -129,12 +158,13 @@ object Codec {
         get() = shares > 0.0 || (shares == 0.0 && (containsEstimates || hasInconsistency))
 
     fun encodeMarket(m: MarketData): String = JSONObject().apply {
-        put("v", 2)
+        put("v", 3)
         put("quotes", JSONObject().apply { m.quotes.forEach { (s, q) -> put(s, encodeQuote(q)) } })
         put("fx", JSONObject().apply { m.fx.forEach { (k, r) -> if (r.isFinite()) put(k, r) } })
         put("ok", m.lastSuccess)
         put("try", m.lastAttempt)
         putOpt("err", m.lastError)
+        put("movers", JSONObject().apply { m.movers.forEach { (k, s) -> put(k, encodeMovers(s)) } })
     }.toString()
 
     fun decodeMarket(json: String): MarketData {
@@ -150,13 +180,60 @@ object Codec {
             }
         }.toMap()
         val fx = o.optJSONObject("fx").entries { k, v -> (v as? Number)?.toDouble()?.let { k to it } }.toMap()
+        val movers = o.optJSONObject("movers").entries { _, v ->
+            val snap = v as? JSONObject ?: return@entries null
+            try {
+                decodeMovers(snap)
+            } catch (_: JSONException) {
+                null
+            }
+        }.associateBy { moversKey(it.region, it.category) }
         return MarketData(
             quotes = quotes,
             fx = fx,
             lastSuccess = o.optLong("ok", 0L),
             lastAttempt = o.optLong("try", 0L),
             lastError = if (o.isNull("err")) null else o.optString("err"),
+            movers = movers,
         )
+    }
+
+    private fun encodeMovers(s: MoversSnapshot) = JSONObject().apply {
+        put("r", s.region.name)
+        put("c", s.category.name)
+        put("t", s.fetchedAt)
+        put("u", s.universeLabel)
+        put("i", JSONArray().apply {
+            s.items.forEach { m ->
+                put(
+                    JSONObject().put("s", m.symbol)
+                        .putOpt("n", m.name)
+                        .putOpt("p", m.price?.takeIf { it.isFinite() && it > 0.0 })
+                        .putOpt("ch", m.changePct?.takeIf { it.isFinite() })
+                        .putOpt("v", m.volume?.takeIf { it > 0L }),
+                )
+            }
+        })
+    }
+
+    private fun decodeMovers(o: JSONObject): MoversSnapshot? {
+        val region = enumValues<MoverRegion>().firstOrNull { it.name == o.optString("r") } ?: return null
+        val category = enumValues<MoverCategory>().firstOrNull { it.name == o.optString("c") } ?: return null
+        val array = o.optJSONArray("i")
+        val items = ArrayList<Mover>()
+        for (i in 0 until (array?.length() ?: 0)) {
+            val m = array?.optJSONObject(i) ?: continue
+            val symbol = m.optString("s").takeIf { it.isNotBlank() } ?: continue
+            items += Mover(
+                symbol = symbol,
+                name = if (m.isNull("n")) null else m.optString("n").takeIf { it.isNotBlank() },
+                price = if (m.isNull("p")) null else m.optDouble("p", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                changePct = if (m.isNull("ch")) null else m.optDouble("ch", Double.NaN).takeIf { it.isFinite() },
+                volume = if (m.isNull("v")) null else m.getLong("v").takeIf { it > 0L },
+                category = category,
+            )
+        }
+        return MoversSnapshot(region, category, items, o.optLong("t", 0L), o.optString("u", region.universeLabel))
     }
 
     private fun encodeSettings(s: Settings) = JSONObject()
@@ -170,11 +247,17 @@ object Codec {
         .put("home", s.homeCurrency)
         .put("sort", s.sort.name)
         .put("indices", JSONArray().apply { s.indices.forEach { put(it) } })
+        .put("ticker", s.indexTickerEnabled)
+        .put("tickerSpeed", s.indexTickerSpeed.name)
+        .put("movers", s.moversEnabled)
+        .put("moversRegion", s.moversRegion.name)
+        .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
 
     private fun decodeSettings(o: JSONObject?): Settings {
         if (o == null) return Settings()
         val d = Settings()
         val indices = o.optJSONArray("indices")
+        val moversCategories = o.optJSONArray("moversCategories")
         return Settings(
             theme = enumOr(o.optString("theme"), d.theme),
             pureBlack = o.optBoolean("black", d.pureBlack),
@@ -187,6 +270,20 @@ object Codec {
             sort = enumOr(o.optString("sort"), d.sort),
             indices = if (indices == null) d.indices
             else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } },
+            indexTickerEnabled = o.optBoolean("ticker", d.indexTickerEnabled),
+            indexTickerSpeed = enumOr(o.optString("tickerSpeed"), d.indexTickerSpeed),
+            moversEnabled = o.optBoolean("movers", d.moversEnabled),
+            moversRegion = enumOr(o.optString("moversRegion"), d.moversRegion),
+            moversCategories = when {
+                moversCategories == null -> d.moversCategories
+                // An empty array is a deliberate "none"; unknown names (a downgrade after a
+                // rename) must not leave the strip permanently silent, so fall back to the default.
+                moversCategories.length() == 0 -> emptyList()
+                else -> (0 until moversCategories.length()).mapNotNull { i ->
+                    val name = moversCategories.optString(i)
+                    enumValues<MoverCategory>().firstOrNull { it.name == name }
+                }.distinct().ifEmpty { d.moversCategories }
+            },
         )
     }
 

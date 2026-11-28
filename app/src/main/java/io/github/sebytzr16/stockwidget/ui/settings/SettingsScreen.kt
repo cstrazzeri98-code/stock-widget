@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -37,9 +38,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -56,7 +57,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.BuildConfig
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Currencies
+import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
+import io.github.sebytzr16.stockwidget.core.MoverCategory
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
 import io.github.sebytzr16.stockwidget.system.Notifier
@@ -83,6 +86,8 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { canNotify = it }
     val update: ((Settings) -> Settings) -> Unit = { vm.updateSettings(it) }
     val background = MaterialTheme.colorScheme.background
+    val moversSummary = s.moversCategories.map { context.getString(moverCategoryLabel(it)) }
+        .joinToString(", ").ifEmpty { context.getString(R.string.movers_none) }
 
     Scaffold(
         containerColor = background,
@@ -147,8 +152,43 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
                         onClick = { dialog = "indices" },
                     )
                     RowDivider()
+                    SwitchRow(stringResource(R.string.index_ticker), stringResource(R.string.index_ticker_hint), s.indexTickerEnabled) { on ->
+                        update { it.copy(indexTickerEnabled = on) }
+                    }
+                    if (s.indexTickerEnabled) {
+                        RowDivider()
+                        Column(Modifier.padding(16.dp)) {
+                            Text(stringResource(R.string.ticker_speed), style = MaterialTheme.typography.bodyLarge)
+                            Segmented(
+                                options = listOf(
+                                    IndexTickerSpeed.SLOW to stringResource(R.string.ticker_speed_slow),
+                                    IndexTickerSpeed.NORMAL to stringResource(R.string.ticker_speed_normal),
+                                    IndexTickerSpeed.FAST to stringResource(R.string.ticker_speed_fast),
+                                ),
+                                selected = s.indexTickerSpeed,
+                                onSelect = { speed -> update { it.copy(indexTickerSpeed = speed) } },
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            )
+                        }
+                    }
+                    RowDivider()
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
+                    }
+                }
+
+                Group(stringResource(R.string.group_movers)) {
+                    SwitchRow(stringResource(R.string.movers_title), stringResource(R.string.movers_hint), s.moversEnabled) { on ->
+                        update { it.copy(moversEnabled = on) }
+                    }
+                    if (s.moversEnabled) {
+                        RowDivider()
+                        ValueRow(
+                            stringResource(R.string.movers_categories),
+                            stringResource(R.string.movers_categories_hint),
+                            moversSummary,
+                            onClick = { dialog = "moversCategories" },
+                        )
                     }
                 }
 
@@ -221,9 +261,14 @@ fun SettingsScreen(vm: AppViewModel, onBack: () -> Unit) {
             onPick = { code -> update { it.copy(homeCurrency = code) }; dialog = null },
             onDismiss = { dialog = null },
         )
-        "indices" -> IndicesDialog(
+        "indices" -> IndexPickerDialog(
             current = s.indices,
             onSave = { list -> update { it.copy(indices = list) }; dialog = null },
+            onDismiss = { dialog = null },
+        )
+        "moversCategories" -> MoversCategoriesDialog(
+            current = s.moversCategories,
+            onSave = { list -> update { it.copy(moversCategories = list) }; dialog = null },
             onDismiss = { dialog = null },
         )
     }
@@ -271,41 +316,51 @@ private fun CurrencyDialog(current: String, onPick: (String) -> Unit, onDismiss:
 }
 
 @Composable
-private fun IndicesDialog(current: List<String>, onSave: (List<String>) -> Unit, onDismiss: () -> Unit) {
-    val picked = remember { mutableStateListOf<String>().apply { addAll(current) } }
+private fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<MoverCategory>) -> Unit, onDismiss: () -> Unit) {
+    val picked = remember { mutableStateListOf<MoverCategory>().apply { addAll(current) } }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.indices)) },
+        title = { Text(stringResource(R.string.movers_categories)) },
         text = {
             Column {
                 Text(
-                    stringResource(R.string.indices_dialog_hint),
+                    stringResource(R.string.movers_categories_hint),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
-                LazyColumn(Modifier.heightIn(max = 400.dp)) {
-                    items(Indices.POPULAR, key = { it.symbol }) { idx ->
-                        val on = idx.symbol in picked
-                        Row(
-                            Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(
-                                value = on,
-                                role = Role.Checkbox,
-                                onValueChange = { if (it) picked.add(idx.symbol) else picked.remove(idx.symbol) },
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = on, onCheckedChange = null)
-                            Spacer(Modifier.width(12.dp))
-                            Text(idx.name, style = MaterialTheme.typography.bodyLarge)
-                        }
+                MoverCategory.entries.forEach { category ->
+                    val on = category in picked
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp).toggleable(
+                            value = on,
+                            role = Role.Checkbox,
+                            onValueChange = { if (it) picked.add(category) else picked.remove(category) },
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = on, onCheckedChange = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(moverCategoryLabel(category)), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { onSave(picked.toList()) }) { Text(stringResource(R.string.save)) } },
+        confirmButton = {
+            TextButton(onClick = { onSave(picked.toList()) }) {
+                Text(stringResource(R.string.save))
+            }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+@StringRes
+private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
+    MoverCategory.TRENDING -> R.string.movers_trending
+    MoverCategory.GAINERS -> R.string.movers_gainers
+    MoverCategory.LOSERS -> R.string.movers_losers
+    MoverCategory.MOST_ACTIVE -> R.string.movers_most_active
 }
 
 private fun open(context: Context, url: String) {

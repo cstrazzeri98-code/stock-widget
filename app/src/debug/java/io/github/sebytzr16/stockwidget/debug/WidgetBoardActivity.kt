@@ -11,9 +11,12 @@ import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.view.WindowCompat
+import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.widget.WidgetKind
 import io.github.sebytzr16.stockwidget.widget.WidgetUpdater
+import io.github.sebytzr16.stockwidget.widget.configKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
@@ -63,7 +66,11 @@ class WidgetBoardActivity : Activity() {
                 })
                 continue
             }
-            if (spec.symbols.isNotEmpty()) repository.setWidget(id, spec.symbols)
+            if (spec.symbols.isNotEmpty()) {
+                repository.setWidgetConfig(
+                    WidgetConfig.create(id, spec.kind.configKind, WidgetSource.Symbols(spec.symbols)),
+                )
+            }
             val view = host.createView(applicationContext, id, manager.getAppWidgetInfo(id))
             view.setPadding(0, 0, 0, 0)
             @Suppress("DEPRECATION")

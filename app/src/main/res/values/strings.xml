@@ -9,6 +9,13 @@
     <string name="settings">Settings</string>
     <string name="search_hint">Search stocks, ETFs, crypto</string>
     <string name="watchlist">Watchlist</string>
+    <string name="watchlist_default_name">Watchlist</string>
+    <string name="watchlist_new">New list</string>
+    <string name="watchlist_rename">Rename list</string>
+    <string name="watchlist_delete">Delete list</string>
+    <string name="watchlist_name_hint">List name</string>
+    <string name="watchlist_delete_title">Delete “%1$s”?</string>
+    <string name="watchlist_delete_text">The stocks leave this list. Holdings, alerts, notes and the ledger are kept.</string>
     <string name="portfolio">Portfolio</string>
     <string name="portfolio_partial">Some holdings are missing an exchange rate</string>
     <string name="today">Today</string>
@@ -194,6 +201,20 @@
     <string name="msg_refresh_failed">%1$s Showing the last prices.</string>
     <string name="msg_notifications_denied">Notifications are off, so alerts can\'t reach you. You can allow them in Settings.</string>
 
+    <!-- Market movers -->
+    <string name="movers_title">Market movers</string>
+    <string name="movers_trending">Trending</string>
+    <string name="movers_gainers">Gainers</string>
+    <string name="movers_losers">Losers</string>
+    <string name="movers_most_active">Most active</string>
+    <string name="movers_universe_us">United States</string>
+    <string name="movers_disclaimer">Trending is provider-defined, not a recommendation</string>
+    <string name="movers_next_category">Show the next movers category</string>
+    <string name="movers_categories">Categories</string>
+    <string name="movers_none">None</string>
+    <string name="movers_hint">A slim strip below your watchlist</string>
+    <string name="movers_categories_hint">Pick the lists the strip can show; tap its label to switch</string>
+
     <!-- Settings -->
     <string name="group_appearance">Appearance</string>
     <string name="theme">Theme</string>
@@ -207,11 +228,21 @@
     <string name="wallpaper_colors">Wallpaper colors</string>
     <string name="wallpaper_colors_hint">Use your wallpaper\'s accent in the app and widgets</string>
     <string name="group_market">Market data</string>
+    <string name="group_movers">Market movers</string>
     <string name="home_currency">Home currency</string>
     <string name="home_currency_hint">Portfolio totals are converted to it</string>
     <string name="indices">Indices</string>
     <string name="indices_hidden">Hidden</string>
-    <string name="indices_dialog_hint">Shown above your list. Pick as many as you like.</string>
+    <string name="indices_dialog_hint">Shown above your list. Pick as many as you like, then use the arrows to order them.</string>
+    <string name="indices_shown">Shown</string>
+    <string name="indices_more">More indices</string>
+    <string name="index_ticker">Scrolling index ticker</string>
+    <string name="index_ticker_hint">Slowly scrolls the indices above your list</string>
+    <string name="ticker_speed">Ticker speed</string>
+    <string name="ticker_speed_slow">Slow</string>
+    <string name="ticker_speed_normal">Normal</string>
+    <string name="ticker_speed_fast">Fast</string>
+    <string name="holiday_calendar_missing">Holiday calendar not covered</string>
     <string name="extended_hours">Pre- and after-hours prices</string>
     <string name="extended_hours_hint">Shown in the app, for markets that report them</string>
     <string name="group_refresh">Background refresh</string>

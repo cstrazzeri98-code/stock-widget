@@ -246,6 +246,14 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrub: Int?
             Text(stringResource(R.string.quote_stale), style = MaterialTheme.typography.labelSmall, color = secondary)
         }
         d.status?.let { StatusChip(it, d.statusPhase) }
+        if (d.holidayHint) {
+            Text(
+                stringResource(R.string.holiday_calendar_missing),
+                style = MaterialTheme.typography.labelSmall,
+                color = secondary,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
 

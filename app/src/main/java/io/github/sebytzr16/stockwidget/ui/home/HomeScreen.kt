@@ -13,17 +13,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -70,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
@@ -79,6 +81,7 @@ import io.github.sebytzr16.stockwidget.ui.IndexChip
 import io.github.sebytzr16.stockwidget.ui.PortfolioUi
 import io.github.sebytzr16.stockwidget.ui.StockRow
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.AutoTicker
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 import io.github.sebytzr16.stockwidget.ui.components.Sparkline
 import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
@@ -123,6 +126,11 @@ fun HomeScreen(
             if (editing) EditHeader(onDone = { editing = false })
             else HomeHeader(ui, onRefresh = vm::refresh, onSettings = onSettings)
         },
+        bottomBar = {
+            if (!editing) {
+                MoversStrip(ui.movers, ui.moversEnabled, ui.tickerSpeed.dpPerSecond, onOpen, Modifier.navigationBarsPadding())
+            }
+        },
     ) { padding ->
         if (editing) {
             EditList(ui.editRows, vm, Modifier.padding(padding))
@@ -134,13 +142,23 @@ fun HomeScreen(
             ) {
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     item(key = "search") { SearchButton(onSearch) }
-                    if (ui.indices.isNotEmpty()) item(key = "indices") { IndicesStrip(ui.indices, onOpen) }
+                    if (ui.indices.isNotEmpty()) item(key = "indices") {
+                        AutoTicker(
+                            items = ui.indices,
+                            key = { it.symbol },
+                            speedDpPerSec = ui.tickerSpeed.dpPerSecond,
+                            enabled = ui.tickerEnabled,
+                            onItemClick = { onOpen(it.symbol) },
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) { chip -> IndexCard(chip) }
+                    }
                     ui.portfolio?.let { p -> item(key = "portfolio") { PortfolioCard(p) } }
                         ?: ui.portfolioWarning?.let { warning ->
                             item(key = "portfolio-warning") {
                                 Text(warning, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.labelSmall)
                             }
                         }
+                    item(key = "watchlists") { WatchlistSelector(vm) }
                     item(key = "header") {
                         ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
                     }
@@ -220,23 +238,48 @@ private fun SearchButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun IndicesStrip(chips: List<IndexChip>, onOpen: (String) -> Unit) {
+private fun IndexCard(c: IndexChip) {
     val palette = LocalPalette.current
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    // Tinted like the stock cards: green when the index is up today, red when down, neutral
+    // while the quote is still missing.
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = when {
+            !c.hasPrice -> MaterialTheme.colorScheme.surfaceContainer
+            c.up -> palette.upTint
+            else -> palette.downTint
+        },
+        modifier = Modifier.fillMaxHeight(),
     ) {
-        items(chips, key = { it.symbol }) { c ->
-            // Tinted like the stock cards: green when the index is up today, red when down.
-            Surface(onClick = { onOpen(c.symbol) }, shape = RoundedCornerShape(16.dp), color = if (c.up) palette.upTint else palette.downTint) {
-                Column(Modifier.widthIn(min = 132.dp).padding(horizontal = 12.dp, vertical = 10.dp)) {
-                    Text(c.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Text(c.value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.width(6.dp))
-                        Text(c.change, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = trendColor(c.up))
-                    }
+        Column(Modifier.widthIn(min = 148.dp).fillMaxHeight().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Text(c.name, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Spacer(Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(c.value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    c.change,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (c.hasPrice) trendColor(c.up) else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Spacer(Modifier.weight(1f))
+                // No intraday series yet: leave the slot empty instead of drawing a flat line.
+                if (c.spark.size >= 2) {
+                    Sparkline(c.spark, c.up, Modifier.padding(start = 8.dp).size(52.dp, 24.dp))
+                } else {
+                    Spacer(Modifier.padding(start = 8.dp).size(52.dp, 24.dp))
                 }
+            }
+            if (c.holidayHint) {
+                Text(
+                    stringResource(R.string.holiday_calendar_missing),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalPalette.current.text3,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }
@@ -402,7 +445,7 @@ fun SuggestionChips(onAdd: (SearchResult) -> Unit, exclude: (String) -> Boolean 
         SUGGESTIONS.filterNot { exclude(it.symbol) }.forEach { s ->
             AssistChip(
                 onClick = { onAdd(s) },
-                label = { Text(if (s.symbol.startsWith("^")) s.name else s.symbol.removeSuffix("-USD")) },
+                label = { Text(if (Indices.isCatalogIndex(s.symbol)) s.name else s.symbol.removeSuffix("-USD")) },
                 leadingIcon = { AppIcon(R.drawable.ic_add, null, Modifier.size(16.dp), tint = LocalContentColor.current) },
             )
         }

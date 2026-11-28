@@ -87,7 +87,7 @@ data class WidgetConfig(
     val presetId: String? = null,
 ) {
     companion object {
-        const val CURRENT_VERSION = 1
+        const val CURRENT_VERSION = 2
 
         /** A config for a freshly placed widget, laid out exactly like the current release. */
         fun create(appWidgetId: Int, kind: WidgetKind, source: WidgetSource = defaultSource(kind)): WidgetConfig {
@@ -109,83 +109,6 @@ data class WidgetConfig(
             else -> WidgetSource.Symbols(emptyList())
         }
     }
-}
-
-/** A built-in layout template: the fields and appearance a widget starts from. */
-data class WidgetPreset(
-    val id: String,
-    val kind: WidgetKind,
-    val fields: Set<WidgetField>,
-    val appearance: WidgetAppearance,
-)
-
-/**
- * The preset templates, one per widget kind, replicating the 1.1.2 look: the list row and the
- * chart widget show a timestamp and an intraday sparkline, the strip and portfolio widgets
- * don't, and the single/two-stock blocks keep their chart next to "open · previous close".
- * Legacy configs have no preset ([WidgetConfig.presetId] stays null).
- */
-object WidgetPresets {
-
-    private val byKind: Map<WidgetKind, WidgetPreset> = listOf(
-        WidgetPreset(
-            id = "list.default",
-            kind = WidgetKind.LIST,
-            fields = setOf(
-                WidgetField.PRICE, WidgetField.CHANGE_PCT, WidgetField.OPEN, WidgetField.PREV_CLOSE,
-                WidgetField.CHART, WidgetField.TIMESTAMP,
-            ),
-            appearance = WidgetAppearance(showChart = true),
-        ),
-        WidgetPreset(
-            id = "single.default",
-            kind = WidgetKind.SINGLE,
-            fields = setOf(
-                WidgetField.PRICE, WidgetField.CHANGE_PCT, WidgetField.OPEN, WidgetField.PREV_CLOSE,
-                WidgetField.CHART,
-            ),
-            appearance = WidgetAppearance(showChart = true),
-        ),
-        WidgetPreset(
-            id = "two.default",
-            kind = WidgetKind.TWO,
-            fields = setOf(
-                WidgetField.PRICE, WidgetField.CHANGE_PCT, WidgetField.OPEN, WidgetField.PREV_CLOSE,
-                WidgetField.CHART,
-            ),
-            appearance = WidgetAppearance(showChart = true),
-        ),
-        WidgetPreset(
-            id = "strip.default",
-            kind = WidgetKind.STRIP,
-            fields = setOf(WidgetField.PRICE, WidgetField.CHANGE_PCT),
-            appearance = WidgetAppearance(showChart = false),
-        ),
-        WidgetPreset(
-            id = "portfolio.default",
-            kind = WidgetKind.PORTFOLIO,
-            fields = setOf(
-                WidgetField.PRICE, WidgetField.CHANGE_ABS, WidgetField.CHANGE_PCT,
-                WidgetField.GAIN_ABS, WidgetField.GAIN_PCT, WidgetField.CHART,
-            ),
-            appearance = WidgetAppearance(showChart = true),
-        ),
-        WidgetPreset(
-            id = "chart.default",
-            kind = WidgetKind.CHART,
-            fields = setOf(
-                WidgetField.PRICE, WidgetField.CHANGE_PCT, WidgetField.OPEN, WidgetField.PREV_CLOSE,
-                WidgetField.CHART, WidgetField.TIMESTAMP,
-            ),
-            appearance = WidgetAppearance(showChart = true),
-        ),
-    ).associateBy { it.kind }
-
-    val ALL: List<WidgetPreset> get() = byKind.values.toList()
-
-    fun forKind(kind: WidgetKind): WidgetPreset? = byKind[kind]
-
-    fun byId(id: String?): WidgetPreset? = id?.let { wanted -> byKind.values.firstOrNull { it.id == wanted } }
 }
 
 /**
@@ -210,35 +133,6 @@ fun upgradeLegacyWidgetConfig(config: WidgetConfig, kind: WidgetKind): WidgetCon
         appearance = preset.appearance.copy(theme = config.appearance.theme),
         presetId = preset.id,
     )
-}
-
-/**
- * The config to store when the setup screen saves [appWidgetId]: an existing config follows
- * the new picks and theme, and a widget placed before configs existed (or restored from a
- * backup) gets one created from [kind]. Null only when there is neither a config nor a kind.
- */
-internal fun widgetConfigForSetup(
-    current: WidgetConfig?,
-    appWidgetId: Int,
-    kind: WidgetKind?,
-    symbols: List<String>,
-    theme: WidgetTheme?,
-): WidgetConfig? {
-    if (current != null) {
-        val base = if (kind == null) current else upgradeLegacyWidgetConfig(current, kind)
-        return base.copy(
-            source = if (base.source is WidgetSource.Symbols) WidgetSource.Symbols(symbols) else base.source,
-            appearance = if (theme == null) base.appearance else base.appearance.copy(theme = theme),
-        )
-    }
-    if (kind == null) return null
-    val source = if (kind == WidgetKind.LIST || kind == WidgetKind.PORTFOLIO) {
-        WidgetConfig.defaultSource(kind)
-    } else {
-        WidgetSource.Symbols(symbols)
-    }
-    val created = WidgetConfig.create(appWidgetId, kind, source)
-    return if (theme == null) created else created.copy(appearance = created.appearance.copy(theme = theme))
 }
 
 /**

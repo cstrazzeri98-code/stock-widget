@@ -4,326 +4,223 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Build
 import android.text.format.DateUtils
 import android.view.View
 import android.widget.RemoteViews
 import io.github.sebytzr16.stockwidget.MainActivity
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Fmt
-import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.Portfolio
-import io.github.sebytzr16.stockwidget.core.Quote
-import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
-import io.github.sebytzr16.stockwidget.core.WidgetTheme
-import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+import io.github.sebytzr16.stockwidget.core.widget.WidgetField
+import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
+import io.github.sebytzr16.stockwidget.core.widget.widgetConfigFor
+import io.github.sebytzr16.stockwidget.core.widget.widgetRenderModel
 import io.github.sebytzr16.stockwidget.repository
 
-/** Text and trend colors for a widget whose theme is forced light or dark. */
-class WidgetColors(val text: Int, val text2: Int, val divider: Int, val up: Int, val down: Int)
-
-/**
- * Builds each widget's RemoteViews from the cached data. By default layout colors come from
- * resources with night variants, so widgets follow the system theme; trend colors use a light
- * and a dark value on Android 12+ and a mid tone readable on both before that. A widget given
- * its own theme gets explicit [WidgetColors] instead.
- */
+/** Builds launcher views and in-app previews from the same cached-data rendering path. */
 object WidgetRenderer {
-
-    private const val LIGHT_UP = 0xFF12783A.toInt()
-    private const val LIGHT_DOWN = 0xFFC42B2F.toInt()
-    private const val DARK_UP = 0xFF45C97A.toInt()
-    private const val DARK_DOWN = 0xFFF2706F.toInt()
-
-    private val LIGHT = WidgetColors(0xFF141615.toInt(), 0xFF575C5A.toInt(), 0x14000000, LIGHT_UP, LIGHT_DOWN)
-    private val DARK = WidgetColors(0xFFECEEED.toInt(), 0xFFA6ACA9.toInt(), 0x1FFFFFFF, DARK_UP, DARK_DOWN)
-
-    private val PRIMARY_TEXT = intArrayOf(R.id.symbol, R.id.name, R.id.price, R.id.value, R.id.list_title)
-    private val SECONDARY_TEXT = intArrayOf(
-        R.id.info, R.id.updated, R.id.label, R.id.list_updated, R.id.empty, R.id.today_label, R.id.total_label,
-    )
-
-    /** Largest chart bitmap side in pixels, well inside the RemoteViews memory budget. */
-    private const val MAX_BITMAP_SIDE = 1200
-
     fun render(context: Context, manager: AppWidgetManager, kind: WidgetKind, id: Int) {
         val repo = context.repository
-        val u = repo.user.value
-        val m = repo.market.value
-        val theme = u.widgetThemes[id] ?: WidgetTheme.SYSTEM
-        val c = colorsFor(theme)
-        val views = when (kind) {
-            WidgetKind.LIST -> list(context, id, u, m)
-            WidgetKind.SINGLE, WidgetKind.TWO -> blocks(context, manager, kind, id, u, m, c)
-            WidgetKind.STRIP -> strip(context, kind, id, u, m, c)
-            WidgetKind.PORTFOLIO -> portfolio(context, manager, id, u, m, c)
-            WidgetKind.CHART -> chart(context, manager, kind, id, u, m, c)
+        val user = repo.user.value
+        val options = manager.getAppWidgetOptions(id)
+        val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 250
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: when (kind) {
+            WidgetKind.SINGLE, WidgetKind.STRIP -> 64
+            WidgetKind.LIST -> 180
+            else -> 110
         }
-        paint(views, c)
-        views.setInt(android.R.id.background, "setBackgroundResource", background(u.settings, theme))
-        manager.updateAppWidget(id, views)
+        val config = user.widgetConfigFor(id, kind.configKind)
+        manager.updateAppWidget(id, build(context, kind, config, user, repo.market.value, width, height))
         if (kind == WidgetKind.LIST) {
             @Suppress("DEPRECATION")
             manager.notifyAppWidgetViewDataChanged(id, R.id.list)
         }
     }
 
-    // ---- Widgets ----------------------------------------------------------------------
+    internal fun model(config: WidgetConfig, user: UserData, market: MarketData) = widgetRenderModel(config, user, market)
 
-    private fun list(context: Context, id: Int, u: UserData, m: MarketData): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_list)
-        val adapter = Intent(context, ListWidgetService::class.java)
-            .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
-            .setData(Uri.parse("stockwidget://list/$id"))
-        @Suppress("DEPRECATION")
-        views.setRemoteAdapter(R.id.list, adapter)
-        views.setEmptyView(R.id.list, R.id.empty)
-        views.setTextViewText(R.id.empty, context.getString(if (u.items.isEmpty()) R.string.widget_list_empty else R.string.widget_loading))
-        views.setTextViewText(R.id.list_updated, updated(context, m))
-        views.setPendingIntentTemplate(
-            R.id.list,
-            PendingIntent.getActivity(
-                context, 0, MainActivity.openTemplateIntent(context),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
-            ),
-        )
-        views.setOnClickPendingIntent(R.id.list_title, openApp(context))
-        views.setOnClickPendingIntent(R.id.list_refresh, refresh(context, WidgetKind.LIST))
-        return views
-    }
-
-    /** Single and two-stock widgets: one block per stock, stacked. */
-    private fun blocks(context: Context, manager: AppWidgetManager, kind: WidgetKind, id: Int, u: UserData, m: MarketData, c: WidgetColors?): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_blocks)
-        val symbols = u.widgets[id].orEmpty().take(kind.picks)
-        views.removeAllViews(R.id.content)
-        if (symbols.isEmpty()) return unconfigured(context, views, kind, id)
-        // The chart gets 0.9 of every 1.9 of the width left beside the text; it's 24dp shorter than the block.
-        val (w, h) = sizeDp(manager, id, 250, 60 * symbols.size)
-        val chartW = ((w - 38) * 0.9f / 1.9f).toInt()
-        val chartH = (h - 28 - 13 * (symbols.size - 1)) / symbols.size - 24
-        symbols.forEachIndexed { i, symbol ->
-            if (i > 0) views.addView(R.id.content, RemoteViews(context.packageName, R.layout.widget_divider).also { paint(it, c) })
-            val block = RemoteViews(context.packageName, R.layout.widget_block)
-            fillBlock(context, block, symbol, m.quotes[symbol], u.items.firstOrNull { it.symbol == symbol }?.name, c, chartW, chartH)
-            block.setOnClickPendingIntent(R.id.block, openSymbol(context, symbol))
-            views.addView(R.id.content, block)
-        }
-        return views
-    }
-
-    private fun strip(context: Context, kind: WidgetKind, id: Int, u: UserData, m: MarketData, c: WidgetColors?): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_strip)
-        val symbols = u.widgets[id].orEmpty().take(kind.picks)
-        views.removeAllViews(R.id.content)
-        if (symbols.isEmpty()) return unconfigured(context, views, kind, id)
-        symbols.forEachIndexed { i, symbol ->
-            if (i > 0) views.addView(R.id.content, RemoteViews(context.packageName, R.layout.widget_divider_vertical).also { paint(it, c) })
-            val cell = RemoteViews(context.packageName, R.layout.widget_strip_cell)
-            paint(cell, c)
-            val q = m.quotes[symbol]?.takeIf { it.hasPrice }
-            cell.setTextViewText(R.id.symbol, label(symbol))
-            if (q != null) {
-                cell.setTextViewText(R.id.price, Fmt.price(q.price, q.currency, q.priceHint))
-                cell.setTextViewText(R.id.change, Fmt.percent(q.changePercent))
-                trend(cell, R.id.change, q.isUp, c)
-                cell.setContentDescription(R.id.cell, describe(q))
-            } else {
-                cell.setTextViewText(R.id.price, Fmt.UNAVAILABLE)
-                cell.setTextViewText(R.id.change, Fmt.UNAVAILABLE)
-            }
-            cell.setOnClickPendingIntent(R.id.cell, openSymbol(context, symbol))
-            views.addView(R.id.content, cell)
-        }
-        return views
-    }
-
-    private fun portfolio(context: Context, manager: AppWidgetManager, id: Int, u: UserData, m: MarketData, c: WidgetColors?): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_portfolio)
-        views.setOnClickPendingIntent(android.R.id.background, openApp(context))
-        val s = Portfolio.summarize(u.holdings, m.quotes, m.fx, u.settings.homeCurrency)
-        if (s == null) {
-            views.setViewVisibility(R.id.content, View.GONE)
-            views.setViewVisibility(R.id.empty, View.VISIBLE)
-            views.setTextViewText(R.id.empty, context.getString(if (u.holdings.isEmpty()) R.string.widget_portfolio_empty else R.string.widget_loading))
-            return views
-        }
-        views.setViewVisibility(R.id.content, View.VISIBLE)
-        views.setViewVisibility(R.id.empty, View.GONE)
-        val label = context.getString(R.string.widget_portfolio_label, s.currency)
-        views.setTextViewText(R.id.label, if (s.complete) label else label + " · " + context.getString(R.string.widget_partial))
-        views.setTextViewText(R.id.value, Fmt.money(s.value, s.currency))
-        views.setTextViewText(R.id.day, Fmt.amountAndPercent(Fmt.money(s.dayChange, s.currency, signed = true), s.dayChangePercent))
-        val dayUp = s.dayChange?.let { it >= 0.0 } ?: true
-        trend(views, R.id.day, dayUp, c)
-        views.setTextViewText(R.id.total, Fmt.money(s.gain, s.currency, signed = true) + " (" + Fmt.percent(s.gainPercent) + ")")
-        trend(views, R.id.total, s.gain >= 0.0, c)
-        val (w, h) = sizeDp(manager, id, 250, 110)
-        if (s.series.size >= 2) {
-            views.setImageViewBitmap(R.id.chart, chartBitmap(context, s.series, s.dayChange?.let { s.value - it }, dayUp, w - 32, (h - 108).coerceAtLeast(32), 2f))
-            views.setViewVisibility(R.id.chart, View.VISIBLE)
-        } else {
-            views.setViewVisibility(R.id.chart, View.INVISIBLE)
-        }
-        return views
-    }
-
-    private fun chart(context: Context, manager: AppWidgetManager, kind: WidgetKind, id: Int, u: UserData, m: MarketData, c: WidgetColors?): RemoteViews {
-        val views = RemoteViews(context.packageName, R.layout.widget_chart)
-        val symbol = u.widgets[id]?.firstOrNull() ?: return unconfigured(context, views, kind, id)
-        views.setViewVisibility(R.id.content, View.VISIBLE)
-        views.setViewVisibility(R.id.empty, View.GONE)
-        views.setOnClickPendingIntent(android.R.id.background, openSymbol(context, symbol))
-        val q = m.quotes[symbol]?.takeIf { it.hasPrice }
-        views.setTextViewText(R.id.symbol, label(symbol))
-        views.setTextViewText(R.id.name, q?.name ?: u.items.firstOrNull { it.symbol == symbol }?.name.orEmpty())
-        if (q == null) {
-            views.setTextViewText(R.id.price, Fmt.UNAVAILABLE)
-            views.setTextViewText(R.id.change, Fmt.UNAVAILABLE)
-            views.setTextViewText(R.id.info, context.getString(R.string.widget_loading))
-            views.setViewVisibility(R.id.chart, View.INVISIBLE)
-            return views
-        }
-        views.setTextViewText(R.id.price, Fmt.price(q.price, q.currency, q.priceHint))
-        views.setTextViewText(R.id.change, Fmt.quoteChange(q))
-        trend(views, R.id.change, q.isUp, c)
-        views.setTextViewText(R.id.info, openPrevClose(context, q))
-        views.setTextViewText(R.id.updated, updated(context, m))
-        val (w, h) = sizeDp(manager, id, 250, 110)
-        views.setImageViewBitmap(R.id.chart, chartBitmap(context, q.intraday.map { it.price }, null, q.isUp, w - 32, (h - 96).coerceAtLeast(32), 2.25f))
-        views.setViewVisibility(R.id.chart, View.VISIBLE)
-        views.setContentDescription(android.R.id.background, describe(q))
-        return views
-    }
-
-    // ---- Shared pieces ----------------------------------------------------------------
-
-    /**
-     * Symbol and change, price, "O · P" (open and previous close) and an intraday chart that
-     * fills the rest of the block; [chartWidthDp] and [chartHeightDp] size its bitmap.
-     */
-    fun fillBlock(
+    fun build(
         context: Context,
-        views: RemoteViews,
-        symbol: String,
-        quote: Quote?,
-        fallbackName: String?,
-        c: WidgetColors?,
-        chartWidthDp: Int,
-        chartHeightDp: Int,
-    ) {
-        paint(views, c)
-        val q = quote?.takeIf { it.hasPrice }
-        views.setTextViewText(R.id.symbol, label(symbol))
-        if (q == null) {
-            views.setTextViewText(R.id.change, Fmt.UNAVAILABLE)
-            views.setTextViewText(R.id.price, Fmt.UNAVAILABLE)
-            views.setTextViewText(R.id.info, fallbackName ?: context.getString(R.string.widget_loading))
-            views.setViewVisibility(R.id.chart, View.INVISIBLE)
-            return
-        }
-        views.setTextViewText(R.id.change, Fmt.percent(q.changePercent))
-        trend(views, R.id.change, q.isUp, c)
-        views.setTextViewText(R.id.price, Fmt.price(q.price, q.currency, q.priceHint))
-        views.setTextViewText(R.id.info, openPrevClose(context, q))
-        val w = chartWidthDp.coerceAtLeast(48)
-        val h = chartHeightDp.coerceAtLeast(28)
-        views.setImageViewBitmap(R.id.chart, chartBitmap(context, q.intraday.map { it.price }, null, q.isUp, w, h, 2f))
-        views.setViewVisibility(R.id.chart, View.VISIBLE)
-        views.setContentDescription(R.id.block, describe(q))
-    }
-
-    private fun unconfigured(context: Context, views: RemoteViews, kind: WidgetKind, id: Int): RemoteViews {
-        views.setViewVisibility(R.id.content, View.GONE)
-        views.setViewVisibility(R.id.empty, View.VISIBLE)
-        views.setTextViewText(R.id.empty, context.getString(if (kind.picks == 1) R.string.widget_pick_one else R.string.widget_pick_many))
-        views.setOnClickPendingIntent(android.R.id.background, setup(context, id))
-        return views
-    }
-
-    /** Indices by their short name ("S&P 500"), everything else by its ticker. */
-    private fun label(symbol: String): String = Indices.short(symbol) ?: displaySymbol(symbol)
-
-    private fun openPrevClose(context: Context, q: Quote): String = context.getString(
-        R.string.widget_open_prev_close,
-        Fmt.price(q.open, q.currency, q.priceHint),
-        Fmt.price(q.previousClose, q.currency, q.priceHint),
-    )
-
-    private fun describe(q: Quote): String =
-        q.displaySymbol + ", " + Fmt.price(q.price, q.currency, q.priceHint) + ", " + Fmt.percent(q.changePercent)
-
-    private fun updated(context: Context, m: MarketData): String {
-        if (m.lastSuccess <= 0L) return ""
-        val flags = if (DateUtils.isToday(m.lastSuccess)) DateUtils.FORMAT_SHOW_TIME
-        else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR
-        return DateUtils.formatDateTime(context, m.lastSuccess, flags)
-    }
-
-    fun colorsFor(theme: WidgetTheme): WidgetColors? = when (theme) {
-        WidgetTheme.SYSTEM -> null
-        WidgetTheme.LIGHT -> LIGHT
-        WidgetTheme.DARK, WidgetTheme.BLACK -> DARK
-    }
-
-    /** Recolors a forced-theme widget's text, dividers and icons; views a layout lacks are skipped. */
-    fun paint(views: RemoteViews, c: WidgetColors?) {
-        if (c == null) return
-        PRIMARY_TEXT.forEach { views.setTextColor(it, c.text) }
-        SECONDARY_TEXT.forEach { views.setTextColor(it, c.text2) }
-        views.setInt(R.id.divider, "setBackgroundColor", c.divider)
-        views.setInt(R.id.list_refresh, "setColorFilter", c.text2)
-    }
-
-    private fun background(settings: Settings, theme: WidgetTheme): Int = when {
-        theme == WidgetTheme.LIGHT -> R.drawable.widget_bg_light
-        theme == WidgetTheme.DARK -> R.drawable.widget_bg_dark
-        theme == WidgetTheme.BLACK -> R.drawable.widget_bg_black_forced
-        settings.pureBlack -> R.drawable.widget_bg_black
-        settings.dynamicColor && Build.VERSION.SDK_INT >= 31 -> R.drawable.widget_bg_dynamic
-        else -> R.drawable.widget_bg
-    }
-
-    private fun trend(views: RemoteViews, id: Int, up: Boolean, c: WidgetColors?) {
-        if (c != null) {
-            views.setTextColor(id, if (up) c.up else c.down)
-        } else if (Build.VERSION.SDK_INT >= 31) {
-            views.setColorInt(id, "setTextColor", if (up) LIGHT_UP else LIGHT_DOWN, if (up) DARK_UP else DARK_DOWN)
-        } else {
-            views.setTextColor(id, if (up) ChartBitmap.UP else ChartBitmap.DOWN)
-        }
-    }
-
-    private fun chartBitmap(
-        context: Context,
-        prices: List<Double>,
-        baseline: Double?,
-        up: Boolean,
+        kind: WidgetKind,
+        config: WidgetConfig,
+        user: UserData,
+        market: MarketData,
         widthDp: Int,
         heightDp: Int,
-        strokeDp: Float,
-    ): Bitmap {
-        val density = context.resources.displayMetrics.density
-        return ChartBitmap.render(
-            prices = prices,
-            baseline = baseline,
-            color = if (up) ChartBitmap.UP else ChartBitmap.DOWN,
-            width = (widthDp * density).toInt().coerceIn(2, MAX_BITMAP_SIDE),
-            height = (heightDp * density).toInt().coerceIn(2, MAX_BITMAP_SIDE),
-            stroke = strokeDp * density,
-        )
+        preview: Boolean = false,
+    ): RemoteViews = Build(context, kind, config, user, market, widthDp, heightDp, preview).views()
+
+    private class Build(
+        val context: Context,
+        val kind: WidgetKind,
+        val config: WidgetConfig,
+        val user: UserData,
+        val market: MarketData,
+        val width: Int,
+        val height: Int,
+        val preview: Boolean,
+    ) {
+        val model = model(config, user, market)
+        val style = WidgetStyle(context, model.appearance, user.settings)
+        val fields = model.fields
+        val id = config.appWidgetId
+
+        fun views(): RemoteViews {
+            val views = when {
+                kind == WidgetKind.LIST -> list()
+                model.portfolioSummary -> portfolio()
+                kind == WidgetKind.STRIP -> strip()
+                kind == WidgetKind.CHART -> chart()
+                else -> blocks()
+            }
+            style.background(views, width, height, kind)
+            return views
+        }
+
+        fun list(): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_list)
+            style.text(views, R.id.list_title, 16f)
+            info(views, style, R.id.list_updated, if (WidgetField.TIMESTAMP in fields) updated(context, market.lastSuccess) else "")
+            style.text(views, R.id.empty, 13f, secondary = true)
+            style.refreshIcon(views)
+            val empty = if (model.moversUnavailable) R.string.widget_movers_pending else R.string.widget_list_empty
+            views.setTextViewText(R.id.empty, context.getString(empty))
+            views.setViewVisibility(R.id.list, if (preview || model.moversUnavailable) View.GONE else View.VISIBLE)
+            views.setViewVisibility(R.id.empty, if (model.rows.isEmpty()) View.VISIBLE else View.GONE)
+            if (preview) {
+                views.setViewVisibility(R.id.preview_rows, if (model.rows.isEmpty()) View.GONE else View.VISIBLE)
+                model.rows.take(2).forEachIndexed { index, row ->
+                    if (index > 0) views.addView(R.id.preview_rows, divider(context, style))
+                    views.addView(R.id.preview_rows, listRow(context, row, model, style, width))
+                }
+            } else {
+                val adapter = Intent(context, ListWidgetService::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .setData(Uri.parse("stockwidget://list/$id"))
+                @Suppress("DEPRECATION")
+                views.setRemoteAdapter(R.id.list, adapter)
+                views.setEmptyView(R.id.list, R.id.empty)
+                views.setPendingIntentTemplate(
+                    R.id.list,
+                    PendingIntent.getActivity(context, 0, MainActivity.openTemplateIntent(context),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE),
+                )
+                views.setOnClickPendingIntent(R.id.list_title, if (model.moversUnavailable) setup(context, id) else openApp(context))
+                views.setOnClickPendingIntent(R.id.list_refresh, refresh(context, kind))
+            }
+            return views
+        }
+
+        fun blocks(): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_blocks)
+            views.removeAllViews(R.id.content)
+            if (model.rows.isEmpty()) return empty(views)
+            showContent(views)
+            if (!preview) views.setOnClickPendingIntent(android.R.id.background, null)
+            val chartWidth = ((width - 38) * 0.9f / 1.9f).toInt()
+            val chartHeight = (height - 28 - 13 * (model.rows.size - 1)) / model.rows.size - 24
+            model.rows.forEachIndexed { index, row ->
+                if (index > 0) views.addView(R.id.content, divider(context, style))
+                val block = RemoteViews(context.packageName, R.layout.widget_block)
+                fillBlock(context, block, row, model, style, chartWidth, chartHeight,
+                    if (WidgetField.TIMESTAMP in fields) updated(context, market.lastSuccess) else "",
+                    narrow = width < 150)
+                if (!preview) block.setOnClickPendingIntent(R.id.block, openSymbol(context, row.symbol))
+                views.addView(R.id.content, block)
+            }
+            return views
+        }
+
+        fun strip(): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_strip)
+            views.removeAllViews(R.id.content)
+            if (model.rows.isEmpty()) return empty(views)
+            showContent(views)
+            if (!preview) views.setOnClickPendingIntent(android.R.id.background, null)
+            model.rows.forEachIndexed { index, row ->
+                if (index > 0) views.addView(R.id.content, divider(context, style, vertical = true))
+                val cell = RemoteViews(context.packageName, R.layout.widget_strip_cell)
+                quoteHeader(cell, row, fields, style, 12f, 15f, autoSizePrice = true, secondarySymbol = true)
+                if (style.compact) style.padding(cell, R.id.cell, 4, 0, 2, 0)
+                if (!preview) cell.setOnClickPendingIntent(R.id.cell, openSymbol(context, row.symbol))
+                views.addView(R.id.content, cell)
+            }
+            return views
+        }
+
+        fun chart(): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_chart)
+            val row = model.rows.firstOrNull() ?: return empty(views)
+            showContent(views)
+            val quote = row.quote
+            quoteHeader(views, row, fields, style, 15f, 17f)
+            info(views, style, R.id.name, quote?.name ?: row.name.orEmpty())
+            info(views, style, R.id.info, openPrevious(context, row, fields))
+            info(views, style, R.id.extra_info, extraDetails(context, row, fields))
+            info(views, style, R.id.updated, if (WidgetField.TIMESTAMP in fields) updated(context, market.lastSuccess) else "")
+            drawChart(context, views, model.showChart, quote?.intraday?.map { it.price }.orEmpty(),
+                quote?.isUp ?: true, width - 32, (height - 96).coerceAtLeast(32), 2.25f)
+            if (!preview) views.setOnClickPendingIntent(android.R.id.background, openSymbol(context, row.symbol))
+            return views
+        }
+
+        fun portfolio(): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_portfolio)
+            if (!preview) views.setOnClickPendingIntent(android.R.id.background, openApp(context))
+            val summary = Portfolio.summarize(user.holdings, market.quotes, market.fx, user.settings.homeCurrency)
+            if (summary == null) {
+                val message = if (user.holdings.isEmpty()) R.string.widget_portfolio_empty else R.string.widget_loading
+                return empty(views, message, openSetup = false)
+            }
+            showContent(views)
+            val label = context.getString(R.string.widget_portfolio_label, summary.currency)
+            style.text(views, R.id.label, 12f, secondary = true)
+            views.setTextViewText(R.id.label, if (summary.complete) label else label + " · " + context.getString(R.string.widget_partial))
+            field(views, style, R.id.value, 26f, if (WidgetField.PRICE in fields) Fmt.money(summary.value, summary.currency) else null, autoSize = true)
+            val day = amountAndPercent(fields, WidgetField.CHANGE_ABS, WidgetField.CHANGE_PCT,
+                Fmt.money(summary.dayChange, summary.currency, signed = true), summary.dayChangePercent)
+            val gain = amountAndPercent(fields, WidgetField.GAIN_ABS, WidgetField.GAIN_PCT,
+                Fmt.money(summary.gain, summary.currency, signed = true), summary.gainPercent)
+            val dayUp = summary.dayChange?.let { it >= 0.0 }
+            info(views, style, R.id.today_label, if (day != null) context.getString(R.string.today) else "")
+            info(views, style, R.id.total_label, if (gain != null) context.getString(R.string.total_return) else "")
+            change(views, style, R.id.day, day, dayUp)
+            change(views, style, R.id.total, gain, summary.gain >= 0.0)
+            drawChart(context, views, model.showChart, summary.series, dayUp ?: true, width - 32,
+                (height - 108).coerceAtLeast(32), 2f, summary.dayChange?.let { summary.value - it })
+            return views
+        }
+
+        fun empty(views: RemoteViews, message: Int? = null, openSetup: Boolean = true): RemoteViews {
+            views.setViewVisibility(R.id.content, View.GONE)
+            views.setViewVisibility(R.id.empty, View.VISIBLE)
+            val hint = message ?: when {
+                model.moversUnavailable -> R.string.widget_movers_pending
+                config.source !is WidgetSource.Symbols -> R.string.widget_source_empty
+                kind.picks == 1 -> R.string.widget_pick_one
+                else -> R.string.widget_pick_many
+            }
+            style.text(views, R.id.empty, 13f, secondary = true)
+            views.setTextViewText(R.id.empty, context.getString(hint))
+            if (!preview && openSetup) views.setOnClickPendingIntent(android.R.id.background, setup(context, id))
+            return views
+        }
+
+        private fun showContent(views: RemoteViews) {
+            views.setViewVisibility(R.id.content, View.VISIBLE)
+            views.setViewVisibility(R.id.empty, View.GONE)
+        }
     }
 
-    /** The widget's portrait size in dp, as the launcher reports it. */
-    private fun sizeDp(manager: AppWidgetManager, id: Int, defaultWidth: Int, defaultHeight: Int): Pair<Int, Int> {
-        val options = manager.getAppWidgetOptions(id)
-        val w = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0)
-        val h = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
-        return (if (w > 0) w else defaultWidth) to (if (h > 0) h else defaultHeight)
+    private fun updated(context: Context, timestamp: Long): String {
+        if (timestamp <= 0L) return Fmt.UNAVAILABLE
+        val flags = if (DateUtils.isToday(timestamp)) DateUtils.FORMAT_SHOW_TIME
+        else DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_NO_YEAR
+        return DateUtils.formatDateTime(context, timestamp, flags)
     }
 
     private fun openApp(context: Context): PendingIntent = PendingIntent.getActivity(

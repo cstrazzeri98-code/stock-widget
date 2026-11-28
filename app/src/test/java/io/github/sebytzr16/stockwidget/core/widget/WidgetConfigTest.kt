@@ -136,7 +136,7 @@ class WidgetConfigTest {
         assertEquals(blocks, WidgetConfig.create(4, WidgetKind.SINGLE).fields)
         assertEquals(blocks, WidgetConfig.create(5, WidgetKind.TWO).fields)
         assertEquals(
-            blocks + WidgetField.TIMESTAMP,
+            blocks + setOf(WidgetField.TIMESTAMP, WidgetField.CHANGE_ABS),
             WidgetConfig.create(6, WidgetKind.CHART).fields,
         )
         assertEquals("single.default", WidgetConfig.create(4, WidgetKind.SINGLE).presetId)
@@ -293,7 +293,8 @@ class WidgetConfigTest {
         assertNull(saved.widgetConfigs[57])
 
         // The launcher then places a new single widget 57 and the setup screen saves it.
-        val after = saved.withWidgetSetup(57, WidgetKind.SINGLE, listOf("MSFT"), WidgetTheme.DARK)
+        val created = WidgetConfig.create(57, WidgetKind.SINGLE, WidgetSource.Symbols(listOf("MSFT")))
+        val after = saved.withWidgetConfig(created.copy(appearance = created.appearance.copy(theme = WidgetTheme.DARK)))
         val config = after.widgetConfigs.getValue(57)
         assertEquals(WidgetKind.SINGLE, config.kind)
         assertEquals(WidgetSource.Symbols(listOf("MSFT")), config.source)
@@ -422,13 +423,11 @@ class WidgetConfigTest {
         assertTrue(decoded.widgetConfigs.isEmpty())
         assertEquals(setOf(5), decoded.widgetConfigsRaw.keys)
 
-        // Setup, an explicit config save, and kind resolution all leave it alone.
-        val afterSetup = decoded.withWidgetSetup(5, WidgetKind.SINGLE, listOf("MSFT"), WidgetTheme.DARK)
-        assertEquals(decoded, afterSetup)
-        assertEquals(
-            decoded,
-            decoded.withWidgetConfig(WidgetConfig.create(5, WidgetKind.SINGLE, WidgetSource.Symbols(listOf("MSFT")))),
+        // Setup and kind resolution both leave it alone.
+        val afterSetup = decoded.withWidgetConfig(
+            WidgetConfig.create(5, WidgetKind.SINGLE, WidgetSource.Symbols(listOf("MSFT"))),
         )
+        assertEquals(decoded, afterSetup)
         assertEquals(decoded, decoded.withResolvedWidgetKind(5, WidgetKind.SINGLE))
 
         val written = JSONObject(Codec.encodeUser(afterSetup)).getJSONObject("widgetConfigs").getJSONObject("5")

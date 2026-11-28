@@ -9,6 +9,9 @@ import io.github.sebytzr16.stockwidget.core.FileStore
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.MarketHours
+import io.github.sebytzr16.stockwidget.core.MoverCategory
+import io.github.sebytzr16.stockwidget.core.MoverRegion
+import io.github.sebytzr16.stockwidget.core.MoversSnapshot
 import io.github.sebytzr16.stockwidget.core.NewsItem
 import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.PriceAlert
@@ -18,18 +21,23 @@ import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.StorageNotice
 import io.github.sebytzr16.stockwidget.core.UserData
-import io.github.sebytzr16.stockwidget.core.WatchItem
-import io.github.sebytzr16.stockwidget.core.WidgetTheme
+import io.github.sebytzr16.stockwidget.core.activeWatchlist
+import io.github.sebytzr16.stockwidget.core.isFresh
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingCurrencyMismatch
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.RawLedgerRows
 import io.github.sebytzr16.stockwidget.core.ledger.adjustPosition
 import io.github.sebytzr16.stockwidget.core.ledger.displayHoldings
+import io.github.sebytzr16.stockwidget.core.moversKey
+import io.github.sebytzr16.stockwidget.core.nextWatchlistId
 import io.github.sebytzr16.stockwidget.core.provider.MarketDataProvider
+import io.github.sebytzr16.stockwidget.core.provider.MoversProvider
 import io.github.sebytzr16.stockwidget.core.provider.ProviderError
 import io.github.sebytzr16.stockwidget.core.provider.ProviderResult
+import io.github.sebytzr16.stockwidget.core.provider.YahooMovers
 import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
+import io.github.sebytzr16.stockwidget.core.watchlist
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
 import io.github.sebytzr16.stockwidget.core.widget.WidgetSource
@@ -37,7 +45,12 @@ import io.github.sebytzr16.stockwidget.core.widget.remapWidgetConfigs
 import io.github.sebytzr16.stockwidget.core.widget.removeWidgetConfigs
 import io.github.sebytzr16.stockwidget.core.widget.withResolvedWidgetKind
 import io.github.sebytzr16.stockwidget.core.widget.withWidgetConfig
-import io.github.sebytzr16.stockwidget.core.widget.withWidgetSetup
+import io.github.sebytzr16.stockwidget.core.withActiveWatchlist
+import io.github.sebytzr16.stockwidget.core.withSymbolInWatchlist
+import io.github.sebytzr16.stockwidget.core.withWatchlistCreated
+import io.github.sebytzr16.stockwidget.core.withWatchlistDeleted
+import io.github.sebytzr16.stockwidget.core.withWatchlistOrder
+import io.github.sebytzr16.stockwidget.core.withWatchlistRenamed
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -60,6 +73,7 @@ import java.io.IOException
 import java.util.Currency
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 enum class HoldingSaveResult { SAVED, LEDGER_UNAVAILABLE, LEDGER_READ_ONLY, CURRENCY_MISMATCH, INVALID_VALUES, WRITE_FAILED }
 
@@ -74,6 +88,11 @@ class Repository internal constructor(
     private val scope: CoroutineScope,
     private val platform: RepositoryEffects,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    /** Creates a movers provider per region and category; null when the provider has none. */
+    private val moversFactory: ((MoverRegion, MoverCategory) -> MoversProvider<MoversSnapshot>)? =
+        (provider as? YahooProvider)?.let { yahoo ->
+            { region: MoverRegion, category: MoverCategory -> YahooMovers(yahoo.client, region, category) }
+        },
 ) {
 
     constructor(context: Context, provider: MarketDataProvider = YahooProvider()) : this(
@@ -84,6 +103,7 @@ class Repository internal constructor(
     )
     private val saveLock = Any()
     private val refreshMutex = Mutex()
+    private val moversMutex = Mutex()
     private val widgetMutex = Mutex()
 
     private val _market = MutableStateFlow(store.loadMarket())
@@ -96,6 +116,9 @@ class Repository internal constructor(
             ?: userLoad.user.holdings.takeIf { ledgerLoad.ledger != null || ledgerLoad.canUseLegacyHoldings }.orEmpty(),
     ))
     private val _refreshing = MutableStateFlow(false)
+
+    /** Full refreshes currently waiting or running; the pulled spinner stays until the last one ends. */
+    private val refreshingCount = AtomicInteger(0)
     private val _storageNotices = MutableStateFlow(listOfNotNull(userLoad.notice) + ledgerLoad.notices)
 
     val user: StateFlow<UserData> = _user.asStateFlow()
@@ -106,6 +129,9 @@ class Repository internal constructor(
 
     private val rangeCache = ConcurrentHashMap<String, Pair<Long, RangeSeries>>()
     private val newsCache = ConcurrentHashMap<String, Pair<Long, List<NewsItem>>>()
+
+    /** Last time a movers fetch was started; throttles foreground retries while offline. */
+    private var moversAttemptAt = 0L
 
     init {
         if (settings.homeCurrency.isBlank()) {
@@ -119,19 +145,32 @@ class Repository internal constructor(
 
     fun isTracked(symbol: String): Boolean = _user.value.items.any { it.symbol == symbol }
 
-    fun add(symbol: String, name: String) {
-        if (isTracked(symbol)) return
-        update(EFFECT_WIDGETS) { it.copy(items = it.items + WatchItem(symbol, name)) }
+    /** Adds a stock to the active list; false when it is already there. */
+    fun add(symbol: String, name: String): Boolean =
+        addToWatchlist(symbol, name, _user.value.activeWatchlist().id)
+
+    /** Adds a stock to one list, creating its watch item only when it is new. */
+    fun addToWatchlist(symbol: String, name: String, listId: String): Boolean {
+        val list = _user.value.watchlist(listId) ?: return false
+        if (symbol in list.symbols) return false
+        update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { it.withSymbolInWatchlist(listId, symbol, name) }
         scope.launch { refresh(force = true, only = setOf(symbol)) }
+        return true
     }
 
-    fun remove(symbol: String): RemovedStock? {
-        if (!isTracked(symbol)) return null
+    /** Removes a stock from the active list; see [removeFromWatchlist]. */
+    fun remove(symbol: String): RemovedStock? = removeFromWatchlist(symbol, _user.value.activeWatchlist().id)
+
+    /**
+     * Removes a stock from one list. The watch item (and its note) goes away only when no list
+     * holds the symbol any more; holdings, the ledger and alerts always stay.
+     */
+    fun removeFromWatchlist(symbol: String, listId: String): RemovedStock? {
         var removed: RemovedStock? = null
         update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { current ->
-            val removal = current.removeWatchItem(symbol)
-            removed = removal?.second
-            removal?.first ?: current
+            val result = current.removeWatchItem(symbol, listId)
+            removed = result?.second
+            result?.first ?: current
         }
         return removed
     }
@@ -145,12 +184,29 @@ class Repository internal constructor(
         cur.copy(items = items.filter { it.pinned } + items.filterNot { it.pinned })
     }
 
-    /** Saves a new manual order; pinned stocks always stay above the others. */
+    /** Saves a new manual order for the active list; pinned stocks always stay above the others. */
     fun reorder(symbols: List<String>) = update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { cur ->
-        val bySymbol = cur.items.associateBy { it.symbol }
-        val ordered = symbols.mapNotNull { bySymbol[it] } + cur.items.filter { it.symbol !in symbols }
-        cur.copy(items = ordered.filter { it.pinned } + ordered.filterNot { it.pinned })
+        val ordered = cur.withWatchlistOrder(cur.activeWatchlist().id, symbols)
+        val bySymbol = ordered.items.associateBy { it.symbol }
+        val items = symbols.mapNotNull { bySymbol[it] } + ordered.items.filter { it.symbol !in symbols }
+        ordered.copy(items = items.filter { it.pinned } + items.filterNot { it.pinned })
     }
+
+    // ---- Named lists --------------------------------------------------------------------
+
+    fun setActiveWatchlist(id: String) = update(EFFECT_NONE) { it.withActiveWatchlist(id) }
+
+    /** Creates an empty list, makes it active and returns its id. */
+    fun createWatchlist(name: String): String {
+        val id = _user.value.nextWatchlistId()
+        update(EFFECT_NONE) { it.withWatchlistCreated(id, name) }
+        return id
+    }
+
+    fun renameWatchlist(id: String, name: String) = update(EFFECT_NONE) { it.withWatchlistRenamed(id, name) }
+
+    /** Deletes a list; the default list and all financial records are left alone. */
+    fun deleteWatchlist(id: String) = update(EFFECT_WIDGETS or EFFECT_SHORTCUTS) { it.withWatchlistDeleted(id) }
 
     @Synchronized
     fun setHolding(symbol: String, holding: HoldingInput?): HoldingSaveResult {
@@ -209,28 +265,26 @@ class Repository internal constructor(
     }
 
     /**
-     * Saves a widget's picks and, when given, its theme. [kind] is the provider the launcher
-     * reports for the id, used to create the config of a widget that was placed before this
-     * build wrote configs (or restored from a backup). An id whose config was written by a
-     * newer app is left untouched.
+     * Saves a full configuration; the legacy symbol/theme maps are kept in sync for downgrades.
      */
-    fun setWidget(widgetId: Int, symbols: List<String>, theme: WidgetTheme? = null, kind: WidgetKind? = null) {
-        if (widgetId in _user.value.widgetConfigsRaw) return
-        update(EFFECT_WIDGETS) { it.withWidgetSetup(widgetId, kind, symbols, theme) }
-        val missing = symbols.filter { it !in _market.value.quotes }.toSet()
-        if (missing.isNotEmpty()) scope.launch { refresh(force = true, only = missing) }
-    }
-
-    /** The versioned configuration of one placed widget, if this app version can read it. */
-    fun getWidgetConfig(id: Int): WidgetConfig? = _user.value.widgetConfigs[id]
-
-    /** Saves a full configuration; the legacy symbol/theme maps are kept in sync for downgrades. */
     fun setWidgetConfig(config: WidgetConfig) {
         if (config.appWidgetId in _user.value.widgetConfigsRaw) return
-        val symbols = (config.source as? WidgetSource.Symbols)?.symbols
         update(EFFECT_WIDGETS) { it.withWidgetConfig(config) }
-        val missing = symbols.orEmpty().filter { it !in _market.value.quotes }.toSet()
-        if (missing.isNotEmpty()) scope.launch { refresh(force = true, only = missing) }
+        when (val source = config.source) {
+            is WidgetSource.Symbols -> {
+                val missing = source.symbols.filter { it !in _market.value.quotes }.toSet()
+                if (missing.isNotEmpty()) scope.launch { refresh(force = true, only = missing) }
+            }
+            is WidgetSource.Movers -> scope.launch {
+                // A freshly placed movers widget may not have its list yet; load it, then the
+                // quotes its rows need, without waiting for the next background refresh.
+                refreshMovers()
+                val missing = moverWidgetSymbols(_user.value, _market.value)
+                    .filter { it !in _market.value.quotes }.toSet()
+                if (missing.isNotEmpty()) refresh(force = true, only = missing)
+            }
+            else -> Unit
+        }
     }
 
     /**
@@ -274,22 +328,61 @@ class Repository internal constructor(
         if (before.homeCurrency != after.homeCurrency || before.indices != after.indices) {
             scope.launch { refresh(force = true) }
         }
+        if (before.moversEnabled != after.moversEnabled ||
+            before.moversRegion != after.moversRegion ||
+            before.moversCategories != after.moversCategories
+        ) {
+            if (after.moversEnabled) scope.launch { refreshMovers() }
+        }
     }
 
     // ---- Network ----------------------------------------------------------------------
 
-    /** Symbols needed for the watchlist, portfolio, enabled alerts, widgets and indices. */
-    fun trackedSymbols(u: UserData = _user.value): Set<String> =
-        (u.items.map { it.symbol } + u.widgets.values.flatten() +
+    /** Symbols needed for the watchlists, portfolio, enabled alerts, widgets and indices. */
+    fun trackedSymbols(u: UserData = _user.value, m: MarketData = _market.value): Set<String> =
+        (u.items.map { it.symbol } + u.watchlists.flatMap { it.symbols } + u.widgets.values.flatten() +
             u.widgetConfigs.values.flatMap { (it.source as? WidgetSource.Symbols)?.symbols.orEmpty() } +
-            u.settings.indices + u.holdings.keys + u.alerts.filter { it.enabled }.map { it.symbol }).toSet()
+            u.settings.indices + u.holdings.keys + u.alerts.filter { it.enabled }.map { it.symbol } +
+            moverWidgetSymbols(u, m)).toSet()
+
+    /** Quotes a placed movers widget needs for the category it shows, once that list is cached. */
+    private fun moverWidgetSymbols(u: UserData, m: MarketData): List<String> =
+        moverWidgetCategories(u).flatMap { category ->
+            m.movers[moversKey(u.settings.moversRegion, category)]?.items?.map { it.symbol }.orEmpty()
+        }
+
+    /** The movers categories placed widgets show, even when the home strip is off. */
+    private fun moverWidgetCategories(u: UserData): List<MoverCategory> =
+        u.widgetConfigs.values.mapNotNull { config ->
+            (config.source as? WidgetSource.Movers)?.let { source ->
+                MoverCategory.of(source.category) ?: MoverCategory.GAINERS
+            }
+        }.distinct()
+
+    /** Symbols of every cached movers list: a tapped mover keeps its quote across full refreshes. */
+    private fun moverQuoteSymbols(m: MarketData): Set<String> =
+        m.movers.values.flatMapTo(mutableSetOf()) { snapshot -> snapshot.items.map { it.symbol } }
 
     /**
      * Fetches fresh quotes. A non-forced refresh is skipped when the last attempt was under a
      * minute ago, which collapses the app, widgets and WorkManager asking at the same time.
      * [only] limits the fetch to a few symbols (e.g. one just added).
      */
-    suspend fun refresh(force: Boolean, only: Set<String>? = null): RefreshResult = refreshMutex.withLock {
+    suspend fun refresh(force: Boolean, only: Set<String>? = null): RefreshResult {
+        // Show the spinner while this call waits for another refresh, not only once it starts.
+        val showProgress = only == null
+        if (showProgress) {
+            refreshingCount.incrementAndGet()
+            _refreshing.value = true
+        }
+        try {
+            return refreshMutex.withLock { fetchQuotes(force, only) }
+        } finally {
+            if (showProgress && refreshingCount.decrementAndGet() == 0) _refreshing.value = false
+        }
+    }
+
+    private suspend fun fetchQuotes(force: Boolean, only: Set<String>?): RefreshResult {
         val now = System.currentTimeMillis()
         val before = _market.value
         if (only == null && !force && now - before.lastAttempt < MIN_REFRESH_GAP) {
@@ -297,64 +390,106 @@ class Repository internal constructor(
         }
         val u = _user.value
         val tracked = trackedSymbols(u)
-        val symbols = if (only == null) tracked else only.intersect(tracked)
+        // A targeted fetch asks for exactly those symbols, even a mover or search result that
+        // no list tracks; only a full refresh is limited to tracked symbols.
+        val symbols = if (only == null) tracked else only
         if (symbols.isEmpty()) return RefreshResult(0, 0)
 
-        _refreshing.value = only == null
-        try {
-            val gate = Semaphore(MAX_PARALLEL)
-            val fetched = coroutineScope {
-                symbols.map { s ->
-                    async {
-                        gate.withPermit {
-                            s to provider.quote(s, u.items.firstOrNull { it.symbol == s }?.name, before.quotes[s])
-                        }
+        val gate = Semaphore(MAX_PARALLEL)
+        val fetched = coroutineScope {
+            symbols.map { s ->
+                async {
+                    gate.withPermit {
+                        s to provider.quote(s, u.items.firstOrNull { it.symbol == s }?.name, before.quotes[s])
                     }
+                }
+            }.awaitAll()
+        }
+        val quotes = before.quotes.toMutableMap()
+        val fresh = LinkedHashMap<String, Quote>()
+        for ((symbol, result) in fetched) {
+            if (result is ProviderResult.Success) {
+                quotes[symbol] = result.value
+                fresh[symbol] = result.value
+            }
+        }
+        val refresh = RefreshResult.from(fetched.map { it.second })
+
+        val fx = before.fx.toMutableMap()
+        val home = u.settings.homeCurrency
+        val pairs = Portfolio.neededCurrencies(u.holdings, quotes, home)
+        if (pairs.isNotEmpty() && fresh.isNotEmpty()) {
+            val rates = coroutineScope {
+                pairs.map { c ->
+                    async { gate.withPermit { c to provider.quote(Portfolio.fxSymbol(c, home)) } }
                 }.awaitAll()
             }
-            val quotes = before.quotes.toMutableMap()
-            val fresh = LinkedHashMap<String, Quote>()
-            for ((symbol, result) in fetched) {
-                if (result is ProviderResult.Success) {
-                    quotes[symbol] = result.value
-                    fresh[symbol] = result.value
+            for ((currency, result) in rates) {
+                if (result is ProviderResult.Success && result.value.hasPrice) {
+                    fx[currency + home] = result.value.price
                 }
             }
-            val refresh = RefreshResult.from(fetched.map { it.second })
+        }
 
-            val fx = before.fx.toMutableMap()
-            val home = u.settings.homeCurrency
-            val pairs = Portfolio.neededCurrencies(u.holdings, quotes, home)
-            if (pairs.isNotEmpty() && fresh.isNotEmpty()) {
-                val rates = coroutineScope {
-                    pairs.map { c ->
-                        async { gate.withPermit { c to provider.quote(Portfolio.fxSymbol(c, home)) } }
-                    }.awaitAll()
-                }
-                for ((currency, result) in rates) {
-                    if (result is ProviderResult.Success && result.value.hasPrice) {
-                        fx[currency + home] = result.value.price
-                    }
-                }
+        val keep = trackedSymbols(_user.value) + moverQuoteSymbols(_market.value) + only.orEmpty()
+        val updated = MarketData(
+            quotes = quotes.filterKeys { it in keep },
+            fx = fx,
+            lastSuccess = if (only == null && fresh.isNotEmpty()) now else before.lastSuccess,
+            lastAttempt = if (only == null) now else before.lastAttempt,
+            lastError = refresh.marketError(before.lastError, targeted = only != null),
+        )
+        // Keep movers that arrived while the quotes were in flight; a refresh never clears them.
+        _market.update { current -> updated.copy(movers = current.movers) }
+        scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
+        if (fresh.isNotEmpty()) {
+            updateWidgets()
+            checkAlerts(fresh)
+        }
+        return refresh
+    }
+
+    /**
+     * Fetches movers lists that are missing or older than the TTL. Only the visible app calls
+     * this (on open and pull-to-refresh); widgets and WorkManager never fetch movers, so the
+     * strip keeps its cost tied to the user looking at it. Failures keep the last snapshot.
+     * A non-forced call is skipped when the last attempt was under a minute ago, like [refresh],
+     * so an offline app coming back to the foreground does not re-issue four failing requests.
+     */
+    suspend fun refreshMovers(force: Boolean = false) {
+        val factory = moversFactory ?: return
+        val u = _user.value
+        val widgetCategories = moverWidgetCategories(u)
+        // A movers widget keeps fetching its category even when the home strip is off.
+        if (!u.settings.moversEnabled && widgetCategories.isEmpty()) return
+        val region = u.settings.moversRegion
+        val categories = (u.settings.moversCategories + widgetCategories).distinct()
+        if (categories.isEmpty()) return
+        // Never hold the quote refresh lock across movers requests: the watchlist refresh and
+        // WorkManager must not queue behind a slow screener call.
+        moversMutex.withLock {
+            val now = System.currentTimeMillis()
+            if (!force && now - moversAttemptAt < MIN_MOVERS_GAP) return
+            val before = _market.value
+            val todo = categories.filter { category ->
+                before.movers[moversKey(region, category)]?.isFresh(now) != true
             }
-
-            val keep = trackedSymbols(_user.value)
-            val updated = MarketData(
-                quotes = quotes.filterKeys { it in keep },
-                fx = fx,
-                lastSuccess = if (only == null && fresh.isNotEmpty()) now else before.lastSuccess,
-                lastAttempt = if (only == null) now else before.lastAttempt,
-                lastError = refresh.marketError(before.lastError, targeted = only != null),
-            )
-            _market.value = updated
+            if (todo.isEmpty()) return
+            moversAttemptAt = now
+            val gate = Semaphore(MAX_MOVERS_PARALLEL)
+            val fetched = coroutineScope {
+                todo.map { category ->
+                    async { category to gate.withPermit { factory(region, category).movers() } }
+                }.awaitAll()
+            }
+            val fresh = fetched.mapNotNull { (category, result) ->
+                (result as? ProviderResult.Success)?.let { moversKey(region, category) to it.value }
+            }.toMap()
+            if (fresh.isEmpty()) return
+            // Merge into the current copy so quotes fetched meanwhile are not rolled back.
+            _market.update { current -> current.copy(movers = current.movers + fresh) }
             scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
-            if (fresh.isNotEmpty()) {
-                updateWidgets()
-                checkAlerts(fresh)
-            }
-            refresh
-        } finally {
-            _refreshing.value = false
+            updateWidgets()
         }
     }
 
@@ -477,7 +612,9 @@ class Repository internal constructor(
         const val EFFECT_WIDGETS = 1
         const val EFFECT_SHORTCUTS = 2
         const val MIN_REFRESH_GAP = 60_000L
+        const val MIN_MOVERS_GAP = 60_000L
         const val MAX_PARALLEL = 6
+        const val MAX_MOVERS_PARALLEL = 2
         const val NEWS_TTL = 15 * 60_000L
     }
 }
