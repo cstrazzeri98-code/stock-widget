@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.0.0
+
+- Named watchlists, an auto-scrolling index strip, and a market movers band on the home screen.
+- Top bar with quick access to the portfolio, the news feed, the heatmap and settings.
+- Portfolio ledger: record buys, sells and dividends as transactions, recurring investment plans with a confirmation inbox, and CSV import and export. Edit or close any position straight from the portfolio screen.
+- Portfolio tools: allocation donut, diversification checks, scenario simulator, income calendar and side-by-side comparison.
+- Encrypted backup and restore of watchlists, the ledger, alerts and widget settings.
+- Detail pages: a clean regular-session chart by default, with an options menu for candlesticks, volume, 20/50/200-day moving averages, comparison, pre- and after-hours prices and full screen. Fundamentals cards cover key stats, company, financials, dividends, analysts, ownership, ETFs and crypto.
+- News feed for the stocks you own and watch, with categories, thumbnails and sources.
+- Market heatmap, and broader price alerts: percentage moves, new 52-week highs and lows, and earnings and dividend reminders.
+- Widget editor with a live preview.
+- Existing data and widgets are kept.
+
 ## 1.1.2
 
 - Index cards on the home screen are green when the index is up and red when it's down, like the stock cards.
