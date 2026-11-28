@@ -188,6 +188,22 @@ class ChartMathTest {
         assertFalse(ChartMath.hasOhlc(emptyList()))
     }
 
+    @Test
+    fun regularOnlyDropsThePreAndPostMarketBars() {
+        val bars = listOf(
+            ChartBar(1_000, null, null, null, 9.0, extended = true),
+            ChartBar(2_000, null, null, null, 10.0),
+            ChartBar(3_000, null, null, null, 11.0),
+            ChartBar(4_000, null, null, null, 11.5, extended = true),
+        )
+        val regular = ChartMath.regularOnly(bars)
+        assertEquals(listOf(2_000L, 3_000L), regular.map { it.time })
+        assertFalse(regular.any { it.extended })
+        // A regular-session series comes back whole, and an empty one stays empty.
+        assertEquals(bars.subList(1, 3), ChartMath.regularOnly(bars.subList(1, 3)))
+        assertEquals(emptyList<ChartBar>(), ChartMath.regularOnly(emptyList()))
+    }
+
     private fun bar(time: Long, open: Double, high: Double, low: Double, close: Double, volume: Long) =
         ChartBar(time, open, high, low, close, volume)
 }

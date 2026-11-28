@@ -32,9 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -130,7 +127,6 @@ fun HomeScreen(
             if (editing) EditHeader(onDone = { editing = false })
             else HomeHeader(
                 ui,
-                onRefresh = vm::refresh,
                 onFeed = onFeed,
                 onSettings = onSettings,
                 onPortfolio = onPortfolio,
@@ -208,14 +204,12 @@ fun HomeScreen(
 @Composable
 private fun HomeHeader(
     ui: HomeUi,
-    onRefresh: () -> Unit,
     onFeed: () -> Unit,
     onSettings: () -> Unit,
     onPortfolio: () -> Unit,
     onHeatmap: () -> Unit,
 ) {
     val dot = marketDotColor(ui.statusPhase)
-    var menu by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -231,32 +225,13 @@ private fun HomeHeader(
             }
         }
         IconButton(onClick = onPortfolio) {
-            AppIcon(R.drawable.ic_chart, stringResource(R.string.portfolio))
+            AppIcon(R.drawable.ic_wallet, stringResource(R.string.portfolio))
         }
-        IconButton(onClick = onRefresh, enabled = !ui.refreshing) {
-            if (ui.refreshing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else AppIcon(R.drawable.ic_refresh, stringResource(R.string.refresh))
+        IconButton(onClick = onFeed) {
+            AppIcon(R.drawable.ic_news, stringResource(R.string.news_feed))
         }
-        Box {
-            IconButton(onClick = { menu = true }) {
-                AppIcon(R.drawable.ic_more, stringResource(R.string.more_options))
-            }
-            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.news_feed)) },
-                    onClick = {
-                        menu = false
-                        onFeed()
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.heatmap_title)) },
-                    onClick = {
-                        menu = false
-                        onHeatmap()
-                    },
-                )
-            }
+        IconButton(onClick = onHeatmap) {
+            AppIcon(R.drawable.ic_heatmap, stringResource(R.string.heatmap_title))
         }
         IconButton(onClick = onSettings) { AppIcon(R.drawable.ic_settings, stringResource(R.string.settings)) }
     }

@@ -129,6 +129,12 @@ object ChartMath {
         bars.any { it.open != null && it.high != null && it.low != null }
 
     /**
+     * The bars of the regular session only: the pre- and post-market ones dropped, so a one-day
+     * chart drawn from these is a plain line of the trading day. Other ranges have none to drop.
+     */
+    fun regularOnly(bars: List<ChartBar>): List<ChartBar> = bars.filter { !it.extended }
+
+    /**
      * At most [max] bars: neighbours merge into one candle that keeps the bucket's highest
      * high, lowest low, summed volume and last close, so a zoomed-out chart still shows its
      * extremes. Returns [bars] unchanged when they already fit.

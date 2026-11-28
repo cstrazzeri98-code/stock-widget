@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,23 +25,31 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,6 +66,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,6 +76,7 @@ import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
@@ -86,6 +99,7 @@ import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.min
 
@@ -101,6 +115,12 @@ private sealed interface HistoryLoad {
     data object Empty : HistoryLoad
     data object Failed : HistoryLoad
     data class Ready(val history: PortfolioHistory) : HistoryLoad
+}
+
+/** What the per-holding bottom sheet shows: the action list or the edit form. */
+private sealed interface HoldingSheetState {
+    data class Actions(val holding: HoldingAnalytics) : HoldingSheetState
+    data class Edit(val holding: HoldingAnalytics) : HoldingSheetState
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -146,6 +166,8 @@ fun PortfolioScreen(
         }
     }
     val background = MaterialTheme.colorScheme.background
+    var holdingSheet by remember { mutableStateOf<HoldingSheetState?>(null) }
+    var deleteTarget by remember { mutableStateOf<HoldingAnalytics?>(null) }
 
     Scaffold(
         containerColor = background,
@@ -224,7 +246,13 @@ fun PortfolioScreen(
                 }
             } else {
                 items(summary.holdings, key = { it.symbol }) { holding ->
-                    HoldingRow(holding, mask, home, onClick = { onOpen(holding.symbol) })
+                    HoldingRow(
+                        holding,
+                        mask,
+                        home,
+                        onClick = { onOpen(holding.symbol) },
+                        onActions = { holdingSheet = HoldingSheetState.Actions(holding) },
+                    )
                 }
             }
             item(key = "activity-title") { CardTitle(stringResource(R.string.portfolio_activity)) }
@@ -241,6 +269,54 @@ fun PortfolioScreen(
                 items(recent) { trade -> ActivityRow(trade, mask) }
             }
         }
+    }
+
+    val sheet = holdingSheet
+    if (sheet != null) {
+        ModalBottomSheet(
+            onDismissRequest = { holdingSheet = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            containerColor = LocalPalette.current.sheet,
+        ) {
+            when (sheet) {
+                is HoldingSheetState.Actions -> HoldingActionsSheet(
+                    holding = sheet.holding,
+                    onEdit = { holdingSheet = HoldingSheetState.Edit(sheet.holding) },
+                    onDelete = {
+                        deleteTarget = sheet.holding
+                        holdingSheet = null
+                    },
+                    onTransactions = {
+                        holdingSheet = null
+                        onTransactions()
+                    },
+                )
+                is HoldingSheetState.Edit -> PortfolioHoldingSheet(
+                    holding = sheet.holding,
+                    onSave = { input ->
+                        vm.setHolding(sheet.holding.symbol, input)
+                        holdingSheet = null
+                    },
+                    onDismiss = { holdingSheet = null },
+                )
+            }
+        }
+    }
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text(stringResource(R.string.delete_position)) },
+            text = { Text(stringResource(R.string.delete_position_message, displaySymbol(target.symbol))) },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.setHolding(target.symbol, null)
+                    deleteTarget = null
+                }) { Text(stringResource(R.string.delete_position), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 
@@ -765,7 +841,13 @@ private fun aligned(values: List<Double?>): List<Double?> {
 private fun moneyOf(value: Double?, home: String): String = Fmt.money(value, home)
 
 @Composable
-private fun HoldingRow(holding: HoldingAnalytics, mask: Boolean, home: String, onClick: () -> Unit) {
+private fun HoldingRow(
+    holding: HoldingAnalytics,
+    mask: Boolean,
+    home: String,
+    onClick: () -> Unit,
+    onActions: () -> Unit,
+) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(18.dp),
@@ -807,6 +889,9 @@ private fun HoldingRow(holding: HoldingAnalytics, mask: Boolean, home: String, o
                         maxLines = 1,
                     )
                 }
+                IconButton(onClick = onActions) {
+                    AppIcon(R.drawable.ic_more_vert, stringResource(R.string.portfolio_position_actions))
+                }
             }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -826,6 +911,110 @@ private fun HoldingRow(holding: HoldingAnalytics, mask: Boolean, home: String, o
                     Text(stringResource(R.string.position_needs_review), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
                 }
             }
+        }
+    }
+}
+
+/** What can be done with one holding: edit its position, close it, or open its transactions. */
+@Composable
+private fun HoldingActionsSheet(
+    holding: HoldingAnalytics,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit,
+    onTransactions: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+        Text(displaySymbol(holding.symbol), style = MaterialTheme.typography.headlineSmall)
+        Text(
+            stringResource(R.string.portfolio_position_actions),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+        )
+        SheetAction(stringResource(R.string.edit_position), onClick = onEdit)
+        SheetAction(stringResource(R.string.delete_position), color = MaterialTheme.colorScheme.error, onClick = onDelete)
+        SheetAction(stringResource(R.string.transactions), onClick = onTransactions)
+    }
+}
+
+@Composable
+private fun SheetAction(label: String, color: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(onClick = onClick),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, color = color)
+    }
+}
+
+/**
+ * Shares and average cost for an existing holding, prefilled and validated like the detail
+ * screen's HoldingSheet without needing a loaded quote.
+ */
+@Composable
+private fun PortfolioHoldingSheet(
+    holding: HoldingAnalytics,
+    onSave: (HoldingInput) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val localeTag = rememberSaveable(holding.symbol) { Locale.getDefault().toLanguageTag() }
+    val locale = Locale.forLanguageTag(localeTag)
+    val initialShares = rememberSaveable(holding.symbol) { Fmt.plainDecimal(holding.quantity, locale) }
+    val initialCost = rememberSaveable(holding.symbol) {
+        holding.averageCost?.let { Fmt.plainDecimal(it, locale) }.orEmpty()
+    }
+    var shares by rememberSaveable(holding.symbol) { mutableStateOf(initialShares) }
+    var cost by rememberSaveable(holding.symbol) { mutableStateOf(initialCost) }
+    val sharesValue = Fmt.parseDecimal(shares, locale)?.takeIf { it.signum() > 0 && it.toDouble().isFinite() }
+    val costValue = Fmt.parseDecimal(cost, locale)?.takeIf { it.signum() >= 0 && it.toDouble().isFinite() }
+    val isCrypto = holding.assetType == "CRYPTOCURRENCY"
+
+    Column(Modifier.fillMaxWidth().imePadding().padding(start = 24.dp, end = 24.dp, bottom = 24.dp)) {
+        Text(stringResource(R.string.edit_position), style = MaterialTheme.typography.headlineSmall)
+        Text(
+            displaySymbol(holding.symbol),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp, bottom = 16.dp),
+        )
+        OutlinedTextField(
+            value = shares,
+            onValueChange = { shares = it },
+            label = { Text(stringResource(R.string.field_shares)) },
+            isError = shares.isNotBlank() && sharesValue == null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = cost,
+            onValueChange = { cost = it },
+            label = { Text(stringResource(if (isCrypto) R.string.field_avg_cost_coin else R.string.field_avg_cost)) },
+            suffix = { Text(holding.currency) },
+            isError = cost.isNotBlank() && costValue == null,
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        )
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+            Button(
+                onClick = {
+                    val quantity = sharesValue
+                    val averageCost = costValue
+                    if (quantity != null && averageCost != null) {
+                        val originalQuantity = Fmt.parseDecimal(initialShares, locale)
+                        val originalCost = Fmt.parseDecimal(initialCost, locale)
+                        if (originalQuantity?.compareTo(quantity) == 0 && originalCost?.compareTo(averageCost) == 0) {
+                            onDismiss()
+                        } else {
+                            onSave(HoldingInput(quantity, averageCost, holding.currency))
+                        }
+                    }
+                },
+                enabled = sharesValue != null && costValue != null,
+                modifier = Modifier.padding(start = 8.dp),
+            ) { Text(stringResource(R.string.save)) }
         }
     }
 }

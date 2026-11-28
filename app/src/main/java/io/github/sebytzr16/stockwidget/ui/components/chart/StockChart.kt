@@ -20,8 +20,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -59,6 +60,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sebytzr16.stockwidget.R
@@ -89,16 +91,22 @@ data class ChartSettings(
     val volume: Boolean = false,
     /** Moving-average windows drawn over the price, from [ChartMath.AVERAGES]. */
     val averages: Set<Int> = emptySet(),
+    /** Whether a one-day chart includes its pre- and post-market bars; the regular session only by default. */
+    val extended: Boolean = false,
 )
 
 /** Keeps the chart's choices across rotation without making them Parcelable. */
 val ChartSettingsSaver: Saver<ChartSettings, Any> = listSaver(
-    save = { listOf(it.mode.name, it.volume.toString(), it.averages.sorted().joinToString(",")) },
+    save = {
+        listOf(it.mode.name, it.volume.toString(), it.averages.sorted().joinToString(","), it.extended.toString())
+    },
     restore = { saved ->
         ChartSettings(
             mode = ChartMode.entries.firstOrNull { it.name == saved.getOrNull(0) } ?: ChartMode.LINE,
             volume = saved.getOrNull(1).toBoolean(),
             averages = saved.getOrNull(2).orEmpty().split(",").mapNotNull { it.toIntOrNull() }.toSet(),
+            // Saved before extended hours existed: a missing entry means regular session only.
+            extended = saved.getOrNull(3).toBoolean(),
         )
     },
 )
@@ -118,10 +126,13 @@ private val AVERAGE_COLORS = listOf(Color(0xFFE0A030), Color(0xFF3C8CE0), Color(
 private val plotPaddingTop = 10.dp
 private val segmentLabelInset = 2.dp
 
+/** The room the chart-options button keeps free at the plot's top-right: its 48dp touch target and padding. */
+private val optionsInset = 52.dp
+
 /**
  * The detail chart: a line or candles, an optional volume band below, moving averages, a
  * comparison overlay of other symbols as percent change, and a drag-to-inspect crosshair.
- * Pre- and post-market bars of a one-day chart are shaded and labelled.
+ * Pre- and post-market bars of a one-day chart are shaded and labelled when the user shows them.
  */
 @Composable
 fun StockChart(
@@ -139,7 +150,12 @@ fun StockChart(
     onClearCompare: (() -> Unit)? = null,
     onFullscreen: (() -> Unit)? = null,
 ) {
-    val bars = remember(series) { series.chartBars() }
+    // Pre- and post-market bars are dropped unless the user asked for them, so the default
+    // one-day chart is a plain line of the regular session.
+    val bars = remember(series, settings.extended) {
+        val all = series.chartBars()
+        if (settings.extended) all else ChartMath.regularOnly(all)
+    }
     // A comparison needs the stock itself plus at least one other symbol.
     val comparing = compare.size >= 2
     var selected by remember(bars) { mutableStateOf<Int?>(null) }
@@ -147,18 +163,10 @@ fun StockChart(
     val description = stringResource(R.string.chart_description, displaySymbol(symbol), range.label)
     val context = LocalContext.current
     val up = (quote?.price ?: bars.lastOrNull()?.close ?: 0.0) >= (series.reference ?: bars.firstOrNull()?.close ?: 0.0)
+    // The option is offered for a one-day chart and when the series carries such bars at all.
+    val extendedAvailable = range == ChartRange.D1 || series.bars.any { it.extended }
 
     Column(modifier) {
-        if (controls) {
-            ChartControls(
-                settings = settings,
-                onSettings = onSettings,
-                comparing = comparing,
-                onCompare = onCompare,
-                onClearCompare = onClearCompare,
-                onFullscreen = onFullscreen,
-            )
-        }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = description }) {
             val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
             // Bars much denser than the screen are merged, so one frame stays cheap to draw.
@@ -203,73 +211,109 @@ fun StockChart(
                     scrubbed(index?.let { shown.getOrNull(it)?.time })
                 },
                 afterHoursLabel = afterHoursLabel,
+                labelInsetEnd = if (controls) optionsInset else 0.dp,
                 modifier = Modifier.fillMaxSize(),
             )
             val bar = selected?.let { shown.getOrNull(it) }
+            // The options button sits at the top-right of the plot; the readout stops short of it.
+            val readoutEnd = if (controls) optionsInset else 0.dp
             when {
                 bar != null -> ChartReadout(
                     bar = bar,
                     range = range,
                     currency = quote?.currency.orEmpty(),
                     priceHint = quote?.priceHint ?: -1,
-                    modifier = Modifier.align(Alignment.TopStart),
+                    modifier = Modifier.align(Alignment.TopStart).padding(end = readoutEnd),
                 )
-                comparing -> CompareLegend(compare, Modifier.align(Alignment.TopStart))
+                comparing -> CompareLegend(compare, Modifier.align(Alignment.TopStart).padding(end = readoutEnd))
+            }
+            if (controls) {
+                ChartOptions(
+                    settings = settings,
+                    onSettings = onSettings,
+                    comparing = comparing,
+                    onCompare = onCompare,
+                    onClearCompare = onClearCompare,
+                    onFullscreen = onFullscreen,
+                    extendedAvailable = extendedAvailable,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp),
+                )
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChartControls(
+private fun ChartOptions(
     settings: ChartSettings,
     onSettings: (ChartSettings) -> Unit,
     comparing: Boolean,
     onCompare: (() -> Unit)?,
     onClearCompare: (() -> Unit)?,
     onFullscreen: (() -> Unit)?,
+    extendedAvailable: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    FlowRow(
-        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        // Candle, volume and average controls describe prices, which a percent overlay hides.
-        if (!comparing) {
-            ChartChip(stringResource(R.string.chart_mode_line), settings.mode == ChartMode.LINE) {
-                onSettings(settings.copy(mode = ChartMode.LINE))
-            }
-            ChartChip(stringResource(R.string.chart_mode_candle), settings.mode == ChartMode.CANDLE) {
-                onSettings(settings.copy(mode = ChartMode.CANDLE))
-            }
-            ChartChip(stringResource(R.string.chart_volume_toggle), settings.volume) {
-                onSettings(settings.copy(volume = !settings.volume))
-            }
-            ChartMath.AVERAGES.forEach { period ->
-                ChartChip(stringResource(R.string.chart_average, period), period in settings.averages) {
-                    val averages = if (period in settings.averages) settings.averages - period else settings.averages + period
-                    onSettings(settings.copy(averages = averages))
-                }
-            }
+    var open by remember { mutableStateOf(false) }
+    // Every choice closes the menu before it takes effect.
+    fun pick(change: () -> Unit) {
+        open = false
+        change()
+    }
+    Box(modifier) {
+        // The default IconButton keeps a 48dp touch target around its small glyph.
+        IconButton(onClick = { open = true }) {
+            AppIcon(R.drawable.ic_more_vert, stringResource(R.string.chart_options), Modifier.size(20.dp))
         }
-        if (onCompare != null) ChartChip(stringResource(R.string.chart_compare), comparing, onCompare)
-        if (comparing && onClearCompare != null) ChartChip(stringResource(R.string.chart_compare_clear), false, onClearCompare)
-        if (onFullscreen != null) {
-            IconButton(onClick = onFullscreen, modifier = Modifier.size(36.dp)) {
-                AppIcon(R.drawable.ic_fullscreen, stringResource(R.string.chart_fullscreen), Modifier.size(20.dp))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            // Pre- and post-market bars only exist on a one-day chart.
+            if (extendedAvailable) {
+                ChartOption(stringResource(R.string.chart_extended), settings.extended) {
+                    pick { onSettings(settings.copy(extended = !settings.extended)) }
+                }
+                HorizontalDivider()
             }
+            // Candle, volume and average controls describe prices, which a percent overlay hides.
+            if (!comparing) {
+                ChartOption(stringResource(R.string.chart_mode_line), settings.mode == ChartMode.LINE) {
+                    pick { onSettings(settings.copy(mode = ChartMode.LINE)) }
+                }
+                ChartOption(stringResource(R.string.chart_mode_candle), settings.mode == ChartMode.CANDLE) {
+                    pick { onSettings(settings.copy(mode = ChartMode.CANDLE)) }
+                }
+                ChartOption(stringResource(R.string.chart_volume_toggle), settings.volume) {
+                    pick { onSettings(settings.copy(volume = !settings.volume)) }
+                }
+                ChartMath.AVERAGES.forEach { period ->
+                    ChartOption(stringResource(R.string.chart_average, period), period in settings.averages) {
+                        pick {
+                            val averages = if (period in settings.averages) settings.averages - period else settings.averages + period
+                            onSettings(settings.copy(averages = averages))
+                        }
+                    }
+                }
+                HorizontalDivider()
+            }
+            if (onCompare != null) ChartOption(stringResource(R.string.chart_compare), comparing) { pick { onCompare() } }
+            if (comparing && onClearCompare != null) {
+                ChartOption(stringResource(R.string.chart_compare_clear), false) { pick { onClearCompare() } }
+            }
+            if (onFullscreen != null) ChartOption(stringResource(R.string.chart_fullscreen), false) { pick { onFullscreen() } }
         }
     }
 }
 
+/** One checkable row of the chart's options menu: a check icon marks the choice in force. */
 @Composable
-private fun ChartChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    FilterChip(
-        selected = selected,
+private fun ChartOption(label: String, checked: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1) },
+        leadingIcon = if (checked) {
+            { AppIcon(R.drawable.ic_check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+        } else {
+            null
+        },
         onClick = onClick,
-        label = { Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-        shape = RoundedCornerShape(12.dp),
     )
 }
 
@@ -339,6 +383,8 @@ private fun ChartCanvas(
     onSelect: (Int?) -> Unit,
     /** The single after-hours label, with its price and time, when the provider reports them. */
     afterHoursLabel: String?,
+    /** Room kept clear at the plot's right edge for the options button, so a label never hides under it. */
+    labelInsetEnd: Dp = 0.dp,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalPalette.current
@@ -399,6 +445,8 @@ private fun ChartCanvas(
                 measurer.measure(AnnotatedString(text), labelStyle)
             }
         }
+        // Labels stop before the options button at the plot's right edge.
+        val labelRight = drawing.plotRight - with(density) { labelInsetEnd.toPx() }
         Canvas(
             Modifier.fillMaxSize().pointerInput(drawing) {
                 if (drawing.count < 2) return@pointerInput
@@ -432,6 +480,7 @@ private fun ChartCanvas(
                 drawing = drawing,
                 volumeLabel = volumeLabel,
                 segmentLabels = segmentLabels,
+                labelRight = labelRight,
                 lineColor = lineColor,
                 areaBrush = areaBrush,
                 dash = dash,
@@ -651,6 +700,8 @@ private fun DrawScope.drawChart(
     drawing: ChartDrawing,
     volumeLabel: TextLayoutResult,
     segmentLabels: List<TextLayoutResult>,
+    /** The right edge a segment label may reach, clear of the options button when there is one. */
+    labelRight: Float,
     lineColor: Color,
     areaBrush: Brush,
     dash: PathEffect,
@@ -728,6 +779,8 @@ private fun DrawScope.drawChart(
     val placed = ArrayList<ChartLabels.Box>(drawing.segments.size)
     val labelPad = 2.dp.toPx()
     val labelCorner = CornerRadius(3.dp.toPx())
+    // Keep the whole label left of the options button when one is shown.
+    val labelEdge = labelRight.coerceAtLeast(drawing.plotLeft + 1f)
     drawing.segments.forEachIndexed { i, run ->
         val label = segmentLabels.getOrNull(i) ?: return@forEachIndexed
         val box = ChartLabels.segmentLabel(
@@ -738,7 +791,7 @@ private fun DrawScope.drawChart(
             labelHeight = label.size.height.toFloat(),
             top = drawing.plotTop + segmentLabelInset.toPx(),
             plotLeft = drawing.plotLeft,
-            plotRight = drawing.plotRight,
+            plotRight = labelEdge,
             plotBottom = drawing.plotBottom,
             placed = placed,
             inset = 3.dp.toPx(),
@@ -747,7 +800,7 @@ private fun DrawScope.drawChart(
         placed += box
         // A rounded surface behind the text keeps it readable over the price line.
         val backgroundLeft = (box.left - labelPad).coerceAtLeast(drawing.plotLeft)
-        val backgroundRight = (box.right + labelPad).coerceAtMost(drawing.plotRight)
+        val backgroundRight = (box.right + labelPad).coerceAtMost(labelEdge)
         drawRoundRect(
             color = labelBackground,
             topLeft = Offset(backgroundLeft, box.top),

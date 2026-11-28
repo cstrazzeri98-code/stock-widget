@@ -427,9 +427,14 @@ private fun ChartSection(
     val series = (chart as? ChartLoad.Ready)?.series
     if (series != null && series.points.size >= 2) {
         val points = series.points
-        // A one-day chart spans its whole session, extended hours included when it draws them.
-        val window = remember(series, range, q?.regular, q?.pre, q?.post) {
-            if (range == ChartRange.D1) ChartMath.dayWindow(series.chartBars(), q?.regular, q?.pre, q?.post) else null
+        // A one-day chart spans its whole session, extended hours included only when it draws them.
+        val window = remember(series, range, q?.regular, q?.pre, q?.post, settings.extended) {
+            if (range == ChartRange.D1) {
+                val bars = series.chartBars().let { if (settings.extended) it else ChartMath.regularOnly(it) }
+                ChartMath.dayWindow(bars, q?.regular, q?.pre, q?.post)
+            } else {
+                null
+            }
         }
         val times = if (window != null) listOf(window.start, (window.start + window.end) / 2, window.end)
         else listOf(points.first().time, points[points.size / 2].time, points.last().time)

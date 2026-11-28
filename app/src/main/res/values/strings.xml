@@ -104,6 +104,8 @@
     <string name="chart_description">%1$s price chart, %2$s</string>
     <string name="chart_fullscreen">Full-screen chart</string>
     <string name="chart_close">Close chart</string>
+    <string name="chart_options">Chart options</string>
+    <string name="chart_extended">Pre-market &amp; after hours</string>
     <string name="chart_compare">Compare</string>
     <string name="chart_compare_title">Compare with</string>
     <string name="chart_compare_hint">Up to %1$d symbols, as a percent change from the start of the range.</string>
@@ -184,6 +186,10 @@
     <string name="field_avg_cost_hint">Current price: %1$s</string>
     <string name="position_value_now">Worth %1$s now</string>
     <string name="remove_position">Remove</string>
+    <string name="portfolio_position_actions">Position actions</string>
+    <string name="edit_position">Edit position</string>
+    <string name="delete_position">Delete position</string>
+    <string name="delete_position_message">Close the %1$s position? Its transactions stay in your history.</string>
     <string name="cancel">Cancel</string>
     <string name="save">Save</string>
 
