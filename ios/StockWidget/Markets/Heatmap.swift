@@ -142,7 +142,7 @@ enum HeatmapColors {
     }
 }
 
-/// Quotes for the index group. The three indices the watchlist already tracks come from the app's store.
+/// Quotes for the index group. Indices the watchlist already tracks come from the app's store.
 @MainActor
 @Observable
 final class HeatmapModel {
@@ -161,7 +161,7 @@ final class HeatmapModel {
         switch scope {
         case .watchlist: return
         case .sectors: wanted = HeatmapSectors.all.map(\.symbol)
-        case .indices: wanted = HeatmapIndices.all.map(\.symbol).filter { !AppStore.indices.contains($0) }
+        case .indices: wanted = HeatmapIndices.all.map(\.symbol).filter { AppStore.shared.quotes[$0] == nil }
         }
         if !force, let last = fetchedAt[scope], Date.now.timeIntervalSince(last) < Self.lifetime { return }
         guard !isLoading else { return }

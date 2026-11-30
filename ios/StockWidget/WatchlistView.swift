@@ -118,20 +118,41 @@ struct WatchlistView: View {
     }
 }
 
+/// The market cards above the watchlist. Tap one to choose which markets show; press and hold
+/// one to remove it or move it.
 private struct IndexStrip: View {
     @Environment(AppStore.self) private var store
-    private static let names = ["^GSPC": "S&P 500", "^IXIC": "Nasdaq", "^DJI": "Dow"]
+    @State private var editing = false
+
+    static func name(_ symbol: String, _ quote: Quote?) -> String {
+        if let short = HeatmapIndices.short(symbol) { return short }
+        if let name = quote?.name, name.count <= 14 { return name }
+        return symbol
+    }
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(AppStore.indices, id: \.self) { symbol in
-                let quote = store.quotes[symbol]
+        let indices = store.indices
+        // One layout for any number of cards, so adding a fourth doesn't rebuild the strip (which
+        // closed the editor). Up to three fill the width; with more, half a card peeks in at the edge.
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) { cards(indices) }
+        }
+        .scrollDisabled(indices.count <= 3)
+        .sheet(isPresented: $editing) { IndexEditor() }
+    }
+
+    @ViewBuilder private func cards(_ indices: [String]) -> some View {
+        let fit = indices.count <= 3
+        ForEach(indices, id: \.self) { symbol in
+            let quote = store.quotes[symbol]
+            Button { editing = true } label: {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.names[symbol] ?? symbol)
+                    Text(Self.name(symbol, quote))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Text(Format.price(quote?.price))
                         .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.primary)
                     Text(Format.percent(quote?.changePercent))
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(Color.trend(quote?.change))
@@ -141,8 +162,156 @@ private struct IndexStrip: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(10)
                 .background(.fill.tertiary, in: .rect(cornerRadius: 12))
-                .accessibilityElement(children: .combine)
+                .contentShape(.rect(cornerRadius: 12))
+                .containerRelativeFrame(.horizontal, count: fit ? max(indices.count, 1) : 7, span: fit ? 1 : 2, spacing: 8)
             }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button("Edit Markets", systemImage: "slider.horizontal.3") { editing = true }
+                if let index = indices.firstIndex(of: symbol) {
+                    if index > 0 {
+                        Button("Move Left", systemImage: "arrow.left") { move(symbol, by: -1) }
+                    }
+                    if index < indices.count - 1 {
+                        Button("Move Right", systemImage: "arrow.right") { move(symbol, by: 1) }
+                    }
+                }
+                Button("Remove", systemImage: "minus.circle", role: .destructive) {
+                    store.setIndices(store.indices.filter { $0 != symbol })
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens the market cards editor")
+        }
+        if indices.isEmpty {
+            Button { editing = true } label: {
+                Label("Add markets", systemImage: "plus")
+                    .font(.subheadline)
+                    .frame(maxWidth: .infinity)
+                    .padding(14)
+                    .background(.fill.tertiary, in: .rect(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func move(_ symbol: String, by offset: Int) {
+        var list = store.indices
+        guard let index = list.firstIndex(of: symbol) else { return }
+        let target = min(max(index + offset, 0), list.count - 1)
+        list.swapAt(index, target)
+        store.setIndices(list)
+    }
+}
+
+/// Chooses the market cards: reorder or delete the ones shown, add from a list of world indices,
+/// or add any symbol Yahoo knows (a future like GC=F, a crypto pair like BTC-USD, an ETF).
+private struct IndexEditor: View {
+    @Environment(AppStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+    @State private var custom = ""
+    @State private var checking = false
+    @State private var problem: String?
+
+    private var full: Bool { store.indices.count >= AppStore.maxIndices }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(store.indices, id: \.self) { symbol in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(IndexStrip.name(symbol, store.quotes[symbol]))
+                                Text(symbol).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Text(Format.percent(store.quotes[symbol]?.changePercent))
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(Color.trend(store.quotes[symbol]?.change))
+                        }
+                    }
+                    .onDelete { offsets in
+                        var list = store.indices
+                        list.remove(atOffsets: offsets)
+                        store.setIndices(list)
+                    }
+                    .onMove { from, to in
+                        var list = store.indices
+                        list.move(fromOffsets: from, toOffset: to)
+                        store.setIndices(list)
+                    }
+                } header: {
+                    Text("Shown")
+                } footer: {
+                    Text("Drag the handles to reorder; tap − to remove. Up to \(AppStore.maxIndices); with more than three, the cards scroll sideways.")
+                }
+
+                Section {
+                    HStack {
+                        TextField("Any symbol, for example GC=F or BTC-USD", text: $custom)
+                            .textInputAutocapitalization(.characters)
+                            .autocorrectionDisabled()
+                            .onSubmit { addCustom() }
+                        if checking {
+                            ProgressView()
+                        } else {
+                            Button("Add") { addCustom() }
+                                .disabled(custom.trimmingCharacters(in: .whitespaces).isEmpty || full)
+                        }
+                    }
+                    if let problem {
+                        Text(problem).font(.caption).foregroundStyle(.orange)
+                    }
+                } header: {
+                    Text("Add a symbol")
+                }
+
+                Section("Markets") {
+                    ForEach(HeatmapIndices.all.filter { !store.indices.contains($0.symbol) }, id: \.symbol) { index in
+                        Button {
+                            store.setIndices(store.indices + [index.symbol])
+                        } label: {
+                            HStack {
+                                Text(index.short).foregroundStyle(.primary)
+                                Spacer()
+                                Image(systemName: "plus.circle.fill").foregroundStyle(.green)
+                            }
+                        }
+                        .disabled(full)
+                    }
+                }
+
+                Section {
+                    Button("Reset to S&P 500, Nasdaq and Dow") { store.setIndices(AppStore.defaultIndices) }
+                }
+            }
+            .environment(\.editMode, .constant(.active))
+            .navigationTitle("Market Cards")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
+        }
+    }
+
+    private func addCustom() {
+        let symbol = custom.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !symbol.isEmpty, !full else { return }
+        guard !store.indices.contains(symbol) else {
+            problem = "\(symbol) is already shown."
+            return
+        }
+        checking = true
+        problem = nil
+        Task {
+            if await store.lookUp(symbol) != nil {
+                store.setIndices(store.indices + [symbol])
+                custom = ""
+            } else {
+                problem = "Yahoo Finance has no price for \(symbol)."
+            }
+            checking = false
         }
     }
 }

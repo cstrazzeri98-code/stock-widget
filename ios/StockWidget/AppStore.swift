@@ -6,7 +6,34 @@ import WidgetKit
 @Observable
 final class AppStore {
     static let shared = AppStore()
-    static let indices = ["^GSPC", "^IXIC", "^DJI"]
+    static let defaultIndices = ["^GSPC", "^IXIC", "^DJI"]
+    static let maxIndices = 8
+    private static let indicesKey = "watchlist.indices"
+
+    /// The market cards above the watchlist, in order. The user picks them; saved on the device.
+    var indices: [String] = UserDefaults.standard.stringArray(forKey: AppStore.indicesKey) ?? AppStore.defaultIndices {
+        didSet { UserDefaults.standard.set(indices, forKey: Self.indicesKey) }
+    }
+
+    /// Replaces the market cards and fetches the price of any new one right away.
+    func setIndices(_ list: [String]) {
+        var seen = Set<String>()
+        indices = Array(list.map { $0.trimmingCharacters(in: .whitespaces).uppercased() }
+            .filter { !$0.isEmpty && seen.insert($0).inserted }
+            .prefix(Self.maxIndices))
+        let missing = indices.filter { quotes[$0] == nil }
+        guard !missing.isEmpty else { return }
+        Task {
+            for (_, quote) in await client.quotes(missing) { store(quote) }
+        }
+    }
+
+    /// Checks that Yahoo knows a symbol, for adding a market card by hand.
+    func lookUp(_ symbol: String) async -> Quote? {
+        guard let quote = try? await client.quote(symbol), quote.price != nil else { return nil }
+        store(quote)
+        return quote
+    }
     private static let alertsKey = "alerts.rules"
     private static let exchangeKey = "exchange.symbols"
     /// How often alert prices are fetched while the app is open.
@@ -158,7 +185,7 @@ final class AppStore {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        let wanted = symbols + Self.indices
+        let wanted = symbols + indices
         let client = client
         var failure: String?
         await withTaskGroup(of: (String, Result<Quote, Error>).self) { group in
@@ -240,7 +267,7 @@ final class AppStore {
 
     /// Every symbol on screen or with an alert, as one stable string; the stream restarts when it changes.
     var streamKey: String {
-        var wanted = Set(symbols + Self.indices + alerts.filter(\.enabled).map(\.symbol))
+        var wanted = Set(symbols + indices + alerts.filter(\.enabled).map(\.symbol))
         if let selection { wanted.insert(selection) }
         return wanted.sorted().joined(separator: ",")
     }

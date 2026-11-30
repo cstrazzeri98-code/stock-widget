@@ -13,6 +13,9 @@ listed at the end.
 - **Full-screen chart**: candles of 1, 5, 15 and 30 minutes, 1, 4 and 8 hours, a day, a week or a
   month. Drag to scroll back, pinch to zoom, press and drag to read a candle. Drag the price scale
   or the time scale to stretch or squeeze it; the Auto button (an "A" on the side rail) puts both back.
+- Editable market cards above the watchlist: tap a card to choose up to 8 (world indices or any
+  Yahoo symbol, such as GC=F or BTC-USD), drag to reorder, tap − to remove. Press and hold a card to
+  move or remove it. More than three scroll sideways.
 - Chart settings (the gear on the rail), laid out like TradingView's: candle body, border and wick
   colours for rising and falling candles (body off gives hollow candles), colour sets, background,
   grid lines (both, vertical, horizontal or none), crosshair colour, and the last price line and label.
