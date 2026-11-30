@@ -174,8 +174,33 @@ struct ExpandedChartView: View {
     private var atLatest: Bool { scrollX + visible >= Double(bars.count) - 1 }
 
     var body: some View {
+        // A navigation stack only so the Auto button can sit in the toolbar, which the iPhone Duo
+        // shows on its side rail on both screens.
+        NavigationStack {
+            content
+                .toolbar(.visible, for: .navigationBar)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { autoButton }
+                }
+        }
+    }
+
+    /// Lit while both scales fit themselves; tapping it puts them back that way.
+    @ViewBuilder private var autoButton: some View {
+        let count = bars.count
+        let auto = !manualPrice && !manualTime(count)
+        // An icon, because the rail only takes icon buttons; filled while automatic is on.
+        Button("Auto", systemImage: auto ? "a.circle.fill" : "a.circle") { resetScales(count) }
+            .labelStyle(.iconOnly)
+            .tint(auto ? .accentColor : .secondary)
+        .disabled(count < 2)
+        .accessibilityLabel(auto ? "Automatic scales, on" : "Return to automatic scales")
+    }
+
+    private var content: some View {
         let candles = candles
-        VStack(spacing: 8) {
+        return VStack(spacing: 8) {
             topBar
             intervalBar
             ZStack(alignment: .topLeading) {
@@ -194,16 +219,6 @@ struct ExpandedChartView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottomTrailing) {
                 HStack(spacing: 8) {
-                    if candles.count > 1 {
-                        // Lit while both scales fit themselves; tapping it puts them back that way.
-                        let auto = !manualPrice && !manualTime(candles.count)
-                        Button("Auto") { resetScales(candles.count) }
-                            .font(.caption.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .buttonBorderShape(.capsule)
-                            .tint(auto ? .accentColor : .secondary)
-                            .accessibilityLabel(auto ? "Automatic scales, on" : "Return to automatic scales")
-                    }
                     if candles.count > 1, !atLatest {
                         Button("Go to latest", systemImage: "chevron.right.2") {
                             withAnimation { scrollX = max(Double(bars.count) + 2 - visible, 0) }

@@ -12,7 +12,7 @@ listed at the end.
   statistics, company, financials, dividends, analysts, ownership, fund facts, crypto) and news.
 - **Full-screen chart**: candles of 1, 5, 15 and 30 minutes, 1, 4 and 8 hours, a day, a week or a
   month. Drag to scroll back, pinch to zoom, press and drag to read a candle. Drag the price scale
-  or the time scale to stretch or squeeze it; Auto puts both back.
+  or the time scale to stretch or squeeze it; the Auto button (an "A" on the side rail) puts both back.
 - **Live prices** while the app is open: Yahoo's streaming feed for everything, and Coinbase's public
   trade feed for the crypto pairs it lists (several updates a second).
 - **Alerts**: a single price (once or repeating), a ladder of evenly spaced levels (for example every
