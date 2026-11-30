@@ -14,10 +14,10 @@ struct YahooClient {
     }
 
     private static let hosts = ["https://query1.finance.yahoo.com/", "https://query2.finance.yahoo.com/"]
-    private static let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+    static let userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
         "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 
-    private static let session: URLSession = {
+    static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 15
         config.httpAdditionalHeaders = ["User-Agent": userAgent, "Accept": "application/json, */*"]
@@ -64,7 +64,7 @@ struct YahooClient {
         }
     }
 
-    private func get(_ path: String) async throws -> [String: Any] {
+    func get(_ path: String) async throws -> [String: Any] {
         var last: Error = Failure.noData("No data")
         for host in Self.hosts {
             guard let url = URL(string: host + path) else { continue }
@@ -89,7 +89,7 @@ struct YahooClient {
         throw last
     }
 
-    private func enc(_ s: String) -> String {
+    func enc(_ s: String) -> String {
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
@@ -110,10 +110,17 @@ struct YahooClient {
         let times = result["timestamp"] as? [NSNumber] ?? []
         let quoteBlock = ((result["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first
         let closes = quoteBlock?["close"] as? [Any] ?? []
+        func column(_ key: String) -> [Any] { quoteBlock?[key] as? [Any] ?? [] }
+        let opens = column("open"), highs = column("high"), lows = column("low")
+        func value(_ values: [Any], _ i: Int) -> Double? {
+            guard i < values.count, let d = (values[i] as? NSNumber)?.doubleValue, d.isFinite else { return nil }
+            return d
+        }
         var points: [PricePoint] = []
-        for (i, t) in times.enumerated() where i < closes.count {
-            guard let close = (closes[i] as? NSNumber)?.doubleValue, close.isFinite else { continue }
-            points.append(PricePoint(time: Date(timeIntervalSince1970: t.doubleValue), close: close))
+        for (i, t) in times.enumerated() {
+            guard let close = value(closes, i) else { continue }
+            points.append(PricePoint(time: Date(timeIntervalSince1970: t.doubleValue), close: close,
+                                     open: value(opens, i), high: value(highs, i), low: value(lows, i)))
         }
         let symbol = meta["symbol"] as? String ?? ""
         // Only the 1-day chart carries the true previous close; longer ranges compare to the range start.

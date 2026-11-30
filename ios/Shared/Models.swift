@@ -2,7 +2,10 @@ import Foundation
 
 struct PricePoint: Identifiable, Hashable {
     let time: Date
-    let close: Double
+    var close: Double
+    var open: Double? = nil
+    var high: Double? = nil
+    var low: Double? = nil
     var id: Date { time }
 }
 

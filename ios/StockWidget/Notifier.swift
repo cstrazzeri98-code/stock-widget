@@ -36,12 +36,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         try? BGTaskScheduler.shared.submit(request)
     }
 
+    /// A push from the alert server says when it was a one-shot alert, which is now used up.
+    private func noteSpent(_ notification: UNNotification) async {
+        let info = notification.request.content.userInfo
+        guard info["spent"] as? Bool == true, let id = (info["ruleId"] as? String).flatMap(UUID.init(uuidString:)) else { return }
+        await MainActor.run { AppStore.shared.markSpent(id) }
+    }
+
     // Show alerts as banners even while the app is open.
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+        await noteSpent(notification)
+        return [.banner, .list, .sound]
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        await noteSpent(response.notification)
         guard let symbol = response.notification.request.content.userInfo["symbol"] as? String else { return }
         await MainActor.run { AppStore.shared.selection = symbol }
     }

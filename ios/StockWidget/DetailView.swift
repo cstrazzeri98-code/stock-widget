@@ -10,6 +10,7 @@ struct DetailView: View {
     @State private var error: String?
     @State private var width: CGFloat = 0
     @State private var addingAlert = false
+    @AppStorage("chart.candles") private var candles = false
 
     /// Wide enough to put the chart and the figures side by side (iPhone Duo open, iPad).
     private var isWide: Bool { width >= 620 }
@@ -47,6 +48,17 @@ struct DetailView: View {
         .refreshable { await load() }
     }
 
+    /// The chart with its last bar following the live price, the way a trading chart ticks.
+    private func live(_ quote: Quote) -> Quote {
+        guard let price = store.quotes[symbol]?.price, var last = quote.points.last else { return quote }
+        var quote = quote
+        last.close = price
+        if let high = last.high { last.high = max(high, price) }
+        if let low = last.low { last.low = min(low, price) }
+        quote.points[quote.points.count - 1] = last
+        return quote
+    }
+
     private var shown: Quote? { quote ?? (range == .day ? store.quotes[symbol] : nil) }
 
     private var header: some View {
@@ -75,7 +87,7 @@ struct DetailView: View {
         VStack(spacing: 12) {
             Group {
                 if let shown, shown.points.count > 1 {
-                    PriceChart(quote: shown, range: range)
+                    PriceChart(quote: live(shown), range: range, candles: candles)
                 } else if let error {
                     ContentUnavailableView("Couldn't load chart", systemImage: "wifi.slash", description: Text(error))
                 } else {
@@ -83,10 +95,18 @@ struct DetailView: View {
                 }
             }
             .frame(height: isWide ? 300 : 240)
-            Picker("Range", selection: $range) {
-                ForEach(ChartRange.allCases) { Text($0.rawValue).tag($0) }
+            HStack(spacing: 10) {
+                Picker("Range", selection: $range) {
+                    ForEach(ChartRange.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Button(candles ? "Show line chart" : "Show candlesticks",
+                       systemImage: candles ? "chart.xyaxis.line" : "chart.bar.xaxis") {
+                    candles.toggle()
+                }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.bordered)
             }
-            .pickerStyle(.segmented)
         }
     }
 
@@ -157,57 +177,111 @@ struct DetailView: View {
 private struct PriceChart: View {
     let quote: Quote
     let range: ChartRange
-    @State private var selected: Date?
+    let candles: Bool
+    @State private var selected: Double?
+
+    private var points: [PricePoint] { quote.points }
 
     private var color: Color {
-        guard let first = quote.previousClose ?? quote.points.first?.close, let last = quote.points.last?.close else { return .secondary }
+        guard let first = quote.previousClose ?? points.first?.close, let last = points.last?.close else { return .secondary }
         return last >= first ? .green : .red
     }
 
-    private var picked: PricePoint? {
-        guard let selected else { return nil }
-        return quote.points.min { abs($0.time.timeIntervalSince(selected)) < abs($1.time.timeIntervalSince(selected)) }
+    private var picked: (index: Int, point: PricePoint)? {
+        guard let selected, !points.isEmpty else { return nil }
+        let index = min(max(Int(selected.rounded()), 0), points.count - 1)
+        return (index, points[index])
+    }
+
+    private var timeFormat: Date.FormatStyle {
+        switch range {
+        case .day: .dateTime.hour().minute()
+        case .week: .dateTime.weekday(.abbreviated).hour()
+        case .month, .halfYear: .dateTime.month(.abbreviated).day()
+        case .year, .fiveYears: .dateTime.month(.abbreviated).year(.twoDigits)
+        }
     }
 
     var body: some View {
         let baseline = range == .day ? quote.previousClose : nil
-        let values = quote.points.map(\.close) + (baseline.map { [$0] } ?? [])
-        let low = values.min() ?? 0, high = values.max() ?? 1
+        let lows = points.map { candles ? ($0.low ?? $0.close) : $0.close }
+        let highs = points.map { candles ? ($0.high ?? $0.close) : $0.close }
+        let low = min(lows.min() ?? 0, baseline ?? .infinity)
+        let high = max(highs.max() ?? 1, baseline ?? -.infinity)
         let pad = max((high - low) * 0.06, high * 0.0005)
+        // Bars are placed by position, not time, so nights and weekends leave no gaps.
         Chart {
-            ForEach(quote.points) { point in
-                LineMark(x: .value("Time", point.time), y: .value("Price", point.close))
-                    .foregroundStyle(color)
-                    .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
-                AreaMark(x: .value("Time", point.time), yStart: .value("Low", low - pad), yEnd: .value("Price", point.close))
-                    .foregroundStyle(.linearGradient(colors: [color.opacity(0.25), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+            ForEach(Array(points.enumerated()), id: \.offset) { index, point in
+                let x = Double(index)
+                if candles {
+                    let open = point.open ?? point.close
+                    let up = point.close >= open
+                    RuleMark(x: .value("Bar", x), yStart: .value("Low", point.low ?? point.close),
+                             yEnd: .value("High", point.high ?? point.close))
+                        .foregroundStyle(up ? Color.green : Color.red)
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                    RectangleMark(xStart: .value("Start", x - 0.35), xEnd: .value("End", x + 0.35),
+                                  yStart: .value("Open", open), yEnd: .value("Close", point.close))
+                        .foregroundStyle(up ? Color.green : Color.red)
+                } else {
+                    LineMark(x: .value("Bar", x), y: .value("Price", point.close))
+                        .foregroundStyle(color)
+                        .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round))
+                    AreaMark(x: .value("Bar", x), yStart: .value("Low", low - pad), yEnd: .value("Price", point.close))
+                        .foregroundStyle(.linearGradient(colors: [color.opacity(0.25), color.opacity(0)], startPoint: .top, endPoint: .bottom))
+                }
             }
             if let baseline {
                 RuleMark(y: .value("Previous close", baseline))
                     .foregroundStyle(.secondary)
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
             }
+            if let last = points.last {
+                RuleMark(y: .value("Last", last.close))
+                    .foregroundStyle(color.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 0.5))
+                    .annotation(position: .trailing, spacing: 2) {
+                        Text(Format.price(last.close))
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 3)
+                            .background(color, in: .rect(cornerRadius: 3))
+                    }
+            }
             if let picked {
-                RuleMark(x: .value("Time", picked.time))
+                RuleMark(x: .value("Bar", Double(picked.index)))
                     .foregroundStyle(.secondary)
                     .annotation(position: .top, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
                         VStack(spacing: 0) {
-                            Text(Format.price(picked.close)).font(.caption.weight(.semibold).monospacedDigit())
-                            Text(picked.time.formatted(range == .day || range == .week
-                                                       ? .dateTime.month(.abbreviated).day().hour().minute()
-                                                       : .dateTime.year().month(.abbreviated).day()))
+                            if candles, let o = picked.point.open, let h = picked.point.high, let l = picked.point.low {
+                                Text("O \(Format.price(o))  H \(Format.price(h))  L \(Format.price(l))  C \(Format.price(picked.point.close))")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                            } else {
+                                Text(Format.price(picked.point.close)).font(.caption.weight(.semibold).monospacedDigit())
+                            }
+                            Text(picked.point.time.formatted(range == .day || range == .week
+                                                             ? .dateTime.month(.abbreviated).day().hour().minute()
+                                                             : .dateTime.year().month(.abbreviated).day()))
                                 .font(.caption2).foregroundStyle(.secondary)
                         }
                         .padding(.horizontal, 6).padding(.vertical, 3)
                         .background(.background.secondary, in: .rect(cornerRadius: 6))
                     }
-                PointMark(x: .value("Time", picked.time), y: .value("Price", picked.close))
-                    .foregroundStyle(color)
             }
         }
         .chartYScale(domain: (low - pad)...(high + pad))
+        .chartXScale(domain: -0.5...(Double(max(points.count, 2)) - 0.5))
         .chartXSelection(value: $selected)
-        .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-        .accessibilityLabel("\(quote.symbol) price chart, \(range.rawValue)")
+        .chartXAxis {
+            AxisMarks(values: .stride(by: Double(max(points.count / 4, 1)))) { value in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let x = value.as(Double.self), x >= 0, Int(x) < points.count {
+                        Text(points[Int(x)].time.formatted(timeFormat))
+                    }
+                }
+            }
+        }
+        .accessibilityLabel("\(quote.symbol) \(candles ? "candlestick" : "price") chart, \(range.rawValue)")
     }
 }

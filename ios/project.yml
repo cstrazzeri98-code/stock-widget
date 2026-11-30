@@ -27,7 +27,10 @@ targets:
         com.apple.ApplicationGroups.iOS:
           enabled: 1
     platform: iOS
-    sources: [StockWidget, Shared]
+    sources:
+      - path: StockWidget
+        excludes: ["*.entitlements"]
+      - Shared
     dependencies:
       - target: StockWidgetExtension
     info:
@@ -45,6 +48,9 @@ targets:
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UIBackgroundModes: [fetch]
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Lets the app reach an alert server running on your own network.
         BGTaskSchedulerPermittedIdentifiers:
           - io.github.sebytzr16.stockwidget.refresh
         CFBundleURLTypes:
@@ -53,6 +59,7 @@ targets:
     entitlements:
       path: StockWidget/StockWidget.entitlements
       properties:
+        aps-environment: development
         com.apple.security.application-groups:
           - group.io.github.sebytzr16.stockwidget
     settings:
@@ -60,6 +67,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sebytzr16.stockwidget
         PRODUCT_NAME: StockWidget
+        # Overridable from the command line, for device builds whose team has no app group yet.
+        CODE_SIGN_ENTITLEMENTS: "$(APP_ENTITLEMENTS:default=StockWidget/StockWidget.entitlements)"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks"
@@ -89,6 +98,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.sebytzr16.stockwidget.widgets
         PRODUCT_NAME: StockWidgetExtension
+        CODE_SIGN_ENTITLEMENTS: "$(WIDGET_ENTITLEMENTS:default=StockWidgetExtension/StockWidgetExtension.entitlements)"
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"

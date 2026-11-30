@@ -31,6 +31,33 @@ final class AppStore {
             WidgetCenter.shared.reloadAllTimelines()
         }
     }
+    enum Tab: Hashable {
+        case watchlist, portfolio, markets, news, more
+    }
+
+    var tab: Tab = .watchlist
+
+    /// Shows a stock's detail page from anywhere in the app.
+    func open(_ symbol: String) {
+        selection = symbol
+        tab = .watchlist
+    }
+
+    enum PushState: Equatable {
+        case off, on, failed(String)
+    }
+
+    /// Whether the alert server has this device's alerts. While it does, it sends the notifications
+    /// and the app doesn't evaluate alerts itself, so nothing arrives twice.
+    var pushState: PushState = .off {
+        didSet {
+            guard oldValue == .on, pushState != .on else { return }
+            // The app takes over again: start from the next price, not one from before.
+            for index in alerts.indices { alerts[index].lastPrice = nil }
+        }
+    }
+    @ObservationIgnored private var lastSynced: [String]?
+
     var quotes: [String: Quote] = [:]
     var selection: String?
     var isRefreshing = false
@@ -83,6 +110,32 @@ final class AppStore {
     func saveAlerts() {
         saveScheduled = false
         if let data = try? JSONEncoder().encode(alerts) { UserDefaults.standard.set(data, forKey: Self.alertsKey) }
+        Task { await syncPush() }
+    }
+
+    /// Sends the alerts to the alert server, if one is set up. Skipped when nothing changed.
+    func syncPush(force: Bool = false) async {
+        guard PushServer.hasSettings else {
+            pushState = .off
+            return
+        }
+        let fingerprint = alerts.map { "\($0.id)|\($0.symbol)|\($0.low)|\($0.high)|\($0.step)|\($0.repeats)|\($0.enabled)" }
+        if !force, pushState == .on, fingerprint == lastSynced { return }
+        do {
+            let spent = Set(try await PushServer.sync(alerts))
+            lastSynced = fingerprint
+            for index in alerts.indices where spent.contains(alerts[index].id) && alerts[index].enabled {
+                alerts[index].enabled = false
+            }
+            pushState = .on
+        } catch {
+            pushState = .failed(error.localizedDescription)
+        }
+    }
+
+    /// A one-shot alert fired on the server; switch it off here too.
+    func markSpent(_ id: UUID) {
+        if let index = alerts.firstIndex(where: { $0.id == id }) { alerts[index].enabled = false }
     }
 
     /// Runs for as long as the app is in the foreground: a slow poll that backs up the live stream.
@@ -172,6 +225,7 @@ final class AppStore {
     }
 
     private func evaluate(_ symbol: String, _ price: Double) {
+        guard pushState != .on else { return }
         for index in alerts.indices where alerts[index].symbol == symbol {
             var rule = alerts[index]
             if let hit = rule.check(price: price) { Notifier.shared.post(hit) }

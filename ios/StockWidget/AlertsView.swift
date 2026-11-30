@@ -6,6 +6,8 @@ struct AlertsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     @State private var denied = false
+    @State private var address = PushServer.address
+    @State private var secret = PushServer.secret
 
     var body: some View {
         @Bindable var store = store
@@ -23,6 +25,10 @@ struct AlertsView: View {
                     }
                 }
                 Section {
+                    if store.alerts.isEmpty {
+                        Text("No alerts yet. Tap + to be notified when a price is crossed.")
+                            .foregroundStyle(.secondary)
+                    }
                     ForEach($store.alerts) { $rule in
                         Toggle(isOn: $rule.enabled) {
                             VStack(alignment: .leading, spacing: 2) {
@@ -33,13 +39,35 @@ struct AlertsView: View {
                     }
                     .onDelete { store.alerts.remove(atOffsets: $0) }
                 } footer: {
-                    Text("Prices stream live while the app is open, so alerts fire as the price moves. When it is closed, iOS only lets it check now and then, so alerts can arrive late.")
+                    Text(store.pushState == .on
+                         ? "Your alert server is watching these around the clock and sends a notification the moment a price is crossed, even when the app is closed."
+                         : "Prices stream live while the app is open, so alerts fire as the price moves. When it is closed, iOS only lets it check now and then, so alerts can arrive late. Connect an alert server below for instant alerts at any time.")
                 }
-            }
-            .overlay {
-                if store.alerts.isEmpty {
-                    ContentUnavailableView("No alerts", systemImage: "bell",
-                                           description: Text("Tap + to be notified when a price is crossed."))
+                Section {
+                    TextField("https://your-server.example", text: $address)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    SecureField("Secret", text: $secret)
+                    Button(store.pushState == .on ? "Reconnect" : "Connect") {
+                        PushServer.address = address
+                        PushServer.secret = secret
+                        Task {
+                            _ = await Notifier.shared.requestPermission()
+                            UIApplication.shared.registerForRemoteNotifications()
+                            await store.syncPush(force: true)
+                        }
+                    }
+                    .disabled(address.isEmpty || secret.isEmpty)
+                    switch store.pushState {
+                    case .on: Label("Connected", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    case .failed(let message): Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    case .off: EmptyView()
+                    }
+                } header: {
+                    Text("Alert server")
+                } footer: {
+                    Text("Optional. Run the server from this project's server folder, then enter its address and secret here.")
                 }
             }
             .navigationTitle("Alerts")

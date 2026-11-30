@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct StockWidgetApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var store = AppStore.shared
 
     init() {
@@ -48,7 +49,10 @@ struct RootView: View {
             if let symbol = DeepLink.symbol(from: url) { store.selection = symbol }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { Task { await store.refresh() } }
+            if phase == .active {
+                Task { await store.refresh() }
+                Task { await store.syncPush(force: true) }
+            }
             if phase == .background {
                 store.saveAlerts()
                 Notifier.shared.scheduleBackgroundRefresh()
