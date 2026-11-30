@@ -126,8 +126,9 @@ struct ExpandedChartView: View {
     @State private var showingSettings = false
     /// The alert being created from the chart, with the price it starts at.
     @State private var newAlert: NewAlert?
-    /// The alert whose tag was tapped, waiting for the remove confirmation.
+    /// The alert whose tag was tapped, waiting for a choice: edit or remove.
     @State private var alertToRemove: AlertRule?
+    @State private var alertToEdit: AlertRule?
 
     private struct NewAlert: Identifiable {
         let id = UUID()
@@ -262,11 +263,16 @@ struct ExpandedChartView: View {
                 .sheet(item: $newAlert) { draft in
                     AlertEditor(symbol: symbol, target: draft.price)
                 }
+                .sheet(item: $alertToEdit) { rule in AlertEditor(editing: rule) }
                 .confirmationDialog(removeTitle, isPresented: Binding {
                     alertToRemove != nil
                 } set: { if !$0 { alertToRemove = nil } }, titleVisibility: .visible) {
+                    Button("Edit alert") {
+                        alertToEdit = alertToRemove
+                        alertToRemove = nil
+                    }
                     Button("Remove alert", role: .destructive) {
-                        if let rule = alertToRemove { store.alerts.removeAll { $0.id == rule.id } }
+                        if let rule = alertToRemove { store.removeAlert(rule.id) }
                         alertToRemove = nil
                     }
                 }
@@ -712,7 +718,7 @@ struct ExpandedChartView: View {
         .contentShape(.rect.inset(by: -6))
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Alert at \(Format.price(line.price))")
-        .accessibilityHint(line.movable ? "Drag to move. Tap to remove." : "Part of a ladder. Tap to remove the ladder.")
+        .accessibilityHint(line.movable ? "Drag to move. Tap to edit or remove." : "Part of a ladder. Tap to edit or remove the ladder.")
     }
 
     private func priceTag(_ price: Double, _ color: some ShapeStyle, text: some ShapeStyle = Color.white) -> some View {

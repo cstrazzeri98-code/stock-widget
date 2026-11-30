@@ -370,6 +370,27 @@ final class AppStore {
         alerts.append(rule)
     }
 
+    /// Replaces the alert with the same id. It starts fresh: on, and comparing against the price now.
+    func updateAlert(_ rule: AlertRule) {
+        var rule = rule
+        rule.lastPrice = quotes[rule.symbol]?.price
+        if let index = alerts.firstIndex(where: { $0.id == rule.id }) {
+            alerts[index] = rule
+        } else {
+            alerts.append(rule)
+        }
+    }
+
+    func removeAlert(_ id: UUID) {
+        alerts.removeAll { $0.id == id }
+    }
+
+    func setAlert(_ id: UUID, enabled: Bool) {
+        guard let index = alerts.firstIndex(where: { $0.id == id }) else { return }
+        alerts[index].enabled = enabled
+        if enabled { alerts[index].lastPrice = quotes[alerts[index].symbol]?.price }
+    }
+
     func add(_ result: SearchResult) {
         guard !symbols.contains(result.symbol) else { return }
         symbols.append(result.symbol)

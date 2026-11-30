@@ -5,6 +5,7 @@ struct AlertsView: View {
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
+    @State private var editing: AlertRule?
     @State private var denied = false
     /// True when pushed inside another navigation stack rather than shown as a sheet.
     var embedded = false
@@ -38,15 +39,32 @@ struct AlertsView: View {
                         Text("No alerts yet. Tap + to be notified when a price is crossed.")
                             .foregroundStyle(.secondary)
                     }
-                    ForEach($store.alerts) { $rule in
-                        Toggle(isOn: $rule.enabled) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(rule.symbol).font(.headline)
-                                Text(rule.summary).font(.caption).foregroundStyle(.secondary)
+                    // Rows go by each alert's id, not its position: live prices keep rewriting the
+                    // list, and a switch bound to a position crashed once a row above it was deleted.
+                    ForEach(store.alerts) { rule in
+                        HStack {
+                            Button {
+                                editing = rule
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(rule.symbol).font(.headline)
+                                    Text(rule.summary).font(.caption).foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(.rect)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Edit this alert")
+                            Toggle("On", isOn: Binding {
+                                store.alerts.first { $0.id == rule.id }?.enabled ?? false
+                            } set: { store.setAlert(rule.id, enabled: $0) })
+                            .labelsHidden()
+                        }
+                        .swipeActions {
+                            Button("Delete", systemImage: "trash", role: .destructive) { store.removeAlert(rule.id) }
+                            Button("Edit", systemImage: "pencil") { editing = rule }
                         }
                     }
-                    .onDelete { store.alerts.remove(atOffsets: $0) }
                 } footer: {
                     Text(store.pushState == .on
                          ? "Your alert server is watching these around the clock and sends a notification the moment a price is crossed, even when the app is closed."
@@ -90,6 +108,7 @@ struct AlertsView: View {
                 }
             }
             .sheet(isPresented: $adding) { AlertEditor(symbol: store.selection ?? store.symbols.first ?? "") }
+            .sheet(item: $editing) { rule in AlertEditor(editing: rule) }
             .task { denied = await Notifier.shared.isDenied() }
     }
 }
@@ -112,7 +131,7 @@ extension AlertRule {
     }
 }
 
-/// Creates one alert: a price, a ladder of evenly spaced prices, a percentage move,
+/// Creates or edits one alert: a price, a ladder of evenly spaced prices, a percentage move,
 /// a new 52-week extreme, or a reminder before earnings or a dividend.
 struct AlertEditor: View {
     private enum Mode: String, CaseIterable, Identifiable {
@@ -139,10 +158,42 @@ struct AlertEditor: View {
     @State private var percent: Double?
     @State private var days: Double?
     @State private var price: Double?
+    @State private var confirmingDelete = false
+    /// The alert being changed; nil for a new one.
+    private let original: AlertRule?
 
     init(symbol: String, target: Double? = nil) {
         _symbol = State(initialValue: symbol)
         _target = State(initialValue: target)
+        original = nil
+    }
+
+    /// Opens an existing alert with its settings filled in.
+    init(editing rule: AlertRule) {
+        original = rule
+        _symbol = State(initialValue: rule.symbol)
+        _repeats = State(initialValue: rule.repeats)
+        _percent = State(initialValue: rule.percent > 0 ? rule.percent : nil)
+        _days = State(initialValue: rule.days > 0 ? Double(rule.days) : nil)
+        let mode: Mode
+        switch rule.kind {
+        case .price:
+            mode = rule.isLadder ? .ladder : .single
+            if rule.isLadder {
+                _from = State(initialValue: rule.low)
+                _to = State(initialValue: rule.high)
+                _step = State(initialValue: rule.step)
+            } else {
+                _target = State(initialValue: rule.low)
+            }
+        case .dayMove: mode = .dayMove
+        case .periodMove: mode = .periodMove
+        case .high52: mode = .high52
+        case .low52: mode = .low52
+        case .earnings: mode = .earnings
+        case .dividend: mode = .dividend
+        }
+        _mode = State(initialValue: mode)
     }
 
     private var cleanSymbol: String { symbol.trimmingCharacters(in: .whitespaces).uppercased() }
@@ -210,8 +261,19 @@ struct AlertEditor: View {
                 } footer: {
                     Text(footer)
                 }
+                if original != nil {
+                    Section {
+                        Button("Delete Alert", role: .destructive) { confirmingDelete = true }
+                    }
+                }
             }
-            .navigationTitle("New Alert")
+            .confirmationDialog("Delete this alert?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+                Button("Delete Alert", role: .destructive) {
+                    if let original { store.removeAlert(original.id) }
+                    dismiss()
+                }
+            }
+            .navigationTitle(original == nil ? "New Alert" : "Edit Alert")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
@@ -255,17 +317,52 @@ struct AlertEditor: View {
 
     private func field(_ title: String, _ prompt: String, _ value: Binding<Double?>) -> some View {
         LabeledContent(title) {
-            TextField(title, value: value, format: .number.precision(.fractionLength(0...4)), prompt: Text(prompt))
-                .keyboardType(.decimalPad)
-                .multilineTextAlignment(.trailing)
-                .labelsHidden()
+            NumberField(title: title, prompt: prompt, value: value)
         }
     }
 
     private func save() {
-        guard let rule else { return }
-        store.addAlert(rule)
+        guard var rule else { return }
+        if let original {
+            rule.id = original.id
+            store.updateAlert(rule)
+        } else {
+            store.addAlert(rule)
+        }
         Task { _ = await Notifier.shared.requestPermission() }
         dismiss()
+    }
+}
+
+/// A number field that hands over its value on every keystroke. A number-formatted text field only
+/// does so when it loses focus, so tapping Save while still typing would keep the old number.
+private struct NumberField: View {
+    let title: String
+    let prompt: String
+    @Binding var value: Double?
+    @State private var text: String
+
+    init(title: String, prompt: String, value: Binding<Double?>) {
+        self.title = title
+        self.prompt = prompt
+        _value = value
+        _text = State(initialValue: value.wrappedValue.map {
+            $0.formatted(.number.precision(.fractionLength(0...4)).grouping(.never))
+        } ?? "")
+    }
+
+    var body: some View {
+        TextField(title, text: $text, prompt: Text(prompt))
+            .keyboardType(.decimalPad)
+            .multilineTextAlignment(.trailing)
+            .labelsHidden()
+            .onChange(of: text) { _, new in value = Self.parse(new) }
+    }
+
+    static func parse(_ text: String) -> Double? {
+        let cleaned = text.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: Locale.current.groupingSeparator ?? ",", with: "")
+        guard !cleaned.isEmpty else { return nil }
+        return Double(cleaned.replacingOccurrences(of: Locale.current.decimalSeparator ?? ".", with: "."))
     }
 }

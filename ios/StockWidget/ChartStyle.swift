@@ -231,7 +231,7 @@ struct ChartSettingsView: View {
         } header: {
             Text("Alerts")
         } footer: {
-            Text("Press and hold the price scale to add an alert at that price. Drag an alert's tag to move it, or tap it to remove it.")
+            Text("Press and hold the price scale to add an alert at that price. Drag an alert's tag to move it, or tap it to edit or remove it.")
         }
     }
 }
