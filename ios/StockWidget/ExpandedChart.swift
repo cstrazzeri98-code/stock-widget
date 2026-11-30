@@ -114,7 +114,38 @@ struct ExpandedChartView: View {
     @State private var visible: Double = 70
     @State private var pinchStart: Double?
     @State private var selected: Double?
+    /// The price scale: 1 and 0 mean automatic (fit the candles on screen). Dragging the scale
+    /// stretches or squeezes it; dragging the chart up or down then moves it.
+    @State private var priceZoom = 1.0
+    @State private var priceShift = 0.0
+    /// Where a drag on one of the scales started; while set, the chart itself is not being moved.
+    @State private var dragStart: (zoom: Double, shift: Double, visible: Double, scrollX: Double)?
+    @State private var panStart: Double?
+    @State private var chartHeight: CGFloat = 300
 
+    private var manualPrice: Bool { priceZoom != 1 || priceShift != 0 }
+
+    private static let defaultVisible = 70.0
+
+    private func autoVisible(_ count: Int) -> Double { min(Self.defaultVisible, Double(max(count, 15))) }
+
+    private func manualTime(_ count: Int) -> Bool { abs(visible - autoVisible(count)) > 0.5 }
+
+    /// Back to automatic: the price scale fits the candles on screen, the time scale shows the
+    /// usual number of candles, and the chart sits on the latest one.
+    private func resetScales(_ count: Int) {
+        priceZoom = 1
+        priceShift = 0
+        resetTimeScale(count)
+    }
+
+    private func resetTimeScale(_ count: Int) {
+        visible = autoVisible(count)
+        let latest = max(Double(count) + 2 - visible, 0)
+        // The chart ignores a new scroll position that arrives together with a new zoom,
+        // so the position follows once the zoom has been applied.
+        DispatchQueue.main.async { scrollX = latest }
+    }
     private static let up = Color(red: 0.15, green: 0.65, blue: 0.60)
     private static let down = Color(red: 0.94, green: 0.33, blue: 0.31)
     private static let averages: [(period: Int, color: Color)] = [(20, .orange), (50, .blue), (200, .purple)]
@@ -162,16 +193,28 @@ struct ExpandedChartView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottomTrailing) {
-                if candles.count > 1, !atLatest {
-                    Button("Go to latest", systemImage: "chevron.right.2") {
-                        withAnimation { scrollX = max(Double(bars.count) + 2 - visible, 0) }
+                HStack(spacing: 8) {
+                    if candles.count > 1 {
+                        // Lit while both scales fit themselves; tapping it puts them back that way.
+                        let auto = !manualPrice && !manualTime(candles.count)
+                        Button("Auto") { resetScales(candles.count) }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .tint(auto ? .accentColor : .secondary)
+                            .accessibilityLabel(auto ? "Automatic scales, on" : "Return to automatic scales")
                     }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.bordered)
-                    .buttonBorderShape(.circle)
-                    .padding(.trailing, 64)
-                    .padding(.bottom, 30)
+                    if candles.count > 1, !atLatest {
+                        Button("Go to latest", systemImage: "chevron.right.2") {
+                            withAnimation { scrollX = max(Double(bars.count) + 2 - visible, 0) }
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.circle)
+                    }
                 }
+                .padding(.trailing, 64)
+                .padding(.bottom, 30)
             }
         }
         .padding(.horizontal)
@@ -180,6 +223,8 @@ struct ExpandedChartView: View {
             loading = true
             bars = []
             selected = nil
+            priceZoom = 1
+            priceShift = 0
             await load(resetScroll: true)
             // New candles keep arriving on short intervals.
             while interval.isIntraday, !Task.isCancelled {
@@ -304,11 +349,18 @@ struct ExpandedChartView: View {
         let span = max(high - low, high * 0.001)
         let volumeTop = window.compactMap(\.volume).max() ?? 0
         let hasVolume = showVolume && volumeTop > 0
-        // Room under the candles for the volume bars, and a little above for the legend.
-        let floor = low - span * (hasVolume ? 0.30 : 0.06)
-        let ceiling = high + span * 0.14
-        let volumeHeight = span * 0.22
-        let thinnest = span * 0.002
+        // Automatic fit: room under the candles for the volume bars, and a little above for the legend.
+        let autoFloor = low - span * (hasVolume ? 0.30 : 0.06)
+        let autoCeiling = high + span * 0.14
+        // The user's own stretch and shift of the price scale are applied on top of the fit.
+        let middle = (autoFloor + autoCeiling) / 2 + priceShift
+        let half = (autoCeiling - autoFloor) / 2 * priceZoom
+        let floor = middle - half
+        let ceiling = middle + half
+        let range = ceiling - floor
+        // Volume always occupies the bottom strip of the chart, whatever the price scale shows.
+        let volumeHeight = range * 0.17
+        let thinnest = range * 0.0015
         let stride = max((visible / 5).rounded(), 1)
         let averages = shownAverages.map { (period: $0.period, color: $0.color, values: Candles.movingAverage(candles, period: $0.period)) }
         let picked = picked(candles)
@@ -386,7 +438,7 @@ struct ExpandedChartView: View {
         .chartYAxis {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 7)) { value in
                 // No price labels down in the volume area.
-                if let price = value.as(Double.self), price >= low - span * 0.04 {
+                if let price = value.as(Double.self), !hasVolume || price >= floor + range * 0.19 {
                     AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4))
                     AxisValueLabel { Text(Format.price(price)).monospacedDigit() }
                 }
@@ -405,10 +457,64 @@ struct ExpandedChartView: View {
                         priceTag(picked.point.close, .primary, text: .background)
                             .position(x: frame.maxX + 26, y: frame.minY + y)
                     }
+                    // The price scale: drag up or down to stretch or squeeze it, double-tap for automatic.
+                    Color.clear
+                        .contentShape(.rect)
+                        .frame(width: max(geometry.size.width - frame.maxX, 44), height: frame.height)
+                        .position(x: frame.maxX + max(geometry.size.width - frame.maxX, 44) / 2, y: frame.midY)
+                        .gesture(
+                            DragGesture(minimumDistance: 2)
+                                .onChanged { value in
+                                    let start = dragStart ?? (priceZoom, priceShift, visible, scrollX)
+                                    dragStart = start
+                                    priceZoom = min(max(start.zoom * exp(value.translation.height / 160), 0.05), 20)
+                                }
+                                .onEnded { _ in dragStart = nil }
+                        )
+                        .onTapGesture(count: 2) {
+                            withAnimation {
+                                priceZoom = 1
+                                priceShift = 0
+                            }
+                        }
+                        .accessibilityLabel("Price scale")
+                        .accessibilityHint("Drag up or down to stretch or squeeze. Double-tap to fit automatically.")
+                    // The time scale: drag left or right to show more or fewer candles, double-tap to reset.
+                    Color.clear
+                        .contentShape(.rect)
+                        .frame(width: frame.width, height: max(geometry.size.height - frame.maxY, 28))
+                        .position(x: frame.midX, y: frame.maxY + max(geometry.size.height - frame.maxY, 28) / 2)
+                        .gesture(
+                            DragGesture(minimumDistance: 2)
+                                .onChanged { value in
+                                    let start = dragStart ?? (priceZoom, priceShift, visible, scrollX)
+                                    dragStart = start
+                                    // The newest candle on screen stays where it is.
+                                    let right = start.scrollX + start.visible
+                                    visible = min(max(start.visible * exp(-value.translation.width / 180), 15), Double(max(candles.count, 15)))
+                                    scrollX = max(right - visible, 0)
+                                }
+                                .onEnded { _ in dragStart = nil }
+                        )
+                        .onTapGesture(count: 2) { resetTimeScale(candles.count) }
+                        .accessibilityLabel("Time scale")
+                        .accessibilityHint("Drag left or right to show more or fewer candles. Double-tap to reset.")
                 }
             }
-            .allowsHitTesting(false)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chartHeight = $0 }
+        // Once the price scale is no longer automatic, dragging the chart up or down moves it.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    guard manualPrice, dragStart == nil,
+                          panStart != nil || abs(value.translation.height) > abs(value.translation.width) else { return }
+                    let start = panStart ?? priceShift
+                    panStart = start
+                    priceShift = start + value.translation.height / max(chartHeight, 1) * range
+                }
+                .onEnded { _ in panStart = nil }
+        )
         .simultaneousGesture(
             MagnifyGesture()
                 .onChanged { value in
@@ -430,6 +536,7 @@ struct ExpandedChartView: View {
             .padding(.horizontal, 3)
             .padding(.vertical, 1)
             .background(color, in: .rect(cornerRadius: 3))
+            .allowsHitTesting(false)
     }
 
     private func load(resetScroll: Bool) async {

@@ -153,34 +153,39 @@ private struct QuoteRow: View {
     let source: String
 
     var body: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(symbol).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
-                Text(quote?.name ?? " ")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Text(source)
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .lineLimit(1)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(symbol).font(.headline).lineLimit(1).minimumScaleFactor(0.75)
+                    Text(quote?.name ?? " ")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                if let quote, quote.points.count > 1 {
+                    Sparkline(points: quote.points, baseline: quote.previousClose, color: .trend(quote.change))
+                        .frame(minWidth: 36, idealWidth: 64, maxWidth: 64, minHeight: 30, maxHeight: 30)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(Format.price(quote?.price))
+                        .font(.body.weight(.medium).monospacedDigit())
+                        .lineLimit(1)
+                        .fixedSize()
+                    Text(Format.percent(quote?.changePercent))
+                        .font(.caption.weight(.medium).monospacedDigit())
+                        .foregroundStyle(Color.trend(quote?.change))
+                }
+                .frame(minWidth: 72, alignment: .trailing)
             }
-            Spacer(minLength: 8)
-            if let quote, quote.points.count > 1 {
-                Sparkline(points: quote.points, baseline: quote.previousClose, color: .trend(quote.change))
-                    .frame(minWidth: 36, idealWidth: 64, maxWidth: 64, minHeight: 30, maxHeight: 30)
-                    .accessibilityHidden(true)
-            }
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Format.price(quote?.price))
-                    .font(.body.weight(.medium).monospacedDigit())
-                    .lineLimit(1)
-                    .fixedSize()
-                Text(Format.percent(quote?.changePercent))
-                    .font(.caption.weight(.medium).monospacedDigit())
-                    .foregroundStyle(Color.trend(quote?.change))
-            }
-            .frame(minWidth: 72, alignment: .trailing)
+            // On its own line so it has the full row width and is never cut off.
+            Text(source)
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .accessibilityLabel("Price from \(source)")
         }
         .padding(.vertical, 2)
     }
