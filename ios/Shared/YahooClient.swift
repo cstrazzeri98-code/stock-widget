@@ -111,7 +111,7 @@ struct YahooClient {
         let quoteBlock = ((result["indicators"] as? [String: Any])?["quote"] as? [[String: Any]])?.first
         let closes = quoteBlock?["close"] as? [Any] ?? []
         func column(_ key: String) -> [Any] { quoteBlock?[key] as? [Any] ?? [] }
-        let opens = column("open"), highs = column("high"), lows = column("low")
+        let opens = column("open"), highs = column("high"), lows = column("low"), volumes = column("volume")
         func value(_ values: [Any], _ i: Int) -> Double? {
             guard i < values.count, let d = (values[i] as? NSNumber)?.doubleValue, d.isFinite else { return nil }
             return d
@@ -120,7 +120,8 @@ struct YahooClient {
         for (i, t) in times.enumerated() {
             guard let close = value(closes, i) else { continue }
             points.append(PricePoint(time: Date(timeIntervalSince1970: t.doubleValue), close: close,
-                                     open: value(opens, i), high: value(highs, i), low: value(lows, i)))
+                                     open: value(opens, i), high: value(highs, i), low: value(lows, i),
+                                     volume: value(volumes, i)))
         }
         let symbol = meta["symbol"] as? String ?? ""
         // Only the 1-day chart carries the true previous close; longer ranges compare to the range start.

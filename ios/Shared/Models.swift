@@ -6,6 +6,7 @@ struct PricePoint: Identifiable, Hashable {
     var open: Double? = nil
     var high: Double? = nil
     var low: Double? = nil
+    var volume: Double? = nil
     var id: Date { time }
 }
 
