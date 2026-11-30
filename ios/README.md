@@ -13,6 +13,12 @@ listed at the end.
 - **Full-screen chart**: candles of 1, 5, 15 and 30 minutes, 1, 4 and 8 hours, a day, a week or a
   month. Drag to scroll back, pinch to zoom, press and drag to read a candle. Drag the price scale
   or the time scale to stretch or squeeze it; the Auto button (an "A" on the side rail) puts both back.
+- Chart settings (the gear on the rail), laid out like TradingView's: candle body, border and wick
+  colours for rising and falling candles (body off gives hollow candles), colour sets, background,
+  grid lines (both, vertical, horizontal or none), crosshair colour, and the last price line and label.
+- Price alerts on the chart: each alert is a dashed line with an alarm tag on the price scale. Press and
+  hold the price scale to add an alert at that price, drag a tag to move the alert, tap it to remove it.
+  Ladder alerts draw the levels that are on screen.
 - **Live prices** while the app is open: Yahoo's streaming feed for everything, and Coinbase's public
   trade feed for the crypto pairs it lists (several updates a second).
 - **Alerts**: a single price (once or repeating), a ladder of evenly spaced levels (for example every

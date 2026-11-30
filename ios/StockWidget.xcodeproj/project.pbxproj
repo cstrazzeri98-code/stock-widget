@@ -67,6 +67,7 @@
 		DC6A07A8C663C7E5A66E7822 /* AlertRule.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66E0F40FAD174601D532B0D8 /* AlertRule.swift */; };
 		E019ADB147C6DDF135C3AF08 /* StockWidgetApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 996F176D04D145D3A8AFD259 /* StockWidgetApp.swift */; };
 		E3E1CDE5072486009BC0C223 /* Intents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97A5F57C24B5072FEE72EC7B /* Intents.swift */; };
+		E6FEF24B73F0654E98C97C70 /* ChartStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6052434E148D50126DAF4950 /* ChartStyle.swift */; };
 		E8BF4266E9A9FA122C646DA9 /* ToolsData.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96335E7FA7DEC184D902A996 /* ToolsData.swift */; };
 		EAAD90BADE9B38CED8856990 /* LedgerPositions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07E51549DA55EA3CB4BB4445 /* LedgerPositions.swift */; };
 		EDB90011E4C30CC59F6E1CA3 /* PriceStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9589DE5AD2734FFE4821EABE /* PriceStream.swift */; };
@@ -123,6 +124,7 @@
 		5C77687DA3C33741D7CB967A /* DiversificationScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiversificationScreen.swift; sourceTree = "<group>"; };
 		5DF67937EC44B3889E20A713 /* FundamentalsSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentalsSection.swift; sourceTree = "<group>"; };
 		5F180C3B234F6DA50DEF2047 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		6052434E148D50126DAF4950 /* ChartStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChartStyle.swift; sourceTree = "<group>"; };
 		60C31FA8CEAAF07F7C0BA3F3 /* FundamentalsCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FundamentalsCards.swift; sourceTree = "<group>"; };
 		66E0F40FAD174601D532B0D8 /* AlertRule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertRule.swift; sourceTree = "<group>"; };
 		6AF3326B4FC59F3F9D0B4BCC /* DetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailView.swift; sourceTree = "<group>"; };
@@ -240,6 +242,7 @@
 				2DF004B8D01B30C1C90559B5 /* AlertsView.swift */,
 				B8908E896A4ECD8188C1BA17 /* AppStore.swift */,
 				946A90D4C8E2EE8209D538B6 /* Assets.xcassets */,
+				6052434E148D50126DAF4950 /* ChartStyle.swift */,
 				6AF3326B4FC59F3F9D0B4BCC /* DetailView.swift */,
 				54E3E6D1528C7BF8F589707C /* ExpandedChart.swift */,
 				0D91C9359933672C65A61395 /* Info.plist */,
@@ -416,6 +419,7 @@
 				128F40CE9246E0E77AB2AB4D /* BackupContainer.swift in Sources */,
 				D13E585A84B9D32840154989 /* BackupStore.swift in Sources */,
 				454123E2335CB6E52030FB5C /* BackupView.swift in Sources */,
+				E6FEF24B73F0654E98C97C70 /* ChartStyle.swift in Sources */,
 				6652E88871547CCB3573B3B3 /* CompareMath.swift in Sources */,
 				1344F622803C37F9B0C9ABA9 /* CompareScreen.swift in Sources */,
 				4239836EEF28C836624C7AF1 /* CsvLedger.swift in Sources */,

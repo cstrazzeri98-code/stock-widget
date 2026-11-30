@@ -140,8 +140,9 @@ struct AlertEditor: View {
     @State private var days: Double?
     @State private var price: Double?
 
-    init(symbol: String) {
+    init(symbol: String, target: Double? = nil) {
         _symbol = State(initialValue: symbol)
+        _target = State(initialValue: target)
     }
 
     private var cleanSymbol: String { symbol.trimmingCharacters(in: .whitespaces).uppercased() }

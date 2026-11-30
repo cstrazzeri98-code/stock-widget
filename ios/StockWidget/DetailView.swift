@@ -185,10 +185,11 @@ private struct PriceChart: View {
     @State private var selected: Double?
 
     private var points: [PricePoint] { quote.points }
+    private var style: ChartStyle { ChartSettings.shared.style }
 
     private var color: Color {
         guard let first = quote.previousClose ?? points.first?.close, let last = points.last?.close else { return .secondary }
-        return last >= first ? .green : .red
+        return style.bodyColor(last >= first)
     }
 
     private var picked: (index: Int, point: PricePoint)? {
@@ -220,13 +221,15 @@ private struct PriceChart: View {
                 if candles {
                     let open = point.open ?? point.close
                     let up = point.close >= open
-                    RuleMark(x: .value("Bar", x), yStart: .value("Low", point.low ?? point.close),
-                             yEnd: .value("High", point.high ?? point.close))
-                        .foregroundStyle(up ? Color.green : Color.red)
-                        .lineStyle(StrokeStyle(lineWidth: 1))
+                    if style.wick {
+                        RuleMark(x: .value("Bar", x), yStart: .value("Low", point.low ?? point.close),
+                                 yEnd: .value("High", point.high ?? point.close))
+                            .foregroundStyle(style.wickColor(up))
+                            .lineStyle(StrokeStyle(lineWidth: 1))
+                    }
                     RectangleMark(xStart: .value("Start", x - 0.35), xEnd: .value("End", x + 0.35),
                                   yStart: .value("Open", open), yEnd: .value("Close", point.close))
-                        .foregroundStyle(up ? Color.green : Color.red)
+                        .foregroundStyle(style.body ? style.bodyColor(up) : (style.borders ? style.borderColor(up) : .clear))
                 } else {
                     LineMark(x: .value("Bar", x), y: .value("Price", point.close))
                         .foregroundStyle(color)
@@ -276,9 +279,16 @@ private struct PriceChart: View {
         .chartYScale(domain: (low - pad)...(high + pad))
         .chartXScale(domain: -0.5...(Double(max(points.count, 2)) - 0.5))
         .chartXSelection(value: $selected)
+        .chartYAxis {
+            AxisMarks { _ in
+                if style.grid.showsHorizontal { AxisGridLine().foregroundStyle(style.gridColor.color) }
+                AxisTick()
+                AxisValueLabel()
+            }
+        }
         .chartXAxis {
             AxisMarks(values: .stride(by: Double(max(points.count / 4, 1)))) { value in
-                AxisGridLine()
+                if style.grid.showsVertical { AxisGridLine().foregroundStyle(style.gridColor.color) }
                 AxisValueLabel {
                     if let x = value.as(Double.self), x >= 0, Int(x) < points.count {
                         Text(points[Int(x)].time.formatted(timeFormat))

@@ -122,6 +122,27 @@ struct ExpandedChartView: View {
     @State private var dragStart: (zoom: Double, shift: Double, visible: Double, scrollX: Double)?
     @State private var panStart: Double?
     @State private var chartHeight: CGFloat = 300
+    @State private var chartWidth: CGFloat = 300
+    @State private var showingSettings = false
+    /// The alert being created from the chart, with the price it starts at.
+    @State private var newAlert: NewAlert?
+    /// The alert whose tag was tapped, waiting for the remove confirmation.
+    @State private var alertToRemove: AlertRule?
+
+    private struct NewAlert: Identifiable {
+        let id = UUID()
+        let price: Double?
+    }
+
+    /// One alert level drawn across the chart. Single alerts can be dragged; ladder levels can't.
+    private struct AlertLine: Identifiable {
+        let id: String
+        let rule: AlertRule
+        let price: Double
+        var movable: Bool { !rule.isLadder }
+    }
+
+    private var style: ChartStyle { ChartSettings.shared.style }
 
     private var manualPrice: Bool { priceZoom != 1 || priceShift != 0 }
 
@@ -146,8 +167,44 @@ struct ExpandedChartView: View {
         // so the position follows once the zoom has been applied.
         DispatchQueue.main.async { scrollX = latest }
     }
-    private static let up = Color(red: 0.15, green: 0.65, blue: 0.60)
-    private static let down = Color(red: 0.94, green: 0.33, blue: 0.31)
+
+    /// The enabled price alerts for this symbol at the levels inside the price scale.
+    /// A ladder draws its levels that are on screen, up to a limit.
+    private func alertLines(floor: Double, ceiling: Double) -> [AlertLine] {
+        guard style.showAlerts else { return [] }
+        var lines: [AlertLine] = []
+        for rule in store.alerts where rule.symbol == symbol && rule.kind == .price && rule.enabled {
+            if rule.isLadder {
+                var k = max(((floor - rule.low) / rule.step).rounded(.up), 0)
+                while lines.count < 80 {
+                    let level = rule.low + k * rule.step
+                    guard level <= min(ceiling, rule.high + rule.step * 1e-9) else { break }
+                    lines.append(AlertLine(id: "\(rule.id)-\(Int(k))", rule: rule, price: level))
+                    k += 1
+                }
+            } else if rule.low >= floor, rule.low <= ceiling {
+                lines.append(AlertLine(id: rule.id.uuidString, rule: rule, price: rule.low))
+            }
+        }
+        return lines
+    }
+
+    /// A price picked off the chart, rounded the way prices are shown.
+    private func tidy(_ price: Double) -> Double {
+        let factor = pow(10, Double(price < 1 ? 4 : 2))
+        return (price * factor).rounded() / factor
+    }
+
+    /// Moves a single alert to `price`.
+    private func move(_ rule: AlertRule, to price: Double) {
+        guard price > 0, let index = store.alerts.firstIndex(where: { $0.id == rule.id }) else { return }
+        let rounded = tidy(price)
+        store.alerts[index].low = rounded
+        store.alerts[index].high = rounded
+        // Moving the line is not a crossing: the next tick compares against the price now.
+        store.alerts[index].lastPrice = store.quotes[symbol]?.price
+    }
+
     private static let averages: [(period: Int, color: Color)] = [(20, .orange), (50, .blue), (200, .purple)]
 
     private var interval: CandleInterval { CandleInterval(rawValue: intervalName) ?? .m15 }
@@ -186,8 +243,45 @@ struct ExpandedChartView: View {
                             .labelStyle(.iconOnly)
                     }
                     ToolbarItem(placement: .topBarTrailing) { autoButton }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Add alert", systemImage: "alarm") {
+                            newAlert = NewAlert(price: store.quotes[symbol]?.price)
+                        }
+                        .labelStyle(.iconOnly)
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Chart settings", systemImage: "gearshape") { showingSettings = true }
+                            .labelStyle(.iconOnly)
+                    }
+                }
+                .background(style.background?.color ?? Color(.systemBackground))
+                .sheet(isPresented: $showingSettings) {
+                    ChartSettingsView()
+                        .presentationDetents([.medium, .large])
+                }
+                .sheet(item: $newAlert) { draft in
+                    AlertEditor(symbol: symbol, target: draft.price)
+                }
+                .confirmationDialog(removeTitle, isPresented: Binding {
+                    alertToRemove != nil
+                } set: { if !$0 { alertToRemove = nil } }, titleVisibility: .visible) {
+                    Button("Remove alert", role: .destructive) {
+                        if let rule = alertToRemove { store.alerts.removeAll { $0.id == rule.id } }
+                        alertToRemove = nil
+                    }
                 }
         }
+        // A background colour of their own picks light or dark text to go with it.
+        .environment(\.colorScheme, style.background.map { $0.isLight ? .light : .dark } ?? colorScheme)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var removeTitle: String {
+        guard let rule = alertToRemove else { return "" }
+        return rule.isLadder
+            ? "Alert every \(Format.level(rule.step)) from \(Format.level(rule.low)) to \(Format.level(rule.high))"
+            : "Alert at \(Format.price(rule.low))"
     }
 
     /// Lit while both scales fit themselves; tapping it puts them back that way.
@@ -339,7 +433,7 @@ struct ExpandedChartView: View {
 
     private func tone(_ change: Double?) -> Color {
         guard let change, change != 0 else { return .secondary }
-        return change > 0 ? Self.up : Self.down
+        return style.bodyColor(change > 0)
     }
 
     // MARK: Chart
@@ -379,27 +473,53 @@ struct ExpandedChartView: View {
         let stride = max((visible / 5).rounded(), 1)
         let averages = shownAverages.map { (period: $0.period, color: $0.color, values: Candles.movingAverage(candles, period: $0.period)) }
         let picked = picked(candles)
+        // One point, in each axis's units, for the candle borders.
+        let insetX = visible / Double(max(chartWidth - 60, 1))
+        let insetY = range / Double(max(chartHeight - 30, 1))
+        let alerts = alertLines(floor: floor, ceiling: ceiling)
+        let canvas = style.background?.color ?? Color(.systemBackground)
 
         return Chart {
+            ForEach(alerts) { line in
+                RuleMark(y: .value("Alert", line.price))
+                    .foregroundStyle(style.alertColor.color.opacity(line.movable ? 0.9 : 0.55))
+                    .lineStyle(StrokeStyle(lineWidth: line.movable ? 1 : 0.7, dash: [6, 4]))
+            }
             ForEach(Array(candles.enumerated()), id: \.offset) { index, point in
                 let x = Double(index)
                 let open = point.open ?? point.close
-                let color = point.close >= open ? Self.up : Self.down
+                let up = point.close >= open
                 if hasVolume, let volume = point.volume, volume > 0 {
                     RectangleMark(xStart: .value("Start", x - 0.35), xEnd: .value("End", x + 0.35),
                                   yStart: .value("Base", floor),
                                   yEnd: .value("Volume", floor + volume / volumeTop * volumeHeight))
-                        .foregroundStyle(color.opacity(0.35))
+                        .foregroundStyle(style.bodyColor(up).opacity(0.35))
                 }
-                RuleMark(x: .value("Candle", x), yStart: .value("Low", point.low ?? point.close),
-                         yEnd: .value("High", point.high ?? point.close))
-                    .foregroundStyle(color)
-                    .lineStyle(StrokeStyle(lineWidth: 1))
+                if style.wick {
+                    RuleMark(x: .value("Candle", x), yStart: .value("Low", point.low ?? point.close),
+                             yEnd: .value("High", point.high ?? point.close))
+                        .foregroundStyle(style.wickColor(up))
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                }
                 // A candle that opened and closed at the same price still gets a visible body.
-                RectangleMark(xStart: .value("Start", x - 0.35), xEnd: .value("End", x + 0.35),
-                              yStart: .value("Open", min(open, point.close)),
-                              yEnd: .value("Close", max(max(open, point.close), min(open, point.close) + thinnest)))
-                    .foregroundStyle(color)
+                let bottom = min(open, point.close)
+                let top = max(max(open, point.close), bottom + thinnest)
+                if style.borders {
+                    RectangleMark(xStart: .value("Start", x - 0.35), xEnd: .value("End", x + 0.35),
+                                  yStart: .value("Open", bottom), yEnd: .value("Close", top))
+                        .foregroundStyle(style.borderColor(up))
+                    // The inside, one point in from the border: the body colour, or the
+                    // background for a hollow candle.
+                    if top - bottom > insetY * 2, insetX < 0.3 {
+                        RectangleMark(xStart: .value("Start", x - 0.35 + insetX), xEnd: .value("End", x + 0.35 - insetX),
+                                      yStart: .value("Open", bottom + insetY), yEnd: .value("Close", top - insetY))
+                            .foregroundStyle(style.body ? style.bodyColor(up) : canvas)
+                    }
+                } else if style.body {
+                    RectangleMark(xStart: .value("Start", x - 0.35), xEnd: .value("End", x + 0.35),
+                                  yStart: .value("Open", bottom), yEnd: .value("Close", top))
+                        .foregroundStyle(style.bodyColor(up))
+                }
             }
             ForEach(averages, id: \.period) { average in
                 ForEach(Array(average.values.enumerated()), id: \.offset) { index, value in
@@ -411,15 +531,15 @@ struct ExpandedChartView: View {
                     }
                 }
             }
-            if let last = candles.last {
-                let color = last.close >= (last.open ?? last.close) ? Self.up : Self.down
+            if style.lastPriceLine, let last = candles.last {
+                let color = style.bodyColor(last.close >= (last.open ?? last.close))
                 RuleMark(y: .value("Last", last.close))
                     .foregroundStyle(color)
                     .lineStyle(StrokeStyle(lineWidth: 0.7, dash: [2, 3]))
             }
             if let picked {
                 RuleMark(x: .value("Candle", Double(picked.index)))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(style.crosshairColor.color)
                     .lineStyle(StrokeStyle(lineWidth: 0.7, dash: [4, 3]))
                     .annotation(position: .bottom, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
                         Text(picked.point.time.formatted(interval.detailFormat))
@@ -430,7 +550,7 @@ struct ExpandedChartView: View {
                             .background(.primary, in: .rect(cornerRadius: 3))
                     }
                 RuleMark(y: .value("Price", picked.point.close))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(style.crosshairColor.color)
                     .lineStyle(StrokeStyle(lineWidth: 0.7, dash: [4, 3]))
             }
         }
@@ -442,7 +562,9 @@ struct ExpandedChartView: View {
         .chartXSelection(value: $selected)
         .chartXAxis {
             AxisMarks(values: .stride(by: stride)) { value in
-                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4))
+                if style.grid.showsVertical {
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4)).foregroundStyle(style.gridColor.color)
+                }
                 AxisValueLabel {
                     if let x = value.as(Double.self), x >= 0, Int(x) < candles.count {
                         Text(candles[Int(x)].time.formatted(interval.labelFormat))
@@ -454,7 +576,9 @@ struct ExpandedChartView: View {
             AxisMarks(position: .trailing, values: .automatic(desiredCount: 7)) { value in
                 // No price labels down in the volume area.
                 if let price = value.as(Double.self), !hasVolume || price >= floor + range * 0.19 {
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4))
+                    if style.grid.showsHorizontal {
+                        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.4)).foregroundStyle(style.gridColor.color)
+                    }
                     AxisValueLabel { Text(Format.price(price)).monospacedDigit() }
                 }
             }
@@ -464,8 +588,25 @@ struct ExpandedChartView: View {
         .chartOverlay { proxy in
             GeometryReader { geometry in
                 if let frame = proxy.plotFrame.map({ geometry[$0] }) {
-                    if let last = candles.last, let y = proxy.position(forY: last.close), y >= 0, y <= frame.height {
-                        priceTag(last.close, last.close >= (last.open ?? last.close) ? Self.up : Self.down)
+                    ForEach(alerts) { line in
+                        if let y = proxy.position(forY: line.price), y >= 0, y <= frame.height {
+                            alertTag(line)
+                                .position(x: frame.maxX + 30, y: frame.minY + y)
+                                .gesture(
+                                    DragGesture(minimumDistance: 2, coordinateSpace: .named("chartOverlay"))
+                                        .onChanged { value in
+                                            guard line.movable,
+                                                  let price: Double = proxy.value(atY: value.location.y - frame.minY) else { return }
+                                            move(line.rule, to: price)
+                                        },
+                                    isEnabled: line.movable
+                                )
+                                .onTapGesture { alertToRemove = line.rule }
+                                .zIndex(1)
+                        }
+                    }
+                    if style.priceLabels, let last = candles.last, let y = proxy.position(forY: last.close), y >= 0, y <= frame.height {
+                        priceTag(last.close, style.bodyColor(last.close >= (last.open ?? last.close)))
                             .position(x: frame.maxX + 26, y: frame.minY + y)
                     }
                     if let picked, let y = proxy.position(forY: picked.point.close), y >= 0, y <= frame.height {
@@ -492,8 +633,18 @@ struct ExpandedChartView: View {
                                 priceShift = 0
                             }
                         }
+                        // Press and hold the scale to add an alert at that price.
+                        .simultaneousGesture(
+                            LongPressGesture(minimumDuration: 0.45)
+                                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("chartOverlay")))
+                                .onEnded { value in
+                                    guard case .second(true, let drag?) = value,
+                                          let price: Double = proxy.value(atY: drag.location.y - frame.minY) else { return }
+                                    newAlert = NewAlert(price: tidy(price))
+                                }
+                        )
                         .accessibilityLabel("Price scale")
-                        .accessibilityHint("Drag up or down to stretch or squeeze. Double-tap to fit automatically.")
+                        .accessibilityHint("Drag up or down to stretch or squeeze. Double-tap to fit automatically. Press and hold to add an alert.")
                     // The time scale: drag left or right to show more or fewer candles, double-tap to reset.
                     Color.clear
                         .contentShape(.rect)
@@ -516,8 +667,12 @@ struct ExpandedChartView: View {
                         .accessibilityHint("Drag left or right to show more or fewer candles. Double-tap to reset.")
                 }
             }
+            .coordinateSpace(.named("chartOverlay"))
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chartHeight = $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: {
+            chartHeight = $0.height
+            chartWidth = $0.width
+        }
         // Once the price scale is no longer automatic, dragging the chart up or down moves it.
         .simultaneousGesture(
             DragGesture(minimumDistance: 6)
@@ -542,6 +697,22 @@ struct ExpandedChartView: View {
                 .onEnded { _ in pinchStart = nil }
         )
         .accessibilityLabel("\(symbol) candlestick chart, \(interval.rawValue) candles")
+    }
+
+    /// An alert's tag on the price scale, like a charting app's alarm-clock label.
+    private func alertTag(_ line: AlertLine) -> some View {
+        HStack(spacing: 2) {
+            Image(systemName: "alarm.fill").font(.system(size: 8, weight: .bold))
+            Text(Format.price(line.price)).font(.caption2.weight(.semibold).monospacedDigit())
+        }
+        .foregroundStyle(style.alertColor.isLight ? Color.black : Color.white)
+        .padding(.horizontal, 3)
+        .padding(.vertical, 1)
+        .background(style.alertColor.color.opacity(line.movable ? 1 : 0.7), in: .rect(cornerRadius: 3))
+        .contentShape(.rect.inset(by: -6))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Alert at \(Format.price(line.price))")
+        .accessibilityHint(line.movable ? "Drag to move. Tap to remove." : "Part of a ladder. Tap to remove the ladder.")
     }
 
     private func priceTag(_ price: Double, _ color: some ShapeStyle, text: some ShapeStyle = Color.white) -> some View {
