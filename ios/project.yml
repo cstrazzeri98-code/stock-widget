@@ -10,6 +10,9 @@ settingGroups:
       IPHONEOS_DEPLOYMENT_TARGET: "18.0"
       TARGETED_DEVICE_FAMILY: "1,2"
       SWIFT_VERSION: "5.0"
+      # The build number. iOS caches an app's icon per build number (notifications included),
+      # so raise it with every build you install; both targets must share it.
+      CURRENT_PROJECT_VERSION: "2"
     configs:
       Debug:
         SWIFT_OPTIMIZATION_LEVEL: "-Onone"
@@ -38,7 +41,7 @@ targets:
       properties:
         CFBundleDisplayName: Stock Widget
         CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
@@ -85,7 +88,7 @@ targets:
       properties:
         CFBundleDisplayName: Stock Widget
         CFBundleShortVersionString: "2.0.0"
-        CFBundleVersion: "1"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     entitlements:

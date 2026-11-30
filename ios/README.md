@@ -68,6 +68,10 @@ xcodegen generate
 open StockWidget.xcodeproj
 ```
 
+Raise the build number for every build you install (`CURRENT_PROJECT_VERSION` in `project.yml`, or pass
+it to `xcodebuild`). iOS caches the app icon per build number, and notifications in particular keep
+showing an old icon otherwise.
+
 To run on a device, pick your team under Signing & Capabilities for both targets. Two capabilities need
 your team's App IDs set up in the Apple developer portal:
 
