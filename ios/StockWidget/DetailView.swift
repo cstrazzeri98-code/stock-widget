@@ -10,6 +10,7 @@ struct DetailView: View {
     @State private var error: String?
     @State private var width: CGFloat = 0
     @State private var addingAlert = false
+    @State private var expanded = false
     @AppStorage("chart.candles") private var candles = false
 
     /// Wide enough to put the chart and the figures side by side (iPhone Duo open, iPad).
@@ -28,6 +29,7 @@ struct DetailView: View {
                     chartBlock
                     stats(columns: 2)
                 }
+                FundamentalsSection(symbol: symbol)
                 newsBlock
             }
             .padding()
@@ -76,9 +78,7 @@ struct DetailView: View {
             Text("\(Format.signed(live?.change)) (\(Format.percent(live?.changePercent))) today")
                 .font(.subheadline.weight(.medium).monospacedDigit())
                 .foregroundStyle(Color.trend(live?.change))
-            if let exchange = live?.exchange, !exchange.isEmpty {
-                Text(exchange).font(.caption).foregroundStyle(.secondary)
-            }
+            Text("Price from \(store.priceSource(symbol))").font(.caption).foregroundStyle(.secondary)
         }
         .accessibilityElement(children: .combine)
     }
@@ -106,7 +106,11 @@ struct DetailView: View {
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.bordered)
+                Button("Expand chart", systemImage: "arrow.up.left.and.arrow.down.right") { expanded = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.bordered)
             }
+            .fullScreenCover(isPresented: $expanded) { ExpandedChartView(symbol: symbol) }
         }
     }
 

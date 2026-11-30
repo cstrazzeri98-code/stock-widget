@@ -7,6 +7,11 @@ struct WatchlistView: View {
     @State private var results: [SearchResult] = []
     @State private var searchFailed = false
     @State private var showingAlerts = false
+    @State private var namingList: ListNaming?
+    @State private var listName = ""
+    @State private var confirmingDelete = false
+
+    private enum ListNaming { case new, rename }
 
     var body: some View {
         @Bindable var store = store
@@ -20,7 +25,7 @@ struct WatchlistView: View {
                 }
                 Section {
                     ForEach(store.symbols, id: \.self) { symbol in
-                        QuoteRow(symbol: symbol, quote: store.quotes[symbol])
+                        QuoteRow(symbol: symbol, quote: store.quotes[symbol], source: store.priceSource(symbol))
                             .tag(symbol)
                     }
                     .onDelete { store.remove(at: $0) }
@@ -44,7 +49,37 @@ struct WatchlistView: View {
                 }
             }
         }
-        .navigationTitle("Watchlist")
+        .navigationTitle(store.activeList.name)
+        .toolbarTitleMenu {
+            Picker("Watchlist", selection: $store.activeListID) {
+                ForEach(store.watchlists) { Text($0.name).tag($0.id) }
+            }
+            Divider()
+            Button("New List…", systemImage: "plus") {
+                listName = ""
+                namingList = .new
+            }
+            Button("Rename List…", systemImage: "pencil") {
+                listName = store.activeList.name
+                namingList = .rename
+            }
+            if store.watchlists.count > 1 {
+                Button("Delete List", systemImage: "trash", role: .destructive) { confirmingDelete = true }
+            }
+        }
+        .alert(namingList == .rename ? "Rename List" : "New List", isPresented: Binding(get: { namingList != nil }, set: { if !$0 { namingList = nil } })) {
+            TextField("Name", text: $listName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                if namingList == .rename { store.renameActiveList(listName) } else { store.addList(named: listName) }
+            }
+        }
+        .confirmationDialog("Delete “\(store.activeList.name)”?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("Delete List", role: .destructive) { store.deleteActiveList() }
+        } message: {
+            Text("The stocks in it are removed from this list only.")
+        }
+        .task(id: store.activeListID) { await store.refresh() }
         .searchable(text: $query, prompt: "Search stocks, ETFs, crypto")
         .autocorrectionDisabled()
         .textInputAutocapitalization(.characters)
@@ -115,6 +150,7 @@ private struct IndexStrip: View {
 private struct QuoteRow: View {
     let symbol: String
     let quote: Quote?
+    let source: String
 
     var body: some View {
         HStack(spacing: 12) {
@@ -123,6 +159,10 @@ private struct QuoteRow: View {
                 Text(quote?.name ?? " ")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(source)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 8)

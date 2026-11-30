@@ -40,6 +40,34 @@ struct SelectStockIntent: WidgetConfigurationIntent {
     var stock: StockEntity?
 }
 
+struct WatchlistEntity: AppEntity {
+    static var typeDisplayRepresentation: TypeDisplayRepresentation = "Watchlist"
+    static var defaultQuery = WatchlistQuery()
+
+    let id: String
+    var name: String
+
+    var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: "\(name)") }
+}
+
+struct WatchlistQuery: EntityQuery {
+    private var all: [WatchlistEntity] { SharedDefaults.watchlists.map { WatchlistEntity(id: $0.id, name: $0.name) } }
+
+    func entities(for identifiers: [String]) async throws -> [WatchlistEntity] {
+        all.filter { identifiers.contains($0.id) }
+    }
+
+    func suggestedEntities() async throws -> [WatchlistEntity] { all }
+}
+
+struct SelectWatchlistIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Choose Watchlist"
+    static var description = IntentDescription("Pick the watchlist this widget follows. Leave it empty to follow the list open in the app.")
+
+    @Parameter(title: "Watchlist")
+    var list: WatchlistEntity?
+}
+
 /// Performing any intent from a widget makes WidgetKit reload its timeline.
 struct RefreshIntent: AppIntent {
     static var title: LocalizedStringResource = "Refresh Prices"

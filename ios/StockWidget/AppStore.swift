@@ -24,12 +24,83 @@ final class AppStore {
         }
     }
 
-    /// Kept in the app group so the home-screen widgets follow the same list.
+    private static let listsKey = "watchlists.lists"
+    private static let activeKey = "watchlists.active"
+
+    var watchlists: [Watchlist] {
+        didSet { saveWatchlists() }
+    }
+    var activeListID: String {
+        didSet { saveWatchlists() }
+    }
+
+    var activeList: Watchlist { watchlists.first { $0.id == activeListID } ?? watchlists[0] }
+
+    /// The stocks of the list that is open.
     var symbols: [String] {
-        didSet {
-            SharedDefaults.symbols = symbols
-            WidgetCenter.shared.reloadAllTimelines()
+        get { activeList.symbols }
+        set {
+            guard let index = watchlists.firstIndex(where: { $0.id == activeList.id }) else { return }
+            watchlists[index].symbols = newValue
         }
+    }
+
+    private func saveWatchlists() {
+        if let data = try? JSONEncoder().encode(watchlists) { UserDefaults.standard.set(data, forKey: Self.listsKey) }
+        UserDefaults.standard.set(activeListID, forKey: Self.activeKey)
+        // The widgets read a copy from the app group.
+        SharedDefaults.mirror(watchlists, activeID: activeListID)
+        WidgetCenter.shared.reloadAllTimelines()
+    }
+
+    private static func loadWatchlists() -> [Watchlist] {
+        if let data = UserDefaults.standard.data(forKey: listsKey),
+           let lists = try? JSONDecoder().decode([Watchlist].self, from: data), !lists.isEmpty {
+            return lists
+        }
+        return SharedDefaults.watchlists
+    }
+
+    func addList(named name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        let list = Watchlist(id: UUID().uuidString, name: name, symbols: [])
+        watchlists.append(list)
+        activeListID = list.id
+        selection = nil
+    }
+
+    func renameActiveList(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, let index = watchlists.firstIndex(where: { $0.id == activeList.id }) else { return }
+        watchlists[index].name = name
+    }
+
+    /// The last list can't be deleted.
+    func deleteActiveList() {
+        guard watchlists.count > 1 else { return }
+        let id = activeList.id
+        watchlists.removeAll { $0.id == id }
+        activeListID = watchlists[0].id
+        selection = nil
+    }
+
+    /// Reloads everything kept in preferences, after a backup was restored.
+    func reloadFromDisk() {
+        watchlists = Self.loadWatchlists()
+        activeListID = UserDefaults.standard.string(forKey: Self.activeKey) ?? watchlists[0].id
+        alerts = UserDefaults.standard.data(forKey: Self.alertsKey)
+            .flatMap { try? JSONDecoder().decode([AlertRule].self, from: $0) } ?? []
+        selection = nil
+        LedgerStore.shared.reloadFromDisk()
+        Task { await refresh() }
+    }
+
+    /// Where a stock's price comes from, shown under its ticker.
+    func priceSource(_ symbol: String) -> String {
+        if exchangeSymbols.contains(symbol) { return "Coinbase" }
+        guard let exchange = quotes[symbol]?.exchange, !exchange.isEmpty else { return "Yahoo" }
+        return "Yahoo · \(exchange)"
     }
     enum Tab: Hashable {
         case watchlist, portfolio, markets, news, more
@@ -74,7 +145,11 @@ final class AppStore {
     @ObservationIgnored private var exchangeSymbols = Set(UserDefaults.standard.stringArray(forKey: exchangeKey) ?? [])
 
     init() {
-        symbols = SharedDefaults.symbols
+        watchlists = Self.loadWatchlists()
+        activeListID = UserDefaults.standard.string(forKey: Self.activeKey) ?? Watchlist.defaultID
+        NotificationCenter.default.addObserver(forName: Notification.Name("StockWidgetDataRestored"), object: nil, queue: .main) { _ in
+            Task { @MainActor in AppStore.shared.reloadFromDisk() }
+        }
         alerts = UserDefaults.standard.data(forKey: Self.alertsKey)
             .flatMap { try? JSONDecoder().decode([AlertRule].self, from: $0) } ?? []
     }
@@ -93,7 +168,7 @@ final class AppStore {
                     catch { return (symbol, .failure(error)) }
                 }
             }
-            for await (symbol, result) in group {
+            for await (_, result) in group {
                 switch result {
                 case .success(let quote): store(quote)
                 case .failure(let error):
@@ -119,10 +194,12 @@ final class AppStore {
             pushState = .off
             return
         }
-        let fingerprint = alerts.map { "\($0.id)|\($0.symbol)|\($0.low)|\($0.high)|\($0.step)|\($0.repeats)|\($0.enabled)" }
+        // The server only handles price crossings; the once-a-day kinds stay on the device.
+        let priceAlerts = alerts.filter { $0.kind == .price }
+        let fingerprint = priceAlerts.map { "\($0.id)|\($0.symbol)|\($0.low)|\($0.high)|\($0.step)|\($0.repeats)|\($0.enabled)" }
         if !force, pushState == .on, fingerprint == lastSynced { return }
         do {
-            let spent = Set(try await PushServer.sync(alerts))
+            let spent = Set(try await PushServer.sync(priceAlerts))
             lastSynced = fingerprint
             for index in alerts.indices where spent.contains(alerts[index].id) && alerts[index].enabled {
                 alerts[index].enabled = false
@@ -151,12 +228,14 @@ final class AppStore {
     func checkAlerts() async {
         let wanted = Set(alerts.filter(\.enabled).map(\.symbol))
         guard !wanted.isEmpty else { return }
+        await loadAlertData()
+        // Yahoo supplies the day's figures for every stock; for exchange-priced crypto only the
+        // exchange's own price is compared against alerts.
+        for (_, quote) in await client.quotes(Array(wanted)) { store(quote) }
         for symbol in wanted.intersection(exchangeSymbols) {
+            if let last = lastExchangeTick[symbol], Date.now.timeIntervalSince(last) < 30 { continue }
             if let price = await ExchangeStream.price(symbol) { tick(symbol, price, fromExchange: true) }
         }
-        let others = wanted.subtracting(exchangeSymbols)
-        guard !others.isEmpty else { return }
-        for (_, quote) in await client.quotes(Array(others)) { store(quote) }
     }
 
     /// Every symbol on screen or with an alert, as one stable string; the stream restarts when it changes.
@@ -225,11 +304,63 @@ final class AppStore {
     }
 
     private func evaluate(_ symbol: String, _ price: Double) {
-        guard pushState != .on else { return }
         for index in alerts.indices where alerts[index].symbol == symbol {
             var rule = alerts[index]
-            if let hit = rule.check(price: price) { Notifier.shared.post(hit) }
+            let hit: AlertRule.Hit?
+            if rule.kind == .price {
+                // While the alert server has the price alerts, it sends those notifications.
+                guard pushState != .on else { continue }
+                hit = rule.check(price: price)
+            } else {
+                hit = rule.checkDaily(price: price, context: context(for: rule, price: price))
+            }
+            if let hit { Notifier.shared.post(hit) }
             if rule != alerts[index] { alerts[index] = rule }
+        }
+    }
+
+    private func context(for rule: AlertRule, price: Double) -> AlertRule.Context {
+        let quote = quotes[rule.symbol]
+        var context = AlertRule.Context(changePercent: quote?.changePercent, yearHigh: quote?.yearHigh, yearLow: quote?.yearLow)
+        if rule.kind == .periodMove, rule.days > 0, let closes = dailyCloses[rule.symbol]?.points {
+            // The last close at least `days` ago, but not much older: a halted stock must not
+            // be measured over a far longer stretch than asked for.
+            let cutoff = Date.now.addingTimeInterval(-Double(rule.days) * 86_400)
+            if let base = closes.last(where: { $0.time <= cutoff }),
+               cutoff.timeIntervalSince(base.time) <= 7 * 86_400, base.close > 0 {
+                context.periodPercent = (price - base.close) / base.close * 100
+            }
+        }
+        if let events = eventDates[rule.symbol] {
+            context.earningsDate = events.earnings
+            context.dividendDate = events.dividend
+        }
+        return context
+    }
+
+    /// Supplies upcoming earnings and ex-dividend dates for reminder alerts.
+    @ObservationIgnored var eventDatesProvider: ((String) async -> (earnings: Date?, dividend: Date?))?
+    @ObservationIgnored private var dailyCloses: [String: (points: [PricePoint], fetched: Date)] = [:]
+    @ObservationIgnored private var eventDates: [String: (earnings: Date?, dividend: Date?, fetched: Date)] = [:]
+
+    /// Daily history and event dates for the alerts that need them, refreshed every few hours.
+    private func loadAlertData() async {
+        let fresh: (Date) -> Bool = { Date.now.timeIntervalSince($0) < 6 * 3600 }
+        for rule in alerts where rule.enabled {
+            switch rule.kind {
+            case .periodMove:
+                if let cached = dailyCloses[rule.symbol], fresh(cached.fetched) { continue }
+                if let history = try? await client.quote(rule.symbol, range: .year) {
+                    dailyCloses[rule.symbol] = (history.points, .now)
+                }
+            case .earnings, .dividend:
+                if let cached = eventDates[rule.symbol], fresh(cached.fetched) { continue }
+                if let dates = await eventDatesProvider?(rule.symbol) {
+                    eventDates[rule.symbol] = (dates.earnings, dates.dividend, .now)
+                }
+            default:
+                continue
+            }
         }
     }
 

@@ -77,12 +77,12 @@ private struct OneStockView: View {
 
 struct WatchlistWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "Watchlist", provider: WatchlistProvider(count: 6)) { entry in
+        AppIntentConfiguration(kind: "Watchlist", intent: SelectWatchlistIntent.self, provider: WatchlistProvider(count: 6)) { entry in
             WatchlistWidgetView(entry: entry)
                 .containerBackground(.background, for: .widget)
         }
         .configurationDisplayName("Stock List")
-        .description("Your watchlist, in the app's order, with a refresh button.")
+        .description("A watchlist you choose, in the app's order, with a refresh button.")
         .supportedFamilies([.systemMedium, .systemLarge])
     }
 }
@@ -148,7 +148,7 @@ private struct WatchlistWidgetView: View {
 
 struct TickerStripWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "TickerStrip", provider: WatchlistProvider(count: 4)) { entry in
+        AppIntentConfiguration(kind: "TickerStrip", intent: SelectWatchlistIntent.self, provider: WatchlistProvider(count: 4)) { entry in
             HStack(spacing: 10) {
                 ForEach(entry.symbols.prefix(4), id: \.self) { symbol in
                     let quote = entry.quotes[symbol]
@@ -172,7 +172,7 @@ struct TickerStripWidget: Widget {
             .containerBackground(.background, for: .widget)
         }
         .configurationDisplayName("Ticker Strip")
-        .description("The first four stocks of your watchlist, side by side.")
+        .description("The first four stocks of a watchlist you choose, side by side.")
         .supportedFamilies([.systemMedium])
     }
 }

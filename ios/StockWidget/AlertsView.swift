@@ -6,13 +6,22 @@ struct AlertsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var adding = false
     @State private var denied = false
+    /// True when pushed inside another navigation stack rather than shown as a sheet.
+    var embedded = false
     @State private var address = PushServer.address
     @State private var secret = PushServer.secret
 
     var body: some View {
+        if embedded {
+            content
+        } else {
+            NavigationStack { content }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         @Bindable var store = store
-        NavigationStack {
-            List {
+        List {
                 if denied {
                     Section {
                         Label("Notifications are turned off for Stock Widget. Turn them on in Settings to get alerts.",
@@ -73,37 +82,62 @@ struct AlertsView: View {
             .navigationTitle("Alerts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                if !embedded {
+                    ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() } }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Add alert", systemImage: "plus") { adding = true }
                 }
             }
             .sheet(isPresented: $adding) { AlertEditor(symbol: store.selection ?? store.symbols.first ?? "") }
             .task { denied = await Notifier.shared.isDenied() }
-        }
     }
 }
 
 extension AlertRule {
     var summary: String {
-        if isLadder {
-            return "Every \(Format.level(step)) from \(Format.level(low)) to \(Format.level(high)) · \(levelCount) levels"
+        switch kind {
+        case .price:
+            if isLadder {
+                return "Every \(Format.level(step)) from \(Format.level(low)) to \(Format.level(high)) · \(levelCount) levels"
+            }
+            return "Crosses \(Format.level(low))" + (repeats ? " · repeats" : " · once")
+        case .dayMove: return "Moves \(Format.level(percent))% or more in a day"
+        case .periodMove: return "Moves \(Format.level(percent))% or more over \(days) days"
+        case .high52: return "New 52-week high"
+        case .low52: return "New 52-week low"
+        case .earnings: return "Earnings reminder, \(days) day\(days == 1 ? "" : "s") before"
+        case .dividend: return "Ex-dividend reminder, \(days) day\(days == 1 ? "" : "s") before"
         }
-        return "Crosses \(Format.level(low))" + (repeats ? " · repeats" : " · once")
     }
 }
 
-/// Creates one alert: a single price, or a ladder of evenly spaced prices.
+/// Creates one alert: a price, a ladder of evenly spaced prices, a percentage move,
+/// a new 52-week extreme, or a reminder before earnings or a dividend.
 struct AlertEditor: View {
+    private enum Mode: String, CaseIterable, Identifiable {
+        case single = "One price"
+        case ladder = "Every step"
+        case dayMove = "Daily move"
+        case periodMove = "Move over days"
+        case high52 = "52-week high"
+        case low52 = "52-week low"
+        case earnings = "Earnings"
+        case dividend = "Dividend"
+        var id: String { rawValue }
+    }
+
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @State private var symbol: String
-    @State private var isLadder = false
+    @State private var mode = Mode.single
     @State private var target: Double?
     @State private var repeats = false
     @State private var from: Double?
     @State private var to: Double?
     @State private var step: Double?
+    @State private var percent: Double?
+    @State private var days: Double?
     @State private var price: Double?
 
     init(symbol: String) {
@@ -112,15 +146,33 @@ struct AlertEditor: View {
 
     private var cleanSymbol: String { symbol.trimmingCharacters(in: .whitespaces).uppercased() }
 
+    private var wholeDays: Int? {
+        guard let days, days >= 1, days <= 365 else { return nil }
+        return Int(days)
+    }
+
     private var rule: AlertRule? {
         guard !cleanSymbol.isEmpty else { return nil }
-        if isLadder {
+        switch mode {
+        case .single:
+            guard let target, target > 0 else { return nil }
+            return .single(cleanSymbol, target: target, repeats: repeats)
+        case .ladder:
             guard let from, let to, let step, from > 0, to > from, step > 0 else { return nil }
             let rule = AlertRule.ladder(cleanSymbol, from: from, to: to, step: step)
             return rule.levelCount <= AlertRule.maxLevels ? rule : nil
+        case .dayMove:
+            guard let percent, percent > 0 else { return nil }
+            return .daily(cleanSymbol, kind: .dayMove, percent: percent)
+        case .periodMove:
+            guard let percent, percent > 0, let wholeDays, wholeDays >= 2 else { return nil }
+            return .daily(cleanSymbol, kind: .periodMove, percent: percent, days: wholeDays)
+        case .high52: return .daily(cleanSymbol, kind: .high52)
+        case .low52: return .daily(cleanSymbol, kind: .low52)
+        case .earnings, .dividend:
+            guard let wholeDays, wholeDays <= 30 else { return nil }
+            return .daily(cleanSymbol, kind: mode == .earnings ? .earnings : .dividend, days: wholeDays)
         }
-        guard let target, target > 0 else { return nil }
-        return .single(cleanSymbol, target: target, repeats: repeats)
     }
 
     var body: some View {
@@ -133,18 +185,26 @@ struct AlertEditor: View {
                     LabeledContent("Current price", value: Format.price(price))
                 }
                 Section {
-                    Picker("Type", selection: $isLadder) {
-                        Text("One price").tag(false)
-                        Text("Every step").tag(true)
+                    Picker("Alert me when", selection: $mode) {
+                        ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    .pickerStyle(.segmented)
-                    if isLadder {
+                    switch mode {
+                    case .single:
+                        field("Price", price.map { Format.level($0.rounded()) } ?? "0", $target)
+                        Toggle("Repeat every time it crosses", isOn: $repeats)
+                    case .ladder:
                         field("From", "60000", $from)
                         field("To", "100000", $to)
                         field("Every", "500", $step)
-                    } else {
-                        field("Price", price.map { Format.level($0.rounded()) } ?? "0", $target)
-                        Toggle("Repeat every time it crosses", isOn: $repeats)
+                    case .dayMove:
+                        field("Percent", "5", $percent)
+                    case .periodMove:
+                        field("Percent", "10", $percent)
+                        field("Over days", "7", $days)
+                    case .high52, .low52:
+                        EmptyView()
+                    case .earnings, .dividend:
+                        field("Days before", "1", $days)
                     }
                 } footer: {
                     Text(footer)
@@ -168,16 +228,28 @@ struct AlertEditor: View {
     }
 
     private var footer: String {
-        if isLadder {
+        switch mode {
+        case .single:
+            return repeats ? "You'll be notified every time the price crosses this, going up or down."
+                           : "You'll be notified the first time the price crosses this, then the alert switches off."
+        case .ladder:
             guard let from, let to, let step, from > 0, to > from, step > 0 else {
                 return "You'll be notified each time the price crosses a level, going up or down."
             }
             let count = AlertRule.ladder(cleanSymbol, from: from, to: to, step: step).levelCount
             if count > AlertRule.maxLevels { return "That is \(count) levels. Use a bigger step (the limit is \(AlertRule.maxLevels))." }
             return "\(count) levels: \(Format.level(from)), \(Format.level(from + step)), … up to \(Format.level(to)). You'll be notified each time the price crosses one, going up or down."
+        case .dayMove:
+            return "Once a day, when the price is up or down by this much since the previous close."
+        case .periodMove:
+            return "Once a day, when the price is up or down by this much compared with its close that many days ago."
+        case .high52, .low52:
+            return "Once a day, when the price sets a new 52-week \(mode == .high52 ? "high" : "low")."
+        case .earnings:
+            return "A reminder this many days before the next earnings date Yahoo lists (up to 30)."
+        case .dividend:
+            return "A reminder this many days before the next ex-dividend date Yahoo lists (up to 30)."
         }
-        return repeats ? "You'll be notified every time the price crosses this, going up or down."
-                       : "You'll be notified the first time the price crosses this, then the alert switches off."
     }
 
     private func field(_ title: String, _ prompt: String, _ value: Binding<Double?>) -> some View {

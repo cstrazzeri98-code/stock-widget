@@ -21,7 +21,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     func post(_ hit: AlertRule.Hit) {
         let content = UNMutableNotificationContent()
-        content.title = "\(hit.symbol) \(hit.rising ? "rose above" : "fell below") \(Format.level(hit.level))"
+        content.title = hit.title ?? "\(hit.symbol) \(hit.rising ? "rose above" : "fell below") \(Format.level(hit.level))"
         content.body = "Now \(Format.price(hit.price))"
         content.sound = .default
         content.threadIdentifier = hit.symbol

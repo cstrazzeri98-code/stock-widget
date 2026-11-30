@@ -1,36 +1,60 @@
 # Stock Widget for iOS
 
-A native SwiftUI port of the Android app. It is a first version: the features below work, the rest
-of the Android app is not ported yet.
+A native SwiftUI port of the Android app. Most of the Android features are here; the differences are
+listed at the end.
 
-## What works
+## What it does
 
-- **Watchlist** with live prices, today's change and sparklines, plus an S&P 500 / Nasdaq / Dow strip.
-  Search adds stocks, ETFs, indices and crypto; the list is saved and can be reordered.
-- **Detail page**: price chart (1D to 5Y), key figures and news headlines.
+- **Watchlists**: several named lists with live prices, today's change and sparklines, plus an
+  S&P 500 / Nasdaq / Dow strip. Search adds stocks, ETFs, indices and crypto. Each row says where its
+  price comes from.
+- **Detail page**: line or candlestick chart (1D to 5Y), key figures, fundamentals cards (key
+  statistics, company, financials, dividends, analysts, ownership, fund facts, crypto) and news.
+- **Full-screen chart**: candles of 1, 5, 15 and 30 minutes, 1, 4 and 8 hours, a day, a week or a
+  month. Drag to scroll back, pinch to zoom, press and drag to read a candle.
 - **Live prices** while the app is open: Yahoo's streaming feed for everything, and Coinbase's public
-  trade feed for crypto pairs it lists (several updates a second).
-- **Price alerts** as local notifications: a single price (once or repeating), or a ladder of evenly
-  spaced levels, for example every 500 from 60,000 to 100,000. An alert fires when the price crosses
-  a level in either direction.
+  trade feed for the crypto pairs it lists (several updates a second).
+- **Alerts**: a single price (once or repeating), a ladder of evenly spaced levels (for example every
+  500 from 60,000 to 100,000), a daily or multi-day percentage move, a new 52-week high or low, and
+  reminders before earnings and ex-dividend dates.
+- **Portfolio**: a ledger of buys, sells, dividends, fees, splits and corrections with exact decimal
+  math; holdings, return and allocation; recurring plans with a confirmation inbox; CSV import and
+  export.
+- **Tools**: scenario simulator, diversification, income calendar, compare, and a recurring-investment
+  backtest.
+- **Markets and news**: movers, a heatmap of your watchlist, the market sectors or world indices, and
+  a news feed for the stocks you watch.
+- **Backup and restore** to a file, optionally encrypted with a passphrase; settings, glossary,
+  licenses.
 - **Home-screen widgets**: One Stock (small, and medium with a chart), Stock List (medium and large,
-  with a refresh button) and Ticker Strip (medium). Tapping a stock opens it in the app.
-- **Adaptive layout**: watchlist and detail side by side on wide screens (iPhone Duo open, iPad),
-  a single column on narrow ones (iPhone Duo closed, other iPhones).
+  with a refresh button) and Ticker Strip (medium). The list widgets can follow any watchlist.
+- **Adaptive layout**: two columns on wide screens (iPhone Duo open, iPad), one on narrow ones.
 
-## Not ported yet
+## Alerts when the app is closed
 
-Portfolio ledger and its tools, named watchlists, movers, heatmap, fundamentals cards, CSV import and
-export, backup and restore, percentage / 52-week / earnings alerts, the glossary and translations.
+iOS does not let an app watch prices in the background. Without a server, the app asks for background
+refresh, which iOS runs when it chooses, so an alert can arrive late.
 
-## Limits to know about
+For alerts that arrive at once, run the small server in [`../server`](../server) and enter its address
+and secret under Alerts → Alert server. It watches the same feeds around the clock and sends a push
+through Apple when a price alert is crossed. While connected, the server sends the price-alert
+notifications and the app does not, so nothing arrives twice. The once-a-day alert kinds stay on the
+device.
 
-- **Alerts while the app is closed are best effort.** iOS does not let an app watch prices
-  continuously in the background. The app asks for background refresh, which iOS runs when it
-  chooses, so an alert can arrive late. Instant alerts with the app closed would need a server that
-  watches prices and sends push notifications.
-- Crypto alerts compare Coinbase prices only. Yahoo quotes the same coin slightly differently, and
-  mixing the two would look like a crossing.
+Crypto alerts compare Coinbase prices only. Yahoo quotes the same coin slightly differently, and
+mixing the two would look like a crossing.
+
+## Differences from Android
+
+- Movers are a full list in the Markets tab rather than a strip; there is no movers widget.
+- The heatmap has no "all lists" group; it adds a sector group.
+- Recurring purchases are recorded while the Portfolio tab or plans screen is open, not in the
+  background. Exchange holidays are not known; stocks are treated as trading Monday to Friday.
+- Portfolio exchange rates use today's rate, not the rate on the transaction date.
+- Backups are replace-only and are not readable by the Android app.
+- Settings cover appearance and notifications. The Android options for the index strip, extended
+  hours, refresh cadence and pure-black theme are not ported.
+- English only.
 
 ## Build
 
@@ -43,11 +67,16 @@ xcodegen generate
 open StockWidget.xcodeproj
 ```
 
-To run on a device, pick your team under Signing & Capabilities for both targets. The widgets read
-the watchlist through the app group `group.io.github.sebytzr16.stockwidget`, which has to be
-registered for your team: tick it under App Groups in Signing & Capabilities (a command-line build
-does not register it). Building with `CODE_SIGN_ENTITLEMENTS=` skips the app group; the app then
-still runs, and the widgets show the default list instead of your watchlist.
+To run on a device, pick your team under Signing & Capabilities for both targets. Two capabilities need
+your team's App IDs set up in the Apple developer portal:
 
-`AlertRule.swift` and `PriceStream.swift` have no UI dependencies and can be exercised from a
-command-line Swift file.
+- **App Groups**: register `group.io.github.sebytzr16.stockwidget` (or your own identifier, changed in
+  `project.yml` and `Shared/Shared.swift`) and assign it to both App IDs. The widgets read the
+  watchlists through it.
+- **Push Notifications**: only needed for the alert server.
+
+To build without them, pass `APP_ENTITLEMENTS= WIDGET_ENTITLEMENTS=` to `xcodebuild`. The app then
+still runs; the widgets show the default list and push is off.
+
+The alert rules, price feeds, ledger, CSV, backup container and tool calculations have no UI
+dependencies and can be exercised from a command-line Swift file.

@@ -29,23 +29,23 @@ private func load(_ symbols: [String]) async -> Timeline<QuotesEntry> {
     return Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(Double(minutes) * 60)))
 }
 
-/// The first `count` stocks of the app's watchlist.
-struct WatchlistProvider: TimelineProvider {
+/// The first `count` stocks of the chosen watchlist, or of the one open in the app.
+struct WatchlistProvider: AppIntentTimelineProvider {
     let count: Int
 
-    private var symbols: [String] { Array(SharedDefaults.symbols.prefix(count)) }
-
-    func placeholder(in context: Context) -> QuotesEntry { .sample(symbols) }
-
-    func getSnapshot(in context: Context, completion: @escaping (QuotesEntry) -> Void) {
-        if context.isPreview { return completion(.sample(symbols)) }
-        let symbols = symbols
-        Task { completion(await load(symbols).entries[0]) }
+    private func symbols(_ intent: SelectWatchlistIntent?) -> [String] {
+        Array(SharedDefaults.symbols(in: intent?.list?.id).prefix(count))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<QuotesEntry>) -> Void) {
-        let symbols = symbols
-        Task { completion(await load(symbols)) }
+    func placeholder(in context: Context) -> QuotesEntry { .sample(symbols(nil)) }
+
+    func snapshot(for configuration: SelectWatchlistIntent, in context: Context) async -> QuotesEntry {
+        if context.isPreview { return .sample(symbols(configuration)) }
+        return await load(symbols(configuration)).entries[0]
+    }
+
+    func timeline(for configuration: SelectWatchlistIntent, in context: Context) async -> Timeline<QuotesEntry> {
+        await load(symbols(configuration))
     }
 }
 

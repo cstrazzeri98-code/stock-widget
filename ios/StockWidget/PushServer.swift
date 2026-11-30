@@ -98,6 +98,18 @@ enum Keychain {
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        #if DEBUG
+        // A development build can be pointed at an alert server when it is launched from a Mac
+        // (devicectl --environment-variables), which saves typing a long secret on the phone.
+        let environment = ProcessInfo.processInfo.environment
+        if let address = environment["STOCKWIDGET_PUSH_ADDRESS"], let secret = environment["STOCKWIDGET_PUSH_SECRET"],
+           !address.isEmpty, !secret.isEmpty {
+            Task { @MainActor in
+                PushServer.address = address
+                PushServer.secret = secret
+            }
+        }
+        #endif
         application.registerForRemoteNotifications()
         return true
     }
