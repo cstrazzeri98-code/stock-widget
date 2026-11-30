@@ -174,13 +174,17 @@ struct ExpandedChartView: View {
     private var atLatest: Bool { scrollX + visible >= Double(bars.count) - 1 }
 
     var body: some View {
-        // A navigation stack only so the Auto button can sit in the toolbar, which the iPhone Duo
+        // A navigation stack only so Close and Auto can sit in the toolbar, which the iPhone Duo
         // shows on its side rail on both screens.
         NavigationStack {
             content
                 .toolbar(.visible, for: .navigationBar)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Close", systemImage: "xmark") { dismiss() }
+                            .labelStyle(.iconOnly)
+                    }
                     ToolbarItem(placement: .topBarTrailing) { autoButton }
                 }
         }
@@ -265,10 +269,6 @@ struct ExpandedChartView: View {
                     .font(.caption2.weight(.medium).monospacedDigit())
                     .foregroundStyle(tone(quote?.change))
             }
-            Button("Close", systemImage: "xmark") { dismiss() }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.circle)
         }
     }
 
