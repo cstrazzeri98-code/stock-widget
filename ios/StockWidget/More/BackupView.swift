@@ -47,7 +47,7 @@ struct BackupView: View {
             } footer: {
                 Text("This backup contains your watchlist, alerts, settings and other personal app data, such as holdings and transactions. Export only if you agree to save that data to the location you choose. "
                      + (encrypt
-                        ? "A passphrase protects this exported file. iChart never saves it, and a forgotten passphrase cannot be recovered."
+                        ? "A passphrase protects this exported file. Stock Widget never saves it, and a forgotten passphrase cannot be recovered."
                         : "Without a passphrase, anyone who gets the file can read it.")
                      + " The alert server address and secret are not included.")
             }
@@ -301,6 +301,6 @@ struct BackupDocument: FileDocument {
     }
 
     static func defaultName() -> String {
-        "iChart-\(Date.now.formatted(.iso8601.year().month().day()))"
+        "StockWidget-\(Date.now.formatted(.iso8601.year().month().day()))"
     }
 }

@@ -23,7 +23,7 @@ struct LicensesView: View {
                     .navigationTitle("MIT License")
                     .navigationBarTitleDisplayMode(.inline)
                 } label: {
-                    LicensesRow(title: "Stock Widget (the Android app iChart is based on)", detail: "MIT License, free and open source")
+                    LicensesRow(title: "Stock Widget for Android (the app this one is based on)", detail: "MIT License, free and open source")
                 }
                 Link(destination: MoreLinks.license) {
                     Label("View the license on GitHub", systemImage: "arrow.up.right.square")
@@ -89,12 +89,12 @@ struct MorePrivacyView: View {
     var body: some View {
         List {
             Section {
-                Text("iChart has no accounts, no ads, no analytics and no crash reporting.")
+                Text("Stock Widget has no accounts, no ads, no analytics and no crash reporting.")
             }
             Section("What stays on your device") {
                 Text("Your watchlist, price alerts and settings, and any holdings, transactions and plans you enter, are saved in the app's private storage. The watchlist is also shared with the app's own home-screen widgets.")
                 Text("If iCloud Backup or device transfer is turned on, iOS may include this data in the backups it makes of your device.")
-                Text("In Backup & restore you can export your data to a location you choose through the iOS file picker, on this device or with a provider you select. Exports offer optional passphrase encryption; iChart never saves the passphrase. The alert server address, its secret and this device's push token are never exported. A confirmed restore saves a copy of the data from before in the app's private storage.")
+                Text("In Backup & restore you can export your data to a location you choose through the iOS file picker, on this device or with a provider you select. Exports offer optional passphrase encryption; Stock Widget never saves the passphrase. The alert server address, its secret and this device's push token are never exported. A confirmed restore saves a copy of the data from before in the app's private storage.")
             }
             Section("What goes over the network") {
                 Text("Yahoo Finance: prices, charts, search results and news headlines for the symbols in your watchlist, portfolio, widgets and alerts, and for the index strip, plus a live price stream while the app is open. Yahoo receives your IP address, the requested symbols and your search text.")
@@ -115,7 +115,7 @@ struct MorePrivacyView: View {
 struct MoreAboutView: View {
     static var appName: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
-            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "iChart"
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? "Stock Widget"
     }
 
     static var version: String {
@@ -133,7 +133,7 @@ struct MoreAboutView: View {
                 LabeledContent("Version", value: Self.version)
                 LabeledContent("Build", value: build)
             } footer: {
-                Text("Prices come from Yahoo Finance and may be delayed. For information only, not investment advice. iChart is not affiliated with Yahoo or Coinbase.")
+                Text("Prices come from Yahoo Finance and may be delayed. For information only, not investment advice. Stock Widget is not affiliated with Yahoo or Coinbase.")
             }
             Section {
                 Link(destination: MoreLinks.source) {

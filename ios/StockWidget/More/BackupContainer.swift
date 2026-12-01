@@ -34,7 +34,7 @@ enum BackupError: Error, Equatable {
 
     var message: String {
         switch self {
-        case .invalid: "This file does not match the iChart backup format."
+        case .invalid: "This file does not match the Stock Widget backup format."
         case .version: "This app version cannot restore this data."
         case .tooLarge: "This backup exceeds the supported size."
         case .authentication: "The passphrase is incorrect or the encrypted backup was damaged."

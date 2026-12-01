@@ -39,7 +39,7 @@ targets:
     info:
       path: StockWidget/Info.plist
       properties:
-        CFBundleDisplayName: iChart
+        CFBundleDisplayName: Stock Widget
         CFBundleShortVersionString: "2.0.0"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
@@ -88,7 +88,7 @@ targets:
     info:
       path: StockWidgetExtension/Info.plist
       properties:
-        CFBundleDisplayName: iChart
+        CFBundleDisplayName: Stock Widget
         CFBundleShortVersionString: "2.0.0"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:

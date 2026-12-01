@@ -25,7 +25,7 @@ struct AlertsView: View {
         List {
                 if denied {
                     Section {
-                        Label("Notifications are turned off for iChart. Turn them on in Settings to get alerts.",
+                        Label("Notifications are turned off for Stock Widget. Turn them on in Settings to get alerts.",
                               systemImage: "bell.slash")
                         Button("Open Settings") {
                             if let url = URL(string: UIApplication.openNotificationSettingsURLString) {

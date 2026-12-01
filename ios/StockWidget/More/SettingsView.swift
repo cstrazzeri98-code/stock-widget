@@ -77,14 +77,14 @@ struct SettingsView: View {
                 Text("Alerts")
             } footer: {
                 Text(notifications == .denied
-                     ? "Notifications are turned off for iChart. Turn them on to get a notification when an alert triggers."
+                     ? "Notifications are turned off for Stock Widget. Turn them on to get a notification when an alert triggers."
                      : "Get a notification when an alert triggers.")
             }
 
             LiveTickerSection()
 
             Section {
-                Button("Open iChart in iOS Settings") { open(UIApplication.openSettingsURLString) }
+                Button("Open Stock Widget in iOS Settings") { open(UIApplication.openSettingsURLString) }
             } footer: {
                 Text("Background refresh and mobile data are set there.")
             }
@@ -140,7 +140,7 @@ private struct LiveTickerSection: View {
         } header: {
             Text("Lock Screen and Dynamic Island")
         } footer: {
-            Text("Shows the price on the Lock Screen and in the Dynamic Island. With the alert server connected it keeps updating while iChart is closed. iOS ends it after 8 hours; opening iChart starts it again. iOS always gives a Live Activity both places; with one chosen, the other stays empty (a plain pill in the Dynamic Island, or a small blank space on the Lock Screen). For a home or Lock Screen widget, edit your screen and add iChart.")
+            Text("Shows the price on the Lock Screen and in the Dynamic Island. With the alert server connected it keeps updating while Stock Widget is closed. iOS ends it after 8 hours; opening Stock Widget starts it again. iOS always gives a Live Activity both places; with one chosen, the other stays empty (a plain pill in the Dynamic Island, or a small blank space on the Lock Screen). For a home or Lock Screen widget, edit your screen and add Stock Widget.")
         }
     }
 }

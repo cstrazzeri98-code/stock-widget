@@ -75,7 +75,7 @@ final class LiveTicker {
 
     func start() async {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            note = "Live Activities are turned off for iChart in iOS Settings."
+            note = "Live Activities are turned off for Stock Widget in iOS Settings."
             return
         }
         for activity in Activity<TickerAttributes>.activities
@@ -102,7 +102,7 @@ final class LiveTicker {
                                                 pushType: PushServer.hasSettings ? .token : nil)
             lastState = state
             lastUpdate = .now
-            note = PushServer.hasSettings ? nil : "Without an alert server the price only moves while iChart is open."
+            note = PushServer.hasSettings ? nil : "Without an alert server the price only moves while Stock Widget is open."
             watchPushToken(activity)
         } catch {
             note = "iOS didn't start the Live Activity: \(error.localizedDescription)"

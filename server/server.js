@@ -1,4 +1,4 @@
-// iChart alert server: watches live prices for every registered device's alerts and sends
+// Stock Widget alert server: watches live prices for every registered device's alerts and sends
 // a push notification the moment a price crosses a level. It also keeps Live Activities (a price on
 // the Lock Screen and in the Dynamic Island) moving while the app is closed.
 // No dependencies; needs Node 22 or newer.

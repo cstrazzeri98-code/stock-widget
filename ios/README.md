@@ -1,6 +1,6 @@
-# iChart (iOS)
+# Stock Widget for iOS
 
-iChart is a native SwiftUI port of the Android app Stock Widget (github.com/sebytzr16/stock-widget). Most of the Android features are here; the differences are
+A native SwiftUI port of the Android app. Most of the Android features are here; the differences are
 listed at the end.
 
 ## What it does
