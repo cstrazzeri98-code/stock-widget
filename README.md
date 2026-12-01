@@ -1,6 +1,6 @@
 # Stock Widget
 
-A light, fast Android app and set of home-screen widgets for keeping an eye on stocks, ETFs, indices and crypto. No account, no ads, no tracking.
+A light, ios ported from android app and set of home-screen widgets for keeping an eye on stocks, ETFs, indices and crypto. No account, no ads, no tracking.
 
 ## What's new in 2.0
 
