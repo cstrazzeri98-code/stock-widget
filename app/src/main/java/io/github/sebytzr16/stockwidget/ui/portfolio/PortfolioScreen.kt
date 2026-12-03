@@ -317,6 +317,8 @@ fun PortfolioScreen(
             when (sheet) {
                 is HoldingSheetState.Actions -> HoldingActionsSheet(
                     holding = sheet.holding,
+                    dripEnabled = sheet.holding.symbol in user.dripSymbols,
+                    onDrip = { vm.setDrip(sheet.holding.symbol, it) },
                     onEdit = { holdingSheet = HoldingSheetState.Edit(sheet.holding) },
                     onDelete = {
                         deleteTarget = sheet.holding
@@ -1142,6 +1144,8 @@ private fun HoldingRow(
 @Composable
 private fun HoldingActionsSheet(
     holding: HoldingAnalytics,
+    dripEnabled: Boolean,
+    onDrip: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTransactions: () -> Unit,
@@ -1154,6 +1158,18 @@ private fun HoldingActionsSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
         )
+        // Dividend reinvestment: a recorded dividend also buys the shares its cash would buy.
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.reinvest_dividends), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.reinvest_dividends_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.Switch(checked = dripEnabled, onCheckedChange = onDrip)
+        }
         SheetAction(stringResource(R.string.edit_position), onClick = onEdit)
         SheetAction(stringResource(R.string.delete_position), color = MaterialTheme.colorScheme.error, onClick = onDelete)
         SheetAction(stringResource(R.string.transactions), onClick = onTransactions)
@@ -1348,4 +1364,5 @@ private fun transactionSourceLabel(source: TransactionSource): Int = when (sourc
     TransactionSource.ESTIMATED -> R.string.tx_source_estimated
     TransactionSource.IMPORTED -> R.string.tx_source_imported
     TransactionSource.MIGRATED -> R.string.tx_source_migrated
+    TransactionSource.DRIP -> R.string.tx_source_drip
 }

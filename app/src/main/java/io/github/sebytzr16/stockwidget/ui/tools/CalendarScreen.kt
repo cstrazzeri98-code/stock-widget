@@ -31,7 +31,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.eventCalendarDate
+import io.github.sebytzr16.stockwidget.core.exchangeZone
 import io.github.sebytzr16.stockwidget.core.tools.DividendHistory
 import io.github.sebytzr16.stockwidget.core.tools.IncomeCalendar
 import io.github.sebytzr16.stockwidget.core.tools.PlanEntry
@@ -46,6 +49,7 @@ import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
@@ -65,6 +69,19 @@ fun CalendarScreen(vm: AppViewModel, onBack: () -> Unit) {
         user.holdings.mapNotNull { (symbol, holding) ->
             val quantity = holding.quantityExact ?: BigDecimal.valueOf(holding.shares)
             quantity.takeIf { it.signum() > 0 }?.let { symbol to it }
+        }.toMap()
+    }
+    // Average cost per share in the position's major currency, matching the per-share dividend
+    // (dividends are converted to the major unit too, so a GBp stock compares like for like).
+    val averageCosts = remember(user.holdings, market.quotes) {
+        user.holdings.mapNotNull { (symbol, holding) ->
+            val quoteCurrency = market.quotes[symbol]?.currency.orEmpty()
+            val cost = holding.averageCostExact ?: holding.avgCost.toBigDecimal()
+            // Older snapshots store the cost in the quote's minor unit; convert those to major.
+            val major = if (holding.costCurrency.isBlank() || holding.costCurrency != Currencies.unit(quoteCurrency).major) {
+                holding.costInQuoteUnits(quoteCurrency).multiply(BigDecimal.valueOf(Currencies.unit(quoteCurrency).factor))
+            } else cost
+            major.takeIf { it.signum() > 0 }?.let { symbol to it }
         }.toMap()
     }
     val symbols = remember(shares, market.quotes, market.events) {
@@ -99,13 +116,28 @@ fun CalendarScreen(vm: AppViewModel, onBack: () -> Unit) {
     }
 
     val today = remember { LocalDate.now() }
-    val projection = remember(histories, shares, home, market.fx) {
-        IncomeCalendar.project(histories, shares, home, market.fx, today)
+    val projection = remember(histories, shares, home, market.fx, averageCosts) {
+        IncomeCalendar.project(histories, shares, home, market.fx, today, averageCosts)
+    }
+    // Announced ex-dividend dates from the cached fundamentals or the quote's event date, when
+    // Yahoo published one ahead. The quote date is maintained in the exchange's local day.
+    val announced = remember(market.fundamentals, market.quotes) {
+        val fromQuotes = market.quotes.mapNotNull { (symbol, quote) ->
+            quote.dividendDate?.takeIf { it > 0L }
+                ?.let { symbol to eventCalendarDate(it, exchangeZone(quote)) }
+        }.toMap()
+        // Fundamentals keep the raw UTC-midnight instant, so decode it in UTC; using the exchange
+        // zone would move a US ex-date to the previous calendar day.
+        val fromFundamentals = market.fundamentals.mapNotNull { (symbol, fundamentals) ->
+            fundamentals.dividends?.exDate?.takeIf { it > 0L }
+                ?.let { symbol to eventCalendarDate(it, ZoneOffset.UTC) }
+        }.toMap()
+        fromFundamentals + fromQuotes
     }
     var monthOffset by rememberSaveable { mutableIntStateOf(0) }
     val month = remember(monthOffset) { YearMonth.now().plusMonths(monthOffset.toLong()) }
-    val upcoming = remember(histories, shares, home, market.fx, month) {
-        IncomeCalendar.upcoming(histories, shares, home, market.fx, month.atDay(1), 1)
+    val upcoming = remember(histories, shares, home, market.fx, month, announced) {
+        IncomeCalendar.upcoming(histories, shares, home, market.fx, month.atDay(1), 1, announced)
     }
     val plans = remember(vm, month) { vm.data.ledgerSnapshot()?.plans.orEmpty() }
     val planEntries = remember(plans, month) {
@@ -137,6 +169,17 @@ fun CalendarScreen(vm: AppViewModel, onBack: () -> Unit) {
                         )
                         Text(Fmt.money(projection.monthlyTotal?.toDouble(), home), style = MaterialTheme.typography.titleMedium)
                     }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.calendar_yield_on_cost),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            Fmt.percentValue(projection.yieldOnCost?.toDouble()),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
                 }
                 Text(
                     stringResource(R.string.calendar_estimated),
@@ -160,7 +203,8 @@ fun CalendarScreen(vm: AppViewModel, onBack: () -> Unit) {
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                projection.lines.forEach { line ->
+                // Non-payers still count toward the portfolio yield, but not as $0.00 rows here.
+                projection.lines.filterNot { it.samples == 0 && it.annual?.signum() == 0 }.forEach { line ->
                     RowDivider()
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Column(Modifier.weight(1f)) {
@@ -170,6 +214,13 @@ fun CalendarScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            line.yieldOnCost?.let {
+                                Text(
+                                    stringResource(R.string.calendar_yield_on_cost_value, Fmt.percentValue(it.toDouble())),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = LocalPalette.current.text3,
+                                )
+                            }
                         }
                         Text(
                             Fmt.money(line.annual?.toDouble(), home),
@@ -321,9 +372,9 @@ private fun DividendRow(entry: UpcomingDividend) {
                 style = MaterialTheme.typography.bodyLarge,
             )
             Text(
-                stringResource(R.string.calendar_estimated),
+                stringResource(if (entry.announced) R.string.calendar_announced else R.string.calendar_estimated_short),
                 style = MaterialTheme.typography.labelSmall,
-                color = LocalPalette.current.text3,
+                color = if (entry.announced) MaterialTheme.colorScheme.primary else LocalPalette.current.text3,
             )
         }
         Text(

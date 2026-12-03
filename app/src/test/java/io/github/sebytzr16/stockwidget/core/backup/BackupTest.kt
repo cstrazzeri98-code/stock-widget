@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.core.backup
 
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.Watchlist
@@ -264,6 +265,40 @@ class BackupTest {
             Triple(true, updated.userJson, updated.ledgerJson),
             Triple(false, updated.userJson, updated.ledgerJson),
         ), events)
+    }
+
+    @Test fun mergeKeepsLocalDripChoiceButImportsItForNewHoldings() {
+        fun holding() = Holding(shares = 1.0, avgCost = 10.0)
+        // Locally AAPL exists with DRIP off; the backup chose DRIP on for AAPL and MSFT.
+        val local = snapshot(UserData(holdings = mapOf("AAPL" to holding())))
+        val incomingUser = UserData(
+            holdings = mapOf("AAPL" to holding(), "MSFT" to holding()),
+            dripSymbols = setOf("AAPL", "MSFT"),
+        )
+        val result = Backup.prepare(bundle().copy(snapshot = snapshot(incomingUser)), local, RestoreMode.MERGE)
+        // AAPL keeps the local (off) choice; MSFT, being new, brings its DRIP setting in.
+        assertEquals(setOf("MSFT"), result.user.dripSymbols)
+    }
+
+    @Test fun mergedDripChoiceIsNotReenabledFromTheBackupOnReload() {
+        fun holding() = Holding(shares = 1.0, avgCost = 10.0)
+        // Locally AAPL is off; the backup chose DRIP on for the same holding, so the merge keeps none.
+        val local = snapshot(UserData(holdings = mapOf("AAPL" to holding())))
+        val incomingUser = UserData(holdings = mapOf("AAPL" to holding()), dripSymbols = setOf("AAPL"))
+        val result = Backup.prepare(bundle().copy(snapshot = snapshot(incomingUser)), local, RestoreMode.MERGE)
+        assertTrue(result.user.dripSymbols.isEmpty())
+        // The persisted snapshot must agree, or a restart would re-enable AAPL's reinvestment.
+        assertTrue(Codec.decodeUser(result.snapshot.userJson).dripSymbols.isEmpty())
+    }
+
+    @Test fun unknownSourceRowIsKeptRawInsteadOfFailingTheRestore() {
+        val row = """{"id":"future","symbol":"AAPL","type":"BUY","tradeTime":1,"quantity":"1","unitPrice":"10",""" +
+            """"currency":"USD","fees":"0","source":"FUTURE","status":"CONFIRMED"}"""
+        val ledger = """{"version":1,"transactions":[$row],"plans":[],"occurrences":[]}"""
+        val source = bundle().copy(snapshot = BackupSnapshot(Codec.encodeUser(UserData()), ledger))
+        val result = Backup.prepare(source, empty, RestoreMode.REPLACE)
+        assertEquals(1, result.preview.counts.unknownLedgerRows)
+        assertEquals(row, result.ledger.rawRows.transactions.single().json)
     }
 
     @Test fun widgetMergeKeepsLocalBindingAndPreservesCollidingImportDetached() {

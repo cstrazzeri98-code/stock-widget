@@ -76,6 +76,10 @@ object Codec {
         if (u.detachedWidgetIds.isNotEmpty()) {
             put("widgetConfigsDetached", JSONArray().apply { u.detachedWidgetIds.forEach { put(it) } })
         }
+        // Additive and optional: a file without "drip" simply has no reinvesting holdings.
+        if (u.dripSymbols.isNotEmpty()) {
+            put("drip", JSONArray().apply { u.dripSymbols.sorted().forEach { put(it) } })
+        }
     }
 
     fun decodeUser(json: String): UserData = decodeUser(JSONObject(json))
@@ -202,9 +206,13 @@ object Codec {
         // widgets were placed before configs existed) are backfilled instead of lost.
         val legacy = WidgetConfigCodec.migrateLegacy(widgets, widgetThemes)
         val widgetConfigs = legacy.filterKeys { it !in decodedConfigs && it !in rawConfigs } + decodedConfigs
+        val dripSymbols = o.optJSONArray("drip")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+        }.orEmpty()
         return UserData(
             listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
             widgetConfigs, rawConfigs, watchlists, activeWatchlistId, detachedIds.intersect(rawConfigs.keys),
+            dripSymbols,
         )
     }
 

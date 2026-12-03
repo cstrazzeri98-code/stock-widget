@@ -49,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.ChartRange
+import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Indices
@@ -81,6 +83,8 @@ import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.chartBars
 import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.dividends.DividendMetrics
+import io.github.sebytzr16.stockwidget.ui.detail.cards.DividendGrowthCard
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.AlertUi
@@ -108,6 +112,7 @@ import io.github.sebytzr16.stockwidget.ui.detail.cards.KeyStatisticsCard
 import io.github.sebytzr16.stockwidget.ui.news.NewsSectionContent
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.transactions.TransactionEditor
+import java.time.LocalDate
 import java.util.Calendar
 import kotlin.math.abs
 
@@ -138,6 +143,18 @@ fun DetailScreen(
     val user by vm.user.collectAsStateWithLifecycle()
     val ledger by vm.ledger.collectAsStateWithLifecycle()
     val compareSymbols by vm.compareSymbols.collectAsStateWithLifecycle()
+    // The cash-dividend history for the growth card; cached for a day by the repository.
+    val dividendHistory by produceState<List<io.github.sebytzr16.stockwidget.core.tools.DividendEvent>>(
+        emptyList(), symbol,
+    ) {
+        value = try {
+            vm.data.events(symbol)?.dividends.orEmpty()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
     var sheet by rememberSaveable(symbol) { mutableStateOf<String?>(null) }
     // Remember the id, not the alert object: a rotation restores the sheet, so the alert it edits
     // is resolved from the current list instead of being lost and creating a duplicate on save.
@@ -224,11 +241,29 @@ fun DetailScreen(
                 // One key-statistics card, then the type-specific fundamentals cards.
                 KeyStatisticsCard(d, fundamentals)
                 FundamentalsSection(d, fundamentals)
+                val dividendGrowth = remember(dividendHistory, symbol) {
+                    DividendMetrics.growth(dividendHistory, LocalDate.now())
+                }
+                if (dividendGrowth != null) DividendGrowthCard(dividendGrowth)
+                val yieldOnCost = remember(dividendHistory, d.holding, d.quote) {
+                    val quoteCurrency = d.quote?.currency.orEmpty()
+                    val annual = DividendMetrics.trailingPerShareMajor(dividendHistory, quoteCurrency, LocalDate.now())
+                    // Both figures must be in the major unit: the dividend is converted, so the
+                    // average cost is too (older snapshots may store it in the quote's minor unit).
+                    val cost = d.holding?.let { holding ->
+                        val major = Currencies.unit(quoteCurrency).major
+                        val raw = holding.averageCostExact ?: holding.avgCost.toBigDecimal()
+                        if (holding.costCurrency.isNotBlank() && holding.costCurrency == major) raw
+                        else holding.costInQuoteUnits(quoteCurrency).multiply(java.math.BigDecimal.valueOf(Currencies.unit(quoteCurrency).factor))
+                    }
+                    DividendMetrics.yieldOnCostPercent(annual, cost)?.let { Fmt.percentValue(it.toDouble()) }
+                }
                 if (d.canHold && d.quote != null) PositionCard(
                     d,
                     onEdit = { sheet = "hold" },
                     onAddTransaction = { sheet = "tx" },
                     onHistory = { onTransactions(symbol) },
+                    yieldOnCost = yieldOnCost,
                 )
                 else d.positionWarning?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -552,7 +587,13 @@ private fun RangePicker(selected: ChartRange, onPick: (ChartRange) -> Unit) {
 }
 
 @Composable
-private fun PositionCard(d: DetailUi, onEdit: () -> Unit, onAddTransaction: () -> Unit, onHistory: () -> Unit) {
+private fun PositionCard(
+    d: DetailUi,
+    onEdit: () -> Unit,
+    onAddTransaction: () -> Unit,
+    onHistory: () -> Unit,
+    yieldOnCost: String? = null,
+) {
     val p = d.position
     SectionCard {
         CardTitle(stringResource(R.string.your_position)) {
@@ -587,6 +628,9 @@ private fun PositionCard(d: DetailUi, onEdit: () -> Unit, onAddTransaction: () -
                 LabeledValue(stringResource(R.string.today), p.day, Modifier.weight(1f), valueColor = trendColor(p.dayUp))
             }
             LabeledValue(stringResource(R.string.total_return), p.total, Modifier.padding(top = 12.dp), valueColor = trendColor(p.totalUp))
+            if (yieldOnCost != null) {
+                LabeledValue(stringResource(R.string.yield_on_cost), yieldOnCost, Modifier.padding(top = 12.dp))
+            }
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onAddTransaction) { Text(stringResource(R.string.add_transaction)) }
                 TextButton(onClick = onHistory) { Text(stringResource(R.string.transaction_history)) }

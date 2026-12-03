@@ -185,6 +185,9 @@ internal object Backup {
         val storedUser = if (merging) localJson else incomingJson
         if (merging) {
             incomingJson.keys().forEach { if (!storedUser.has(it)) storedUser.put(it, incomingJson.get(it)) }
+            // The merged DRIP choice is authoritative. An empty merge omits the key from `known`,
+            // so the copied incoming "drip" must not be allowed to survive and re-enable it.
+            storedUser.remove("drip")
         }
         val known = Codec.encodeUserObject(user)
         storedUser.remove("widgetConfigsDetached")

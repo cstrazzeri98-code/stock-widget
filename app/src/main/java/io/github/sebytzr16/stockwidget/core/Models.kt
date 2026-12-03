@@ -283,6 +283,11 @@ data class UserData(
     val activeWatchlistId: String = DEFAULT_WATCHLIST_ID,
     /** Raw widget configs waiting for an installed id or an explicit launcher remap. */
     val detachedWidgetIds: Set<Int> = emptySet(),
+    /**
+     * Symbols whose dividends are reinvested automatically (DRIP). Kept here rather than on
+     * [Holding] because holdings are rebuilt from the ledger on every save. Empty by default.
+     */
+    val dripSymbols: Set<String> = emptySet(),
 )
 
 /** The last fetched market data. Rebuilt on every refresh. */
