@@ -27,15 +27,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -320,8 +320,7 @@ fun PortfolioScreen(
     }
 }
 
-/** The portfolio hub: every ledger and analytics entry point lives here. */
-@OptIn(ExperimentalLayoutApi::class)
+/** The portfolio hub: one compact overflow menu keeps every ledger and analytics entry point. */
 @Composable
 private fun PortfolioActions(
     inboxCount: Int,
@@ -330,40 +329,70 @@ private fun PortfolioActions(
     onNavigate: (String) -> Unit,
     onBackup: () -> Unit,
 ) {
+    var expanded by remember { mutableStateOf(false) }
     SectionCard {
-        CardTitle(stringResource(R.string.group_portfolio_tools))
-        FlowRow(
-            Modifier.padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ActionButton(stringResource(R.string.transactions), onClick = onTransactions)
-            ActionButton(stringResource(R.string.recurring_plans), badge = inboxCount, onClick = onPlans)
-            ActionButton(stringResource(R.string.tools_scenario), onClick = { onNavigate(Routes.SCENARIO) })
-            ActionButton(stringResource(R.string.tools_backtest), onClick = { onNavigate(Routes.BACKTEST) })
-            ActionButton(stringResource(R.string.tools_calendar), onClick = { onNavigate(Routes.CALENDAR) })
-            ActionButton(stringResource(R.string.tools_compare), onClick = { onNavigate(Routes.COMPARE) })
-            ActionButton(stringResource(R.string.tools_diversification), onClick = { onNavigate(Routes.DIVERSIFICATION) })
-            ActionButton(stringResource(R.string.backup_title), onClick = onBackup)
-        }
-        if (inboxCount > 0) {
-            Text(
-                stringResource(R.string.recurring_review_count, inboxCount),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ActionButton(label: String, badge: Int = 0, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)) {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        if (badge > 0) {
-            Spacer(Modifier.width(6.dp))
-            Badge { Text(badge.toString()) }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.group_portfolio_tools), style = MaterialTheme.typography.titleSmall)
+                if (inboxCount > 0) {
+                    Text(
+                        stringResource(R.string.recurring_review_count, inboxCount),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { expanded = true }) {
+                    AppIcon(R.drawable.ic_more_vert, stringResource(R.string.portfolio_tools_menu))
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    fun pick(action: () -> Unit) {
+                        expanded = false
+                        action()
+                    }
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.transactions)) },
+                        onClick = { pick(onTransactions) },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (inboxCount > 0) {
+                                    stringResource(R.string.recurring_plans_count, inboxCount)
+                                } else {
+                                    stringResource(R.string.recurring_plans)
+                                },
+                            )
+                        },
+                        onClick = { pick(onPlans) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tools_scenario)) },
+                        onClick = { pick { onNavigate(Routes.SCENARIO) } },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tools_backtest)) },
+                        onClick = { pick { onNavigate(Routes.BACKTEST) } },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tools_calendar)) },
+                        onClick = { pick { onNavigate(Routes.CALENDAR) } },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tools_compare)) },
+                        onClick = { pick { onNavigate(Routes.COMPARE) } },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.tools_diversification)) },
+                        onClick = { pick { onNavigate(Routes.DIVERSIFICATION) } },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.backup_title)) },
+                        onClick = { pick(onBackup) },
+                    )
+                }
+            }
         }
     }
 }

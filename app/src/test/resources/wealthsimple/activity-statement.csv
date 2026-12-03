@@ -1,0 +1,5 @@
+Date,Action,Symbol,Description,Quantity,Price,Amount,Currency,Exchange Rate,Account
+2024-01-15,Buy,VFV.TO,Vanguard S&P 500 Index ETF,10,100.50,-1005.00,CAD,1.0,TFSA
+2024-02-15,Sell,VFV.TO,Vanguard S&P 500 Index ETF,2,110.00,220.00,CAD,1.0,TFSA
+2024-03-01,Dividend,VFV.TO,Vanguard S&P 500 Index ETF,,,25.00,CAD,1.0,TFSA
+2024-04-01,Deposit,,,,,1000.00,CAD,1.0,TFSA

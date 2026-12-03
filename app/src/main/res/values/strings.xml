@@ -368,6 +368,7 @@
     <string name="privacy_show">Show balances</string>
     <string name="privacy_hide">Hide balances</string>
     <string name="group_portfolio_tools">Portfolio tools</string>
+    <string name="portfolio_tools_menu">More portfolio tools</string>
     <string name="portfolio_value">Market value</string>
     <string name="portfolio_day_change">Today</string>
     <string name="portfolio_invested">Cost basis</string>
@@ -567,11 +568,20 @@
     <string name="csv_field_type">Type</string>
     <string name="csv_field_quantity">Quantity</string>
     <string name="csv_field_price">Price</string>
+    <string name="csv_field_cost">Total cost</string>
     <string name="csv_field_currency">Currency</string>
     <string name="csv_field_fees">Fees</string>
     <string name="csv_field_fx">FX rate</string>
     <string name="csv_field_note">Note</string>
     <string name="csv_field_status">Status</string>
+    <string name="csv_field_exchange">Exchange</string>
+    <string name="csv_preview_source">Detected source: %1$s</string>
+    <string name="csv_source_generic">Generic file</string>
+    <string name="csv_source_stock_widget">Stock Widget</string>
+    <string name="csv_source_wealthsimple">Wealthsimple</string>
+    <string name="csv_type_needed">This file has no type column. Pick the type to import every row as.</string>
+    <string name="csv_issue_cost">Invalid total cost</string>
+    <string name="csv_issue_ignored">Cash transfer or deposit, skipped</string>
     <string name="csv_preview_summary">%1$d rows ready · %2$d duplicates skipped</string>
     <string name="csv_preview_confirm">Import %1$d</string>
     <string name="csv_row_summary">Line %1$d · %2$s · %3$s · %4$s</string>
@@ -588,7 +598,11 @@
     <string name="csv_issue_status">Only confirmed transactions can be imported</string>
     <string name="msg_csv_exported">Transactions exported.</string>
     <string name="msg_csv_export_failed">Could not export the file.</string>
-    <string name="msg_csv_import_failed">Could not read that CSV file.</string>
+    <string name="msg_csv_import_failed">Could not read that file. Use a CSV, TSV, TXT or Stock Widget backup file.</string>
+    <string name="msg_holdings_exported">Holdings exported.</string>
+    <string name="csv_export_holdings">Export holdings CSV</string>
+    <string name="msg_backup_import_failed">Could not read that backup file.</string>
+    <string name="msg_backup_import_use_screen">This backup is encrypted or unreadable here. Open Backup &amp; restore to import it.</string>
     <string name="msg_import_done">Imported %1$s transactions.</string>
     <string name="msg_import_duplicates">Those transactions already exist in the ledger. Nothing was imported.</string>
     <string name="msg_transaction_saved">Transaction saved.</string>
@@ -600,6 +614,7 @@
 
     <!-- Recurring investments -->
     <string name="recurring_plans">Recurring investments</string>
+    <string name="recurring_plans_count">Recurring investments (%1$d)</string>
     <string name="recurring_timing">Background checks run at least 15 minutes apart and estimates may appear later than scheduled. No trades are placed.</string>
     <string name="recurring_add">New plan</string>
     <string name="recurring_edit">Edit plan</string>
@@ -854,6 +869,8 @@
     <string name="backup_encrypt_hint">A passphrase protects this exported file. Android device backup uses separate rules.</string>
     <string name="backup_export">Export backup</string>
     <string name="backup_import">Import backup</string>
+    <string name="backup_import_title">Restore this backup?</string>
+    <string name="backup_import_message">This file contains %1$d watchlists, %2$d symbols, %3$d transactions, %4$d plans, %5$d alerts and %6$d widgets. Restoring replaces your current app data. A safety copy is saved in private app storage.</string>
     <string name="backup_preview_title">Restore preview</string>
     <string name="backup_date">Backup date: %1$s</string>
     <string name="backup_counts">In this backup: %1$d watchlists, %2$d symbols, %3$d transactions, %4$d plans, %5$d alerts, %6$d widgets.</string>

@@ -276,6 +276,7 @@ class Repository internal constructor(
         fallbackHoldings = prepared.user.holdings
         _user.value = prepared.user
         updateWidgets()
+        refreshAfterImport()
         scope.launch {
             if (before.settings.refreshMinutes != prepared.user.settings.refreshMinutes) {
                 platform.scheduleRefresh(prepared.user.settings.refreshMinutes)
@@ -292,6 +293,19 @@ class Repository internal constructor(
     }
 
     fun isTracked(symbol: String): Boolean = _user.value.items.any { it.symbol == symbol }
+
+    /**
+     * After a backup restore or a CSV import the cached quotes may come from another device or
+     * be missing altogether, which leaves list sparklines flat until each stock is opened.
+     * Fetches every tracked symbol at once through the normal refresh, so quotes, the 1-day
+     * charts behind the sparklines and the widgets all update together.
+     */
+    fun refreshAfterImport() {
+        scope.launch {
+            refresh(force = true)
+            updateWidgets()
+        }
+    }
 
     /** Adds a stock to the active list; false when it is already there. */
     fun add(symbol: String, name: String): Boolean =

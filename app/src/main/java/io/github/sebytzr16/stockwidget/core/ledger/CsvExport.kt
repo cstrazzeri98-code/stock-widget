@@ -40,4 +40,32 @@ object CsvExport {
         }
 
     fun fileName(date: LocalDate = LocalDate.now()): String = "stock-widget-transactions-$date.csv"
+
+    val HOLDINGS_HEADER = listOf("symbol", "type", "date", "quantity", "avg_cost", "currency", "invested")
+
+    /**
+     * The open positions as a plain table, amounts in plain dot decimals like the ledger CSV. A
+     * date column (the export day) and a BUY type make the file re-importable as opening positions.
+     */
+    fun encodeHoldings(positions: Map<String, LedgerPosition>, date: LocalDate = LocalDate.now()): String {
+        val lines = mutableListOf(encodeRow(HOLDINGS_HEADER, ','))
+        positions.forEach { (symbol, position) ->
+            if (position.quantity.signum() == 0) return@forEach
+            lines += encodeRow(
+                listOf(
+                    symbol,
+                    TransactionType.BUY.name,
+                    date.toString(),
+                    position.quantity.toPlainString(),
+                    position.averageCost.toPlainString(),
+                    position.currency,
+                    position.investedAmount.toPlainString(),
+                ),
+                ',',
+            )
+        }
+        return lines.joinToString("\r\n", postfix = "\r\n")
+    }
+
+    fun holdingsFileName(date: LocalDate = LocalDate.now()): String = "stock-widget-holdings-$date.csv"
 }

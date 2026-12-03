@@ -1,0 +1,4 @@
+Account,Symbol,Name,Quantity,Market Value,Book Value,Gain/Loss ($),Gain/Loss (%),Currency,Exchange
+TFSA,VFV.TO,Vanguard S&P 500 Index ETF,12.3456,1234.56,1100.00,134.56,12.23%,CAD,TSX
+TFSA,AAPL,Apple Inc.,5,1000.00,900.00,100.00,11.11%,USD,NYSE
+RRSP,SHOP.TO,Shopify Inc.,3,300.00,270.00,30.00,11.11%,CAD,TSX
