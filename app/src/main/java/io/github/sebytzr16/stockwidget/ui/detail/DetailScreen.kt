@@ -74,6 +74,7 @@ import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
@@ -97,6 +98,7 @@ import io.github.sebytzr16.stockwidget.ui.components.chart.ChartSettings
 import io.github.sebytzr16.stockwidget.ui.components.chart.ChartSettingsSaver
 import io.github.sebytzr16.stockwidget.ui.components.chart.ComparePickerSheet
 import io.github.sebytzr16.stockwidget.ui.components.chart.FullscreenChart
+import io.github.sebytzr16.stockwidget.ui.components.chart.ChartAlertActions
 import io.github.sebytzr16.stockwidget.ui.components.chart.StockChart
 import io.github.sebytzr16.stockwidget.ui.components.chart.chartCandidate
 import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
@@ -140,6 +142,7 @@ fun DetailScreen(
     // Remember the id, not the alert object: a rotation restores the sheet, so the alert it edits
     // is resolved from the current list instead of being lost and creating a duplicate on save.
     var editingAlertId by rememberSaveable(symbol) { mutableStateOf<Long?>(null) }
+    var chartAlertId by rememberSaveable(symbol) { mutableStateOf<Long?>(null) }
     var deletingAlert by remember { mutableStateOf<AlertUi?>(null) }
     var fullscreen by rememberSaveable(symbol) { mutableStateOf(false) }
     var chartSettings by rememberSaveable(symbol, stateSaver = ChartSettingsSaver) { mutableStateOf(ChartSettings()) }
@@ -150,6 +153,12 @@ fun DetailScreen(
     val context = LocalContext.current
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (!granted) vm.message(R.string.msg_notifications_denied)
+    }
+    fun saveAlert(alert: PriceAlert, creating: Boolean) {
+        vm.saveAlert(alert)
+        if (creating && Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(context)) {
+            notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     Scaffold(
@@ -166,7 +175,9 @@ fun DetailScreen(
                 },
                 actions = {
                     if (d?.quote != null) {
-                        IconButton(onClick = { sheet = "alert" }) { AppIcon(R.drawable.ic_bell, stringResource(R.string.price_alerts)) }
+                        IconButton(onClick = { editingAlertId = null; sheet = "alert" }) {
+                            AppIcon(R.drawable.ic_bell, stringResource(R.string.price_alerts))
+                        }
                         IconButton(onClick = { sheet = "share" }) { AppIcon(R.drawable.ic_share, stringResource(R.string.share)) }
                     }
                     if (d != null) {
@@ -247,20 +258,17 @@ fun DetailScreen(
         "hold" -> if (d != null && q != null) {
             HoldingSheet(d, q, onSave = { vm.setHolding(symbol, it); sheet = null }, onDismiss = { sheet = null })
         }
-        "alert" -> if (q != null) {
+        "alert" -> if (q != null && (editingAlertId == null || editingAlert != null)) {
             AlertSheet(
                 q,
                 initial = editingAlert,
                 onSave = {
-                    val creating = editingAlert == null
-                    vm.saveAlert(it)
+                    saveAlert(it, creating = editingAlert == null)
                     editingAlertId = null
                     sheet = null
-                    if (creating && Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(context)) {
-                        notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    }
                 },
-                onDismiss = { sheet = null },
+                onDelete = editingAlert?.let { alert -> { vm.deleteAlert(alert.id); editingAlertId = null; sheet = null } },
+                onDismiss = { editingAlertId = null; sheet = null },
             )
         }
         "share" -> if (q != null) {
@@ -307,6 +315,7 @@ fun DetailScreen(
     }
     // Kept open across range changes: the dialog shows the load itself instead of closing.
     if (fullscreen && d != null) {
+        val alerts = remember(d.alerts) { d.alerts.map { it.alert } }
         FullscreenChart(
             display = d.display,
             chart = chart,
@@ -320,11 +329,32 @@ fun DetailScreen(
             // Stacks one window at a time, so the picker never fights the full-screen view.
             onCompare = { fullscreen = false; sheet = "compare" },
             onClearCompare = { vm.clearCompare() },
-            onDismiss = { fullscreen = false; scrub = null },
+            onDismiss = { fullscreen = false; chartAlertId = null; scrub = null },
             style = user.settings.chartStyle,
             onStyle = { style -> vm.updateSettings { it.copy(chartStyle = style) } },
             loadCandles = if (vm.data.supportsCandleHistory) ({ size, period -> vm.data.candles(symbol, size, period) }) else null,
+            alerts = alerts,
+            alertActions = ChartAlertActions(
+                onCreate = { price, kind -> saveAlert(PriceAlert(NEW_ALERT_ID, symbol, kind, price), creating = true) },
+                onEdit = { chartAlertId = it.id },
+                onMove = { alert, price -> vm.saveAlert(alert.copy(value = price), expected = alert) },
+                onDelete = {
+                    vm.deleteAlert(it.id)
+                    if (chartAlertId == it.id) chartAlertId = null
+                },
+            ),
             rangeChips = { RangePicker(range, vm::setRange) },
+            alertEditor = {
+                alerts.firstOrNull { it.id == chartAlertId }?.let { alert ->
+                    AlertSheet(
+                        q ?: Quote(symbol),
+                        initial = alert,
+                        onSave = { saveAlert(it, creating = false); chartAlertId = null },
+                        onDelete = { vm.deleteAlert(alert.id); chartAlertId = null },
+                        onDismiss = { chartAlertId = null },
+                    )
+                }
+            },
         )
     }
 }
@@ -444,6 +474,7 @@ private fun ChartSection(
     val context = LocalContext.current
     val q = d.quote
     val text3 = LocalPalette.current.text3
+    val alerts = remember(d.alerts) { d.alerts.map { it.alert } }
     // The controls take a row of their own, so the plot is a little taller than it used to be.
     Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(268.dp), contentAlignment = Alignment.Center) {
         when (chart) {
@@ -461,6 +492,7 @@ private fun ChartSection(
                 onClearCompare = onClearCompare,
                 onFullscreen = onFullscreen,
                 style = style,
+                alerts = alerts,
             )
             ChartLoad.Loading -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
             ChartLoad.Failed -> Text(stringResource(R.string.chart_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)

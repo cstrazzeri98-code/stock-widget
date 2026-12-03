@@ -41,6 +41,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.ChartRange
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.chart.CandleInterval
@@ -78,7 +79,10 @@ fun FullscreenChart(
     style: ChartStyle,
     onStyle: (ChartStyle) -> Unit,
     loadCandles: (suspend (CandleInterval, String) -> RangeSeries?)?,
+    alerts: List<PriceAlert>,
+    alertActions: ChartAlertActions,
     rangeChips: (@Composable () -> Unit)? = null,
+    alertEditor: (@Composable () -> Unit)? = null,
 ) {
     val canLoad = loadCandles != null
     var interval by rememberSaveable(symbol) {
@@ -154,6 +158,8 @@ fun FullscreenChart(
                         scrubMode = scrubMode,
                         onToggleScrub = { scrubMode = !scrubMode },
                         onStyleOpen = { styleOpen = true },
+                        alerts = alerts,
+                        alertActions = alertActions,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -161,6 +167,7 @@ fun FullscreenChart(
             }
         }
         if (styleOpen) ChartStyleSheet(style, onStyle, onDismiss = { styleOpen = false })
+        alertEditor?.invoke()
     }
 }
 
@@ -195,6 +202,8 @@ private fun TradingChart(
     scrubMode: Boolean,
     onToggleScrub: () -> Unit,
     onStyleOpen: () -> Unit,
+    alerts: List<PriceAlert>,
+    alertActions: ChartAlertActions,
     modifier: Modifier = Modifier,
 ) {
     val intervalKey = interval?.name.orEmpty()
@@ -284,6 +293,8 @@ private fun TradingChart(
                     modifier = Modifier.fillMaxSize(),
                     style = style,
                     showSession = interval == null && range == ChartRange.D1,
+                    alerts = alerts,
+                    alertActions = alertActions,
                     navigation = ChartNavigation(
                         window, scrubMode, { update -> viewport = update(viewport?.zoom(1.0, 0.0, count) ?: window) }, onEarlier,
                     ),

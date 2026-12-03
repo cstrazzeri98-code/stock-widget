@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerInputScope
 import io.github.sebytzr16.stockwidget.core.chart.ChartPriceRange
+import io.github.sebytzr16.stockwidget.core.chart.ChartViewport
 import kotlin.math.abs
 import kotlin.math.exp
 
@@ -22,6 +23,14 @@ internal class ChartGestureBounds(
 )
 
 private enum class DragRegion { PLOT, PRICE, TIME }
+
+/** A vertical zoom of the price scale around [anchorY], the y where the gesture started. */
+internal fun ChartViewport.zoomPrice(panY: Float, anchorY: Float, frame: ChartGestureBounds): ChartViewport {
+    val height = (frame.priceBottom - frame.top).coerceAtLeast(1f)
+    val anchor = (1 - (anchorY - frame.top) / height).toDouble().coerceIn(0.0, 1.0)
+    val scale = price ?: frame.prices
+    return copy(price = scale.zoom(exp((-panY / height * 2).toDouble()), anchor))
+}
 
 internal suspend fun PointerInputScope.detectChartNavigation(
     navigation: () -> ChartNavigation?,
@@ -54,7 +63,6 @@ internal suspend fun PointerInputScope.detectChartNavigation(
             val nav = navigation() ?: break
             val frame = bounds()
             val width = (frame.right - frame.left).coerceAtLeast(1f)
-            val height = (frame.priceBottom - frame.top).coerceAtLeast(1f)
             val count = barCount()
             val focal = if (zoom == 1.0) 0.5 else {
                 val centroid = event.calculateCentroid(useCurrent = false)
@@ -63,11 +71,7 @@ internal suspend fun PointerInputScope.detectChartNavigation(
             var pastLeft = false
             nav.onViewport { current ->
                 when {
-                    region == DragRegion.PRICE && frame.priceGestures -> {
-                        val anchor = (1 - (down.position.y - frame.top) / height).toDouble().coerceIn(0.0, 1.0)
-                        val scale = current.price ?: frame.prices
-                        current.copy(price = scale.zoom(exp((-pan.y / height * 2).toDouble()), anchor))
-                    }
+                    region == DragRegion.PRICE && frame.priceGestures -> current.zoomPrice(pan.y, down.position.y, frame)
                     region == DragRegion.TIME -> current.zoom(exp((pan.x / width * 2).toDouble()), 1.0, count)
                     region == DragRegion.PLOT -> {
                         val scaled = current.zoom(zoom, focal, count)
