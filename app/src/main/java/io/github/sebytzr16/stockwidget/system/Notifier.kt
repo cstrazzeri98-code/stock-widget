@@ -17,6 +17,7 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertHit
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.exchangeZone
 import io.github.sebytzr16.stockwidget.core.eventCalendarDate
@@ -43,10 +44,14 @@ object Notifier {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission") // checked by canNotify()
-    fun alert(context: Context, hit: AlertHit) {
+    fun alert(context: Context, hit: AlertHit, redact: Boolean = false) {
         if (!canNotify(context)) return
         val q = hit.quote
         val a = hit.alert
+        if (a.kind.isPortfolio) {
+            notifyPortfolio(context, hit, redact)
+            return
+        }
         val price = Fmt.price(q.price, q.currency, q.priceHint)
         val title = when (a.kind) {
             AlertKind.ABOVE -> context.getString(R.string.alert_title_above, q.displaySymbol, Fmt.price(a.value, q.currency, q.priceHint))
@@ -71,6 +76,12 @@ object Notifier {
                 q.displaySymbol,
                 Fmt.priceWithStep(hit.level, a.ladderStep, q.currency, q.priceHint),
             )
+            AlertKind.VOLUME_SPIKE -> context.getString(
+                R.string.alert_title_volume_spike,
+                q.displaySymbol,
+                Fmt.number(hit.volumeRatio ?: a.value, 1),
+            )
+            AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE -> ""
         }
         val at = if (q.marketTime > 0L) q.marketTime else q.fetchedAt
         val text = context.getString(R.string.alert_text, price, Fmt.percent(q.changePercent), timeText(context, at))
@@ -87,6 +98,55 @@ object Notifier {
             .setContentIntent(open)
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .build()
+        NotificationManagerCompat.from(context).notify(a.id.toInt(), notification)
+    }
+
+    /** Portfolio alerts open the portfolio screen; the value is in the home currency. */
+    @SuppressLint("MissingPermission") // checked by canNotify()
+    private fun notifyPortfolio(context: Context, hit: AlertHit, redact: Boolean) {
+        val a = hit.alert
+        val currency = hit.quote.currency
+        val value = hit.portfolioValue ?: hit.level
+        val percent = hit.percent
+        // With Hide balances on, the total and the move are masked and the notification is
+        // hidden from the lock screen, since both reveal private portfolio data.
+        fun money(v: Double?) = Privacy.money(v, currency, enabled = redact)
+        fun percentText(p: Double?, signed: Boolean) =
+            if (redact) Privacy.MASK else Fmt.percent(p, signed)
+        val title = when (a.kind) {
+            AlertKind.PORTFOLIO_ABOVE -> context.getString(
+                R.string.alert_title_portfolio_above,
+                money(value),
+            )
+            AlertKind.PORTFOLIO_BELOW -> context.getString(
+                R.string.alert_title_portfolio_below,
+                money(value),
+            )
+            else -> context.getString(
+                if ((percent ?: 0.0) >= 0.0) R.string.alert_title_portfolio_up else R.string.alert_title_portfolio_down,
+                percentText(percent, signed = false),
+            )
+        }
+        val text = if (a.kind == AlertKind.PORTFOLIO_MOVE) {
+            context.getString(R.string.alert_portfolio_text, money(value))
+        } else {
+            context.getString(R.string.alert_portfolio_text_move, percentText(percent, signed = true))
+        }
+        val open = PendingIntent.getActivity(
+            context,
+            a.id.toInt(),
+            MainActivity.openPortfolioIntent(context),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_stat_alert)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(if (redact) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .build()
         NotificationManagerCompat.from(context).notify(a.id.toInt(), notification)
     }

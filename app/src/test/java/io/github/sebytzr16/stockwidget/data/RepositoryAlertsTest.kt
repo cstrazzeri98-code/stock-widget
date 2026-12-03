@@ -4,13 +4,16 @@ import io.github.sebytzr16.stockwidget.core.AlertHit
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.NewsItem
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.YahooClient
 import io.github.sebytzr16.stockwidget.core.provider.YahooProvider
@@ -230,6 +233,45 @@ class RepositoryAlertsTest {
         failUserRead = true
         repo.checkDateReminders()
         assertEquals(0, effects.notified.size)
+    }
+
+    @Test(timeout = 10_000)
+    fun aPartialPortfolioValuationDoesNotFireAPortfolioAlert() = runBlocking {
+        val now = System.currentTimeMillis()
+        val effects = RecordingEffects()
+        val store = FileStore(temp.root)
+        store.saveUser(
+            UserData(
+                holdings = mapOf(
+                    "AAPL" to Holding(shares = 1.0, avgCost = 50.0),
+                    // MSFT has no quote in this test, so the total is only partially known.
+                    "MSFT" to Holding(shares = 1.0, avgCost = 50.0),
+                ),
+                settings = Settings(homeCurrency = "USD"),
+                alerts = listOf(
+                    PriceAlert(
+                        1L, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_BELOW, 150.0,
+                        // Already evaluated once, so only the value itself is under test.
+                        lastSampleAt = now - 1_000L,
+                    ),
+                ),
+            ),
+        )
+        store.saveMarket(MarketData())
+        val provider = object : MarketDataProvider by RecordingProvider() {
+            override suspend fun quote(symbol: String, name: String?, previous: Quote?): ProviderResult<Quote> {
+                val at = System.currentTimeMillis()
+                return ProviderResult.Success(
+                    Quote(symbol, name ?: symbol, price = 100.0, previousClose = 100.0, fetchedAt = at, marketTime = at, currency = "USD"),
+                )
+            }
+        }
+        val repo = Repository(store, provider, scope, effects, Dispatchers.Unconfined, null)
+
+        // Only AAPL is refreshed; MSFT is still unpriced, so the total must stay unknown.
+        repo.refresh(force = true, only = setOf("AAPL"))
+        assertTrue(effects.notified.isEmpty())
+        assertTrue(repo.user.value.alerts.single().armed)
     }
 
     private fun repository(provider: MarketDataProvider) =

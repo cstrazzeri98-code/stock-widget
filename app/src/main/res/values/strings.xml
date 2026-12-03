@@ -243,8 +243,14 @@
     <string name="alert_kind_earnings">Earnings</string>
     <string name="alert_kind_dividend">Dividend</string>
     <string name="alert_kind_ladder">Price ladder</string>
+    <string name="alert_kind_volume_spike">Volume spike</string>
+    <string name="alert_kind_portfolio_above">Portfolio above</string>
+    <string name="alert_kind_portfolio_below">Portfolio below</string>
+    <string name="alert_kind_portfolio_move">Portfolio day move</string>
     <string name="field_price">Price</string>
     <string name="field_move">Move from previous close</string>
+    <string name="field_volume_ratio">Volume multiple</string>
+    <string name="field_portfolio_value">Portfolio value</string>
     <string name="field_period_days">Days in the period</string>
     <string name="field_days_before">Days before</string>
     <string name="field_ladder_from">From</string>
@@ -260,6 +266,23 @@
     <string name="alert_hint_reminder">Use 1 to 30 days before the date</string>
     <string name="alert_hint_ladder">%1$d levels. Notifies when %2$s crosses any level, then waits 5 minutes</string>
     <string name="alert_hint_ladder_no_quote">%1$d levels. Notifies when %2$s crosses any level, then waits 5 minutes. Levels are checked once a price is available.</string>
+    <string name="alert_hint_volume_spike">Fires at most once a trading day when today\'s volume reaches this multiple of the average volume</string>
+    <string name="alert_hint_portfolio_value">Fires when the total portfolio value in your home currency crosses this level</string>
+    <string name="alert_hint_portfolio_move">Fires at most once a day when the whole portfolio moves this much from the previous close</string>
+    <string name="alert_error_volume_ratio">Enter a multiple from %1$s to %2$s</string>
+    <string name="alert_portfolio_now">Portfolio is at %1$s now</string>
+    <string name="alert_portfolio_no_value">The portfolio total is not available right now</string>
+    <string name="alert_volume_spike">Volume %1$s× average</string>
+    <string name="alert_portfolio_above">Portfolio above %1$s</string>
+    <string name="alert_portfolio_below">Portfolio below %1$s</string>
+    <string name="alert_portfolio_move">Portfolio moves ±%1$s%% in a day</string>
+    <string name="alert_portfolio_above_label">Portfolio value above %1$s</string>
+    <string name="alert_portfolio_below_label">Portfolio value below %1$s</string>
+    <string name="alert_portfolio_move_label">Portfolio moves ±%1$s%% in a day</string>
+    <string name="portfolio_alerts">Portfolio alerts</string>
+    <string name="portfolio_alerts_empty">No portfolio alerts yet.</string>
+    <string name="portfolio_alert_armed">Armed · checked after each refresh</string>
+    <string name="portfolio_alert_fired_today">Fired today · checks once a day</string>
     <string name="alert_error_ladder" formatted="false">Enter a positive price and step</string>
     <string name="alert_error_ladder_levels" formatted="false">Use %1$d levels or fewer</string>
     <string name="alert_fire_once">Fire once</string>
@@ -319,6 +342,13 @@
     <string name="alert_title_earnings">%1$s earnings on %2$s</string>
     <string name="alert_title_dividend">%1$s dividend on %2$s</string>
     <string name="alert_title_ladder">%1$s crossed %2$s</string>
+    <string name="alert_title_volume_spike">%1$s volume is %2$s× its average</string>
+    <string name="alert_title_portfolio_above">Portfolio reached %1$s</string>
+    <string name="alert_title_portfolio_below">Portfolio fell to %1$s</string>
+    <string name="alert_title_portfolio_up">Portfolio is up %1$s today</string>
+    <string name="alert_title_portfolio_down">Portfolio is down %1$s today</string>
+    <string name="alert_portfolio_text">Value now %1$s</string>
+    <string name="alert_portfolio_text_move">Day change %1$s</string>
     <string name="alert_text">Now %1$s (%2$s today) · %3$s</string>
 
     <!-- Heatmap -->

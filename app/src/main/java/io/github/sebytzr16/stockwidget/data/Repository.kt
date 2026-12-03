@@ -558,7 +558,9 @@ class Repository internal constructor(
             val ladder = it.kind == AlertKind.LADDER
             it.copy(
                 enabled = enabled,
-                lastFiredDay = null,
+                // A volume spike's day is its once-per-session record; toggling it must not
+                // forget that it already fired today.
+                lastFiredDay = if (it.kind == AlertKind.VOLUME_SPIKE) it.lastFiredDay else null,
                 armed = true,
                 // A ladder keeps its firing time so a quiet window that is still running is not
                 // cleared; other kinds re-arm from scratch.
@@ -568,7 +570,9 @@ class Repository internal constructor(
                 // instead of replaying a crossing that happened while the alert was off.
                 baseline = if (enabled) baselineFor(it.kind, _market.value.quotes[it.symbol]) else it.baseline,
                 lastPrice = if (enabled && ladder) null else it.lastPrice,
-                lastSampleAt = if (enabled && ladder) 0L else it.lastSampleAt,
+                // A re-enabled portfolio crossing seeds again from its next valuation, so a total
+                // already past the threshold is not announced as a new crossing.
+                lastSampleAt = if (enabled && (ladder || it.kind.isPortfolio)) 0L else it.lastSampleAt,
             )
         })
     }
@@ -613,8 +617,9 @@ class Repository internal constructor(
             val saved = if (newTrigger) {
                 edited.copy(
                     armed = true,
-                    lastFiredDay = null,
-                    lastFiredAt = 0L,
+                    // Editing a volume spike must not forget a hit already sent this session.
+                    lastFiredDay = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredDay else null,
+                    lastFiredAt = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredAt else 0L,
                     lastPrice = null,
                     lastSampleAt = 0L,
                     // Editing a reminder's lead time must not forget the events already notified.
@@ -789,7 +794,9 @@ class Repository internal constructor(
     fun trackedSymbols(u: UserData = _user.value, m: MarketData = _market.value): Set<String> =
         (u.items.map { it.symbol } + u.watchlists.flatMap { it.symbols } + u.widgets.values.flatten() +
             u.widgetConfigs.values.flatMap { (it.source as? WidgetSource.Symbols)?.symbols.orEmpty() } +
-            u.settings.indices + u.holdings.keys + u.alerts.filter { it.enabled }.map { it.symbol } +
+            u.settings.indices + u.holdings.keys +
+            // Portfolio alerts use a placeholder symbol, not a real quote.
+            u.alerts.filter { it.enabled && !it.kind.isPortfolio }.map { it.symbol } +
             moverWidgetSymbols(u, m) + heatmapSectors).toSet()
 
     /**
@@ -1391,19 +1398,102 @@ class Repository internal constructor(
 
     private suspend fun checkAlerts(fresh: Map<String, Quote>, u: UserData) {
         if (!u.settings.alertsEnabled || u.alerts.none { it.enabled }) return
+        val now = System.currentTimeMillis()
         val periodSymbols = u.alerts
             .filter { it.enabled && it.kind == AlertKind.PCT_PERIOD }
             .map { it.symbol }
             .distinct()
         ensureDailyCloses(periodSymbols)
-        val now = System.currentTimeMillis()
-        val result = AlertEngine.evaluate(
-            u.alerts.filter { it.kind != AlertKind.EARNINGS && it.kind != AlertKind.DIVIDEND },
+        // Evaluate every kind that needs no extra request first, so a volume-spike fundamentals
+        // lookup cannot delay price, period and reminder alerts.
+        val independent = AlertEngine.evaluate(
+            u.alerts.filter { it.kind != AlertKind.EARNINGS && it.kind != AlertKind.DIVIDEND && it.kind != AlertKind.VOLUME_SPIKE },
             fresh,
             _market.value.dailyCloses,
             now,
             u.settings.refreshMinutes,
         )
+        applyEvaluation(u.alerts, independent)
+
+        // A volume-spike alert needs the average volume, which only the fundamentals cache
+        // carries; fetch it for the symbols that have one (cached for a day by fundamentals()).
+        val volumeSymbols = u.alerts
+            .filter { it.enabled && it.kind == AlertKind.VOLUME_SPIKE && it.symbol in fresh }
+            .map { it.symbol }
+            .distinct()
+        if (volumeSymbols.isNotEmpty()) {
+            ensureAverageVolumes(volumeSymbols)
+            // Merge the average straight from the cached fundamentals: a Live refresh replaces the
+            // cached quote, and a still-fresh fundamentals entry returns without touching it.
+            val quotes = fresh.mapValues { (symbol, quote) ->
+                val average = cachedFundamentals(symbol)?.stats?.averageVolume3m ?: quote.averageVolume
+                if (average != null && average > 0L) quote.copy(averageVolume = average) else quote
+            }
+            val volume = AlertEngine.evaluate(
+                u.alerts.filter { it.kind == AlertKind.VOLUME_SPIKE },
+                quotes,
+                _market.value.dailyCloses,
+                now,
+                u.settings.refreshMinutes,
+            )
+            applyEvaluation(u.alerts, volume)
+        }
+        checkPortfolioAlerts(now)
+    }
+
+    /** Fetches and caches the fundamentals that carry each symbol's average volume. */
+    private suspend fun ensureAverageVolumes(symbols: List<String>) {
+        if (symbols.isEmpty() || fundamentalsProvider == null) return
+        for (symbol in symbols) fundamentals(symbol)
+    }
+
+    /**
+     * Evaluates the whole-portfolio alerts against the totals in the home currency, using the
+     * cached quotes and FX rates the refresh just updated. A missing price or rate leaves the
+     * total unknown, and an unknown total never fires. Re-reads the user so the price pass that
+     * just ran has already committed its own state.
+     */
+    private fun checkPortfolioAlerts(now: Long) {
+        val u = _user.value
+        if (!u.settings.alertsEnabled) return
+        if (u.alerts.none { it.enabled && it.kind.isPortfolio }) return
+        val market = _market.value
+        val home = u.settings.homeCurrency
+        // An empty, readable ledger is a confirmed value of zero; an unreadable one is unknown.
+        val knownEmpty = u.holdings.isEmpty() && ledger?.canDeriveHoldings() == true
+        // Only value the portfolio from fresh inputs: a quote or rate left over from a failed
+        // request must not fire an alert or move the crossing state.
+        val inputsFresh = u.holdings.isNotEmpty() && u.holdings.keys.all { symbol ->
+            val q = market.quotes[symbol]
+            q != null && AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes) &&
+                Portfolio.rate(market.fx, Currencies.unit(q.currency).major, home) != null
+        }
+        val summary = Portfolio.summarize(u.holdings, market.quotes, market.fx, home)
+        val value: Double? = when {
+            knownEmpty -> 0.0
+            !inputsFresh || summary == null || !summary.complete -> null
+            else -> summary.value
+        }
+        val changePercent = when {
+            value == null -> null
+            knownEmpty -> 0.0
+            else -> summary?.dayChangePercent
+        }
+        // The session of the freshest quote keys the daily move, so a refresh after midnight with
+        // unchanged quotes is still the same trading day.
+        val newest = u.holdings.keys.mapNotNull { market.quotes[it] }
+            .filter { it.marketTime > 0L }
+            .maxByOrNull { it.marketTime }
+        val result = AlertEngine.evaluatePortfolio(
+            u.alerts,
+            value,
+            changePercent,
+            home,
+            now,
+            sessionDay = newest?.let { AlertEngine.localDay(it) },
+        )
+        // Value crossings use the portfolio's own `armed` flag; the daily move is deduplicated
+        // by session, so the same evaluation commitment path applies as for price alerts.
         applyEvaluation(u.alerts, result)
     }
 
@@ -1419,7 +1509,10 @@ class Repository internal constructor(
                 // The disabled state and the cooldown must reach disk before the notification:
                 // otherwise process death right after notifying could let the same alert fire
                 // again. If the write fails, keep the state in memory but do not notify.
-                if (saveUserNow()) committed.hits.forEach(platform::notifyAlert)
+                if (saveUserNow()) {
+                    val redact = current.settings.privacyMask
+                    committed.hits.forEach { platform.notifyAlert(it, redact) }
+                }
                 return
             }
         }
