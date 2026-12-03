@@ -164,6 +164,23 @@ class CodecTest {
     }
 
     @Test
+    fun refreshIntervalFromOlderAndNewerFilesDecodes() {
+        fun every(json: String) = Codec.decodeUser(json).settings.refreshMinutes
+        // Values written by older builds keep their meaning.
+        assertEquals(15, every("""{"settings":{"every":15}}"""))
+        assertEquals(30, every("""{"settings":{"every":30}}"""))
+        assertEquals(60, every("""{"settings":{"every":60}}"""))
+        // The new Live and five-minute values survive a save and load.
+        assertEquals(0, every("""{"settings":{"every":0}}"""))
+        assertEquals(5, every("""{"settings":{"every":5}}"""))
+        assertEquals(0, Codec.decodeUser(Codec.encodeUser(UserData(settings = Settings(refreshMinutes = 0)))).settings.refreshMinutes)
+        assertEquals(5, Codec.decodeUser(Codec.encodeUser(UserData(settings = Settings(refreshMinutes = 5)))).settings.refreshMinutes)
+        // A missing interval keeps the default; an unknown one snaps to a choice in the UI.
+        assertEquals(30, every("""{"settings":{}}"""))
+        assertEquals(15, every("""{"settings":{"every":20}}"""))
+    }
+
+    @Test
     fun brokenFilesFallBackToEmpty() {
         val dir = Files.createTempDirectory("store").toFile()
         File(dir, "user.json").writeText("{not json")

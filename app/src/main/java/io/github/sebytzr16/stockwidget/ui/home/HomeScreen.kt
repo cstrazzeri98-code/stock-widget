@@ -42,6 +42,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -120,6 +121,11 @@ fun HomeScreen(
     var editing by rememberSaveable { mutableStateOf(false) }
     var sorting by rememberSaveable { mutableStateOf(false) }
     BackHandler(enabled = editing) { editing = false }
+    // The Live refresh only touches quotes on screen, so the list tells the loop it is visible.
+    DisposableEffect(vm) {
+        vm.setHomeVisible(true)
+        onDispose { vm.setHomeVisible(false) }
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

@@ -61,6 +61,7 @@ import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MoverCategory
+import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
 import io.github.sebytzr16.stockwidget.system.Notifier
@@ -205,14 +206,16 @@ fun SettingsScreen(
                         Text(stringResource(R.string.refresh_every), style = MaterialTheme.typography.bodyLarge)
                         Text(stringResource(R.string.refresh_every_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Segmented(
-                            options = listOf(
-                                15 to stringResource(R.string.minutes_15),
-                                30 to stringResource(R.string.minutes_30),
-                                60 to stringResource(R.string.hour_1),
-                            ),
+                            options = RefreshSchedule.CHOICES.map { it to stringResource(refreshLabel(it)) },
                             selected = s.refreshMinutes,
                             onSelect = { m -> update { it.copy(refreshMinutes = m) } },
                             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                        Text(
+                            stringResource(R.string.refresh_battery_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
                     RowDivider()
@@ -374,6 +377,15 @@ private fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<M
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+@StringRes
+private fun refreshLabel(minutes: Int): Int = when (minutes) {
+    RefreshSchedule.LIVE -> R.string.refresh_live
+    RefreshSchedule.FIVE_MINUTES -> R.string.minutes_5
+    RefreshSchedule.FIFTEEN_MINUTES -> R.string.minutes_15
+    RefreshSchedule.THIRTY_MINUTES -> R.string.minutes_30
+    else -> R.string.hour_1
 }
 
 @StringRes

@@ -335,9 +335,12 @@
     <string name="group_refresh">Background refresh</string>
     <string name="refresh_every">Refresh every</string>
     <string name="refresh_every_hint">Keeps widgets and alerts up to date</string>
+    <string name="refresh_live">Live</string>
+    <string name="minutes_5">5 min</string>
     <string name="minutes_15">15 min</string>
     <string name="minutes_30">30 min</string>
     <string name="hour_1">1 hour</string>
+    <string name="refresh_battery_note">Live and 5 min use more battery and data.</string>
     <string name="only_when_open">Only while markets are open</string>
     <string name="only_when_open_hint">Saves battery and data. Crypto keeps updating.</string>
     <string name="group_alerts">Alerts</string>

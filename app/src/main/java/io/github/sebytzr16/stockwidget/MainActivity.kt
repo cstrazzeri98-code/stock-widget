@@ -12,6 +12,7 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import io.github.sebytzr16.stockwidget.core.DeepLinks
 import io.github.sebytzr16.stockwidget.system.Shortcuts
 import io.github.sebytzr16.stockwidget.ui.AppRoot
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
@@ -53,6 +54,11 @@ class MainActivity : ComponentActivity() {
         vm.onForeground()
     }
 
+    override fun onStop() {
+        super.onStop()
+        vm.onBackground()
+    }
+
     /**
      * Asks for the screen's fastest mode at the current resolution (120 Hz on most phones that
      * have it), so scrolling and the chart run smoothly instead of at the default 60 Hz.
@@ -67,10 +73,20 @@ class MainActivity : ComponentActivity() {
         window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
     }
 
-    private fun routeFor(intent: Intent?): String? = when (intent?.action) {
-        ACTION_OPEN -> intent.getStringExtra(EXTRA_SYMBOL)?.takeIf { it.isNotBlank() }?.let(Routes::detail)
-        ACTION_SEARCH -> Routes.SEARCH
+    private fun routeFor(intent: Intent?): String? = when {
+        intent == null -> null
+        intent.action == ACTION_OPEN -> intent.getStringExtra(EXTRA_SYMBOL)?.takeIf { it.isNotBlank() }?.let(Routes::detail)
+        intent.action == ACTION_SEARCH -> Routes.SEARCH
+        intent.action == Intent.ACTION_VIEW -> deepLinkSymbol(intent)?.let(Routes::detail)
         else -> null
+    }
+
+    /** The symbol of a stockwidget://symbol/<ticker> link, or null when it is not a valid one. */
+    private fun deepLinkSymbol(intent: Intent): String? {
+        val data = intent.data ?: return null
+        if (!DeepLinks.isSymbolLink(data.scheme, data.host)) return null
+        val symbol = data.pathSegments?.singleOrNull() ?: return null
+        return symbol.takeIf(DeepLinks::isValidSymbol)
     }
 
     companion object {

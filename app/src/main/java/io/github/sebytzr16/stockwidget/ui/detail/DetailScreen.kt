@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,6 +115,8 @@ fun DetailScreen(
     onTransactions: (String) -> Unit = {},
 ) {
     LaunchedEffect(symbol) { vm.select(symbol) }
+    // One stock is on screen at a time; closing it drops it from the Live loop's visible set.
+    DisposableEffect(symbol) { onDispose { vm.clearDetail(symbol) } }
     val detail by vm.detail.collectAsStateWithLifecycle()
     val selection by vm.selection.collectAsStateWithLifecycle()
     val request = selection?.takeIf { it.symbol == symbol } ?: ChartRequest(symbol)
