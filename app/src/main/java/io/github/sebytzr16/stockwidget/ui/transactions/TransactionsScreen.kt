@@ -50,6 +50,11 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.backup.Backup
+import io.github.sebytzr16.stockwidget.core.backup.BackupException
+import io.github.sebytzr16.stockwidget.core.backup.BackupProblem
+import io.github.sebytzr16.stockwidget.core.backup.BackupRestoreTicket
+import io.github.sebytzr16.stockwidget.core.backup.RestoreMode
 import io.github.sebytzr16.stockwidget.core.ledger.CsvExport
 import io.github.sebytzr16.stockwidget.core.ledger.CsvField
 import io.github.sebytzr16.stockwidget.core.ledger.CsvImportPlan
@@ -57,16 +62,22 @@ import io.github.sebytzr16.stockwidget.core.ledger.CsvImportRow
 import io.github.sebytzr16.stockwidget.core.ledger.CsvIssue
 import io.github.sebytzr16.stockwidget.core.ledger.CsvMapping
 import io.github.sebytzr16.stockwidget.core.ledger.CsvMappingRules
+import io.github.sebytzr16.stockwidget.core.ledger.CsvProfile
+import io.github.sebytzr16.stockwidget.core.ledger.CsvProfiles
+import io.github.sebytzr16.stockwidget.core.ledger.CsvSource
 import io.github.sebytzr16.stockwidget.core.ledger.CsvTable
 import io.github.sebytzr16.stockwidget.core.ledger.CsvTables
 import io.github.sebytzr16.stockwidget.core.ledger.DecimalStyle
+import io.github.sebytzr16.stockwidget.core.ledger.ImportFile
 import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
+import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.ledger.planImport
 import io.github.sebytzr16.stockwidget.core.ledger.selection
+import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.ContentMaxWidth
@@ -86,7 +97,22 @@ private data class ImportSession(
     val table: CsvTable,
     val mapping: CsvMapping,
     val style: DecimalStyle,
+    val profile: CsvProfile,
     val plan: CsvImportPlan,
+)
+
+/** What the menu asked the document picker for, so the picked file is handled as that. */
+private enum class ExportKind { TRANSACTIONS_CSV, HOLDINGS_CSV }
+
+/** Broad MIME list: Android reports CSV as text, a spreadsheet or a generic binary file. */
+private val IMPORT_MIME_TYPES = arrayOf(
+    "text/*",
+    "application/csv",
+    "text/comma-separated-values",
+    "application/vnd.ms-excel",
+    "application/json",
+    "application/octet-stream",
+    "*/*",
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -115,6 +141,8 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
     var showMenu by remember { mutableStateOf(false) }
     var importSession by remember { mutableStateOf<ImportSession?>(null) }
     var pendingExport by remember { mutableStateOf<String?>(null) }
+    var pendingExportKind by remember { mutableStateOf(ExportKind.TRANSACTIONS_CSV) }
+    var backupTicket by remember { mutableStateOf<BackupRestoreTicket?>(null) }
 
     val zone = remember { ZoneId.systemDefault() }
     val filtered = remember(transactions, symbolFilter, typeFilter, statusFilter, fromDay, toDay) {
@@ -133,6 +161,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
 
     val createDocument = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         val text = pendingExport
+        val kind = pendingExportKind
         pendingExport = null
         if (uri == null || text == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -142,7 +171,11 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                         ?: throw IOException("No output stream")
                 }.isSuccess
             }
-            vm.message(if (ok) R.string.msg_csv_exported else R.string.msg_csv_export_failed)
+            val done = when (kind) {
+                ExportKind.TRANSACTIONS_CSV -> R.string.msg_csv_exported
+                ExportKind.HOLDINGS_CSV -> R.string.msg_holdings_exported
+            }
+            vm.message(if (ok) done else R.string.msg_csv_export_failed)
         }
     }
 
@@ -155,22 +188,55 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
             return@rememberLauncherForActivityResult
         }
         scope.launch {
-            val table = withContext(Dispatchers.IO) {
+            val read = withContext(Dispatchers.IO) {
                 runCatching {
-                    val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
                         ?: throw IOException("No input stream")
-                    if (text.length > 5_000_000) throw IOException("File too large")
-                    CsvTables.parse(text)
+                    if (bytes.size > 5_000_000) throw IOException("File too large")
+                    bytes
                 }.getOrNull()
             }
-            if (table == null || table.headers.isEmpty()) {
+            if (read == null) {
                 vm.message(R.string.msg_csv_import_failed)
                 return@launch
             }
-            val suggested = CsvMappingRules.suggest(table.headers)
-            val stored = CsvMappingRules.fromStored(user.settings.csvMapping, table.headers)
-            val mapping = CsvMapping(suggested.columns + stored.columns)
-            importSession = session(currentLedger, table, mapping)
+            // Detect from the content: a picked file may be a JSON backup or a delimited table,
+            // whatever its name or MIME type says.
+            val text = withContext(Dispatchers.Default) { ImportFile.decode(read) }
+            when (withContext(Dispatchers.Default) { ImportFile.kind(text) }) {
+                ImportFile.Kind.BACKUP -> {
+                    val source = withContext(Dispatchers.IO) {
+                        runCatching { Backup.decodeIfPlain(read) }.getOrNull()
+                    }
+                    if (source == null) {
+                        // Either encrypted (needs the Backup screen to unlock) or not a backup.
+                        vm.message(R.string.msg_backup_import_use_screen)
+                        return@launch
+                    }
+                    backupTicket = withContext(Dispatchers.IO) {
+                        runCatching { context.repository.previewBackup(source, RestoreMode.REPLACE) }.getOrNull()
+                    }
+                    if (backupTicket == null) {
+                        vm.message(R.string.msg_backup_import_failed)
+                    }
+                }
+                ImportFile.Kind.TABLE -> {
+                    val table = withContext(Dispatchers.Default) { CsvTables.parse(text) }
+                    if (table.headers.isEmpty()) {
+                        vm.message(R.string.msg_csv_import_failed)
+                        return@launch
+                    }
+                    val suggested = CsvMappingRules.suggest(table.headers)
+                    val stored = CsvMappingRules.fromStored(user.settings.csvMapping, table.headers)
+                    val mapping = CsvMapping(suggested.columns + stored.columns)
+                    // Recognise a known product by its headers so the preview can name it.
+                    val profile = CsvProfiles.detect(table.headers)
+                    importSession = withContext(Dispatchers.Default) {
+                        session(currentLedger, table, mapping, profile)
+                    }
+                }
+                ImportFile.Kind.UNKNOWN -> vm.message(R.string.msg_csv_import_failed)
+            }
         }
     }
 
@@ -200,15 +266,27 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                                 enabled = !readOnly,
                                 onClick = {
                                     showMenu = false
-                                    openDocument.launch(arrayOf("text/*", "application/csv", "*/*"))
+                                    openDocument.launch(IMPORT_MIME_TYPES)
                                 },
                             )
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.csv_export)) },
                                 onClick = {
                                     showMenu = false
+                                    pendingExportKind = ExportKind.TRANSACTIONS_CSV
                                     pendingExport = CsvExport.encode(filtered)
                                     createDocument.launch(CsvExport.fileName())
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.csv_export_holdings)) },
+                                onClick = {
+                                    showMenu = false
+                                    pendingExportKind = ExportKind.HOLDINGS_CSV
+                                    pendingExport = CsvExport.encodeHoldings(
+                                        ledger?.transactions?.let(::ledgerPositions).orEmpty(),
+                                    )
+                                    createDocument.launch(CsvExport.holdingsFileName())
                                 },
                             )
                         }
@@ -338,11 +416,25 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
             onMapping = { field, index ->
                 val mapping = current.mapping.with(field, index)
                 val style = detectStyle(current.table, mapping)
-                importSession = current.copy(
-                    mapping = mapping,
-                    style = style,
-                    plan = ledger?.let { planImport(it, current.table, mapping, style) } ?: current.plan,
-                )
+                // Planning walks every row against the whole ledger, so keep it off the main thread.
+                scope.launch {
+                    val plan = withContext(Dispatchers.Default) {
+                        ledger?.let { planImport(it, current.table, mapping, style, profile = current.profile) }
+                            ?: current.plan
+                    }
+                    importSession = current.copy(mapping = mapping, style = style, plan = plan)
+                }
+            },
+            onAssumedType = { assumed ->
+                val profile = current.profile.copy(assumedType = assumed, typeIsKnown = true)
+                scope.launch {
+                    val plan = withContext(Dispatchers.Default) {
+                        ledger?.let {
+                            planImport(it, current.table, current.mapping, current.style, profile = profile)
+                        } ?: current.plan
+                    }
+                    importSession = current.copy(profile = profile, plan = plan)
+                }
             },
             onConfirm = { reconcileLines ->
                 val chosen = current.plan.selection(reconcileLines)
@@ -353,22 +445,73 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
             onDismiss = { importSession = null },
         )
     }
+
+    backupTicket?.let { ticket ->
+        val counts = ticket.prepared.preview.counts
+        AlertDialog(
+            onDismissRequest = { backupTicket = null },
+            title = { Text(stringResource(R.string.backup_import_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.backup_import_message,
+                        counts.watchlists,
+                        counts.symbols,
+                        counts.transactions,
+                        counts.plans,
+                        counts.alerts,
+                        counts.widgets,
+                    ),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val approved = ticket
+                        backupTicket = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { context.repository.restoreBackup(approved) }
+                                vm.message(R.string.backup_restored)
+                            } catch (failure: BackupException) {
+                                // Data changed since the preview: clear the stale ticket and ask again.
+                                if (failure.problem == BackupProblem.CHANGED) {
+                                    vm.message(R.string.backup_changed)
+                                } else {
+                                    vm.message(R.string.backup_io_error)
+                                }
+                            }
+                        }
+                    },
+                ) { Text(stringResource(R.string.backup_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { backupTicket = null }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
+    }
 }
 
 private data class EditorTarget(val initial: Transaction?, val symbol: String)
 
-private fun session(ledger: Ledger, table: CsvTable, mapping: CsvMapping): ImportSession {
+private fun session(
+    ledger: Ledger,
+    table: CsvTable,
+    mapping: CsvMapping,
+    profile: CsvProfile,
+): ImportSession {
     val style = detectStyle(table, mapping)
     return ImportSession(
         table = table,
         mapping = mapping,
         style = style,
-        plan = planImport(ledger, table, mapping, style),
+        profile = profile,
+        plan = planImport(ledger, table, mapping, style, profile = profile),
     )
 }
 
 private fun detectStyle(table: CsvTable, mapping: CsvMapping): DecimalStyle {
-    val columns = listOf(CsvField.QUANTITY, CsvField.PRICE, CsvField.FEES, CsvField.FX)
+    val columns = listOf(CsvField.QUANTITY, CsvField.PRICE, CsvField.COST, CsvField.FEES, CsvField.FX)
         .mapNotNull { mapping.column(it) }
     val samples = table.rows.take(200).flatMap { row -> columns.mapNotNull { row.getOrNull(it) } }
     return CsvTables.detectDecimalStyle(samples)
@@ -627,6 +770,7 @@ private fun detail(t: Transaction): String = when (t.type) {
 private fun ImportDialog(
     session: ImportSession,
     onMapping: (CsvField, Int?) -> Unit,
+    onAssumedType: (TransactionType) -> Unit,
     onConfirm: (Set<Int>) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -638,11 +782,21 @@ private fun ImportDialog(
         Surface(shape = RoundedCornerShape(24.dp), color = LocalPalette.current.sheet, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
             Column(Modifier.padding(16.dp)) {
                 Text(stringResource(R.string.csv_preview_title), style = MaterialTheme.typography.titleLarge)
+                if (session.plan.source != CsvSource.GENERIC) {
+                    Text(
+                        stringResource(R.string.csv_preview_source, csvSourceLabel(session.plan.source)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 Text(
                     stringResource(R.string.csv_preview_hint, session.table.delimiterName()),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (session.plan.needsTypeConfirmation) {
+                    TypeChoice(assumed = session.plan.assumedType ?: TransactionType.BUY, onPick = onAssumedType)
+                }
                 LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp)) {
                     item {
                         Text(stringResource(R.string.csv_map_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 4.dp))
@@ -673,9 +827,40 @@ private fun ImportDialog(
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                     FilledTonalButton(
                         onClick = { onConfirm(reconcileLines) },
-                        enabled = session.mapping.isUsable() && importable.isNotEmpty(),
+                        enabled = session.plan.canImport,
                         modifier = Modifier.padding(start = 8.dp),
                     ) { Text(stringResource(R.string.csv_preview_confirm, importable.size)) }
+                }
+            }
+        }
+    }
+}
+
+/** Shown when a file has no type column the rows can decide: the user picks one type for all. */
+@Composable
+private fun TypeChoice(assumed: TransactionType, onPick: (TransactionType) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Text(
+            stringResource(R.string.csv_type_needed),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+        )
+        Box {
+            FilterChip(
+                selected = true,
+                onClick = { expanded = true },
+                label = { Text(typeLabel(assumed)) },
+            )
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                TransactionType.entries.filter { it != TransactionType.CORRECTION }.forEach { type ->
+                    DropdownMenuItem(
+                        text = { Text(typeLabel(type)) },
+                        onClick = {
+                            expanded = false
+                            onPick(type)
+                        },
+                    )
                 }
             }
         }
@@ -757,10 +942,12 @@ private fun issueLabel(issue: CsvIssue): String = stringResource(
         CsvIssue.BAD_DATE -> R.string.csv_issue_date
         CsvIssue.BAD_QUANTITY -> R.string.csv_issue_quantity
         CsvIssue.BAD_PRICE -> R.string.csv_issue_price
+        CsvIssue.BAD_COST -> R.string.csv_issue_cost
         CsvIssue.BAD_FEES -> R.string.csv_issue_fees
         CsvIssue.BAD_FX -> R.string.csv_issue_fx
         CsvIssue.MISSING_AMOUNT -> R.string.csv_issue_amount
         CsvIssue.UNSUPPORTED_STATUS -> R.string.csv_issue_status
+        CsvIssue.IGNORED_ACTION -> R.string.csv_issue_ignored
     },
 )
 
@@ -783,11 +970,22 @@ private fun fieldLabel(field: CsvField): String = stringResource(
         CsvField.TYPE -> R.string.csv_field_type
         CsvField.QUANTITY -> R.string.csv_field_quantity
         CsvField.PRICE -> R.string.csv_field_price
+        CsvField.COST -> R.string.csv_field_cost
         CsvField.CURRENCY -> R.string.csv_field_currency
         CsvField.FEES -> R.string.csv_field_fees
         CsvField.FX -> R.string.csv_field_fx
         CsvField.NOTE -> R.string.csv_field_note
         CsvField.STATUS -> R.string.csv_field_status
+        CsvField.EXCHANGE -> R.string.csv_field_exchange
+    },
+)
+
+@Composable
+private fun csvSourceLabel(source: CsvSource): String = stringResource(
+    when (source) {
+        CsvSource.GENERIC -> R.string.csv_source_generic
+        CsvSource.STOCK_WIDGET -> R.string.csv_source_stock_widget
+        CsvSource.WEALTHSIMPLE_HOLDINGS, CsvSource.WEALTHSIMPLE_ACTIVITY -> R.string.csv_source_wealthsimple
     },
 )
 

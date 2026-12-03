@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.core.ledger
 
 import java.math.BigDecimal
+import java.math.MathContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -11,11 +12,17 @@ import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
 
-enum class CsvField { DATE, SYMBOL, TYPE, QUANTITY, PRICE, CURRENCY, FEES, FX, NOTE, STATUS }
+enum class CsvField { DATE, SYMBOL, TYPE, QUANTITY, PRICE, COST, CURRENCY, FEES, FX, NOTE, STATUS, EXCHANGE }
 
 enum class DecimalStyle { DOT, COMMA }
 
-data class CsvTable(val delimiter: Char, val headers: List<String>, val rows: List<List<String>>)
+data class CsvTable(
+    val delimiter: Char,
+    val headers: List<String>,
+    val rows: List<List<String>>,
+    /** 1-based line each row starts on, so a problem names the real file line. */
+    val lines: List<Int> = rows.indices.map { it + 2 },
+)
 
 data class CsvMapping(val columns: Map<CsvField, Int>) {
     fun column(field: CsvField): Int? = columns[field]
@@ -23,7 +30,11 @@ data class CsvMapping(val columns: Map<CsvField, Int>) {
     fun with(field: CsvField, index: Int?): CsvMapping =
         copy(columns = if (index == null) columns - field else columns + (field to index))
 
-    fun isUsable(): Boolean = CsvField.DATE in columns && CsvField.SYMBOL in columns && CsvField.TYPE in columns
+    /**
+     * A table is usable when it has a date and a symbol. A missing type column does not make it
+     * unusable, but the preview then confirms the type instead of silently importing buys.
+     */
+    fun isUsable(): Boolean = CsvField.DATE in columns && CsvField.SYMBOL in columns
 
     fun stored(headers: List<String>): Map<String, String> =
         columns.entries.mapNotNull { (field, index) ->
@@ -40,8 +51,11 @@ enum class CsvIssue {
     BAD_FEES,
     BAD_FX,
     MISSING_AMOUNT,
+    BAD_COST,
     /** The row carries a non-confirmed status (an estimate, pending or skipped export row). */
     UNSUPPORTED_STATUS,
+    /** A cash transfer or similar action the ledger has no record for; it is skipped. */
+    IGNORED_ACTION,
 }
 
 /** One staged file row. Nothing is written until the caller commits the preview. */
@@ -64,13 +78,24 @@ data class CsvImportRow(
         )
 }
 
+/** Where a table likely came from, so the preview can name it and apply its quirks. */
+enum class CsvSource { GENERIC, STOCK_WIDGET, WEALTHSIMPLE_HOLDINGS, WEALTHSIMPLE_ACTIVITY }
+
 data class CsvImportPlan(
     val rows: List<CsvImportRow>,
     val mapping: CsvMapping,
     val delimiter: Char,
     val decimalStyle: DecimalStyle,
+    val source: CsvSource = CsvSource.GENERIC,
+    /** The type applied to every row when the file has no type column, once the user picks one. */
+    val assumedType: TransactionType? = null,
+    /** No type column and the rows cannot be inferred: the preview must ask for a type first. */
+    val needsTypeConfirmation: Boolean = false,
 ) {
     val importable: List<CsvImportRow> get() = rows.filter { it.isImportable }
+
+    /** The confirm button is enabled only when the type is settled and at least one row can be written. */
+    val canImport: Boolean get() = importable.isNotEmpty() && !needsTypeConfirmation
 
     /** Estimate matches proposed for reconciliation; the preview pre-selects these rows. */
     val defaultReconcileLines: Set<Int>
@@ -79,6 +104,23 @@ data class CsvImportPlan(
 
 data class CsvImportSelection(val transactions: List<Transaction>, val reconcileEstimateIds: Set<String>)
 
+/**
+ * How a table is read beyond its column mapping: which product it came from, the date to use when
+ * a snapshot has no date column, whether a bare symbol needs a Yahoo exchange suffix, and the type
+ * assumed for rows of a file that has no type column.
+ */
+data class CsvProfile(
+    val source: CsvSource = CsvSource.GENERIC,
+    /** Applied to every row when the file has no usable date column (a holdings snapshot). */
+    val fillDate: Long? = null,
+    /** Append the Yahoo suffix for a bare Canadian listing (VFV -> VFV.TO). */
+    val mapSymbols: Boolean = false,
+    /** The single type for a file without a type column; the preview may ask the user to pick. */
+    val assumedType: TransactionType = TransactionType.BUY,
+    /** The file's rows are known to be this kind (a holdings report is opening balances). */
+    val typeIsKnown: Boolean = false,
+)
+
 /** Builds the staged preview from a parsed table and the current ledger. */
 fun planImport(
     ledger: Ledger,
@@ -86,6 +128,7 @@ fun planImport(
     mapping: CsvMapping,
     decimalStyle: DecimalStyle,
     zone: ZoneId = ZoneId.systemDefault(),
+    profile: CsvProfile = CsvProfile(),
 ): CsvImportPlan {
     // Every trade row counts for duplicate detection, not only confirmed ones: importing an
     // exported estimate or skipped row back must not create a second, confirmed copy of it.
@@ -96,47 +139,84 @@ fun planImport(
     val recurring = ledger.transactions.filter { it.isReconcilable }
     val reversed = ledger.transactions.filter { it.type == TransactionType.CORRECTION }
         .mapNotNull { it.reversedId }.toSet()
+    val typeColumn = mapping.column(CsvField.TYPE)
     val rows = mutableListOf<CsvImportRow>()
     val seenInFile = mutableListOf<Transaction>()
+    var inferredType = false
     table.rows.forEachIndexed { index, cells ->
         if (cells.all { it.isBlank() }) return@forEachIndexed
-        val line = index + 2
+        val line = table.lines.getOrElse(index) { index + 2 }
         fun cell(field: CsvField): String? =
             mapping.column(field)?.let { cells.getOrNull(it)?.trim() }?.takeIf { it.isNotEmpty() }
 
-        val symbol = cell(CsvField.SYMBOL)?.uppercase(Locale.ROOT).orEmpty()
-        val type = CsvTypes.parse(cell(CsvField.TYPE))
+        val rawSymbol = cell(CsvField.SYMBOL).orEmpty()
+        val symbol = when {
+            rawSymbol.isBlank() -> ""
+            profile.mapSymbols -> CsvSymbols.yahoo(rawSymbol, cell(CsvField.EXCHANGE))
+            else -> rawSymbol.uppercase(Locale.ROOT)
+        }
         val tradeTime = cell(CsvField.DATE)?.let { CsvTimes.parse(it, zone) }
+            ?: if (mapping.column(CsvField.DATE) == null) profile.fillDate else null
         val quantityText = cell(CsvField.QUANTITY)
         val priceText = cell(CsvField.PRICE)
-        val quantity = quantityText?.let { CsvNumbers.parse(it, decimalStyle) }
-        val price = priceText?.let { CsvNumbers.parse(it, decimalStyle) }
+        val costText = cell(CsvField.COST)
         val feesText = cell(CsvField.FEES)
         val fxText = cell(CsvField.FX)
+        val rawQuantity = quantityText?.let { CsvNumbers.parse(it, decimalStyle) }
+        val price = priceText?.let { CsvNumbers.parse(it, decimalStyle) }
+        val cost = costText?.let { CsvNumbers.parse(it, decimalStyle) }
         val fees = feesText?.let { CsvNumbers.parse(it, decimalStyle) }
         val fx = fxText?.let { CsvNumbers.parse(it, decimalStyle) }
         val currency = cell(CsvField.CURRENCY)?.let(::normalizeCurrency).orEmpty()
         val status = CsvStatuses.parse(cell(CsvField.STATUS))
+        // A signed quantity or amount lets a file without a type column say buy or sell by itself.
+        val inferred = if (typeColumn == null) {
+            when {
+                rawQuantity != null && rawQuantity.signum() < 0 -> TransactionType.SELL
+                cost != null && cost.signum() < 0 -> TransactionType.SELL
+                else -> null
+            }
+        } else null
+        if (inferred != null) inferredType = true
+        val quantity = if (inferred == TransactionType.SELL) rawQuantity?.abs() else rawQuantity
+        // A type column wins; without one, a signed quantity decides; otherwise the assumed type.
+        val action = cell(CsvField.TYPE)
+        val ignored = typeColumn != null && CsvTypes.isCashMove(action)
+        val type = when {
+            typeColumn != null -> CsvTypes.parse(action)
+            inferred != null -> inferred
+            else -> profile.assumedType
+        }
+        // "Cost"/"Book cost" is the whole position cost; derive the per-unit price from it.
+        val unitPrice = when {
+            price != null -> price
+            cost != null && quantity != null && quantity.signum() > 0 ->
+                cost.abs().divide(quantity, MathContext.DECIMAL128)
+            cost != null && type == TransactionType.DIVIDEND -> cost.abs()
+            else -> null
+        }
         val issues = mutableListOf<CsvIssue>()
         if (symbol.isBlank()) issues += CsvIssue.MISSING_SYMBOL
-        if (type == null) issues += CsvIssue.UNKNOWN_TYPE
+        if (ignored) issues += CsvIssue.IGNORED_ACTION
+        if (!ignored && type == null) issues += CsvIssue.UNKNOWN_TYPE
         // Corrections are generated by the ledger itself and never imported from a file.
         if (type == TransactionType.CORRECTION) issues += CsvIssue.UNKNOWN_TYPE
         // An import always writes confirmed executions; never silently confirm someone's plan.
         if (status != null && status != TransactionStatus.CONFIRMED) issues += CsvIssue.UNSUPPORTED_STATUS
         if (tradeTime == null) issues += CsvIssue.BAD_DATE
-        if (quantityText != null && quantity == null) issues += CsvIssue.BAD_QUANTITY
+        if (quantityText != null && rawQuantity == null) issues += CsvIssue.BAD_QUANTITY
         if (priceText != null && price == null) issues += CsvIssue.BAD_PRICE
+        if (costText != null && cost == null) issues += CsvIssue.BAD_COST
         if (feesText != null && (fees == null || fees.signum() < 0)) issues += CsvIssue.BAD_FEES
         if (fxText != null && (fx == null || fx.signum() <= 0)) issues += CsvIssue.BAD_FX
 
-        val draft = if (symbol.isNotBlank() && type != null && tradeTime != null) {
+        val draft = if (symbol.isNotBlank() && type != null && tradeTime != null && !ignored) {
             TransactionDraft(
                 symbol = symbol,
                 type = type,
                 tradeTime = tradeTime,
                 quantity = quantity,
-                unitPrice = price,
+                unitPrice = unitPrice,
                 currency = currency,
                 fees = fees ?: BigDecimal.ZERO,
                 fxRate = fx,
@@ -170,7 +250,19 @@ fun planImport(
         if (candidate != null) candidate.toTransaction("file-$index")?.let { seenInFile += it }
         rows += CsvImportRow(line, draft, issues, duplicate, reconcile)
     }
-    return CsvImportPlan(rows, mapping, table.delimiter, decimalStyle)
+    // Without a type column that the rows themselves can decide, do not silently import as buys:
+    // the preview must show why and let the user pick the type before confirming.
+    val needsTypeConfirmation = typeColumn == null && !inferredType && !profile.typeIsKnown &&
+        rows.any { it.draft != null || it.issues.isNotEmpty() }
+    return CsvImportPlan(
+        rows = rows,
+        mapping = mapping,
+        delimiter = table.delimiter,
+        decimalStyle = decimalStyle,
+        source = profile.source,
+        assumedType = if (typeColumn == null) profile.assumedType else null,
+        needsTypeConfirmation = needsTypeConfirmation,
+    )
 }
 
 /** The rows the user chose to import, plus the estimates to reverse in the same commit. */
@@ -311,19 +403,47 @@ object CsvTables {
         val body = text.removePrefix("\uFEFF")
         val sep = delimiter ?: detectDelimiter(body)
         val records = readRecords(body, sep)
-        val headers = records.firstOrNull().orEmpty()
+        val headerIndex = headerIndex(records)
+        val header = records.getOrNull(headerIndex)
+        // Blank rows are kept so a reported line number matches the file; planImport skips them.
+        val rows = records.drop(headerIndex + 1)
         return CsvTable(
             delimiter = sep,
-            headers = headers,
-            rows = records.drop(1).filter { it.any { cell -> cell.isNotBlank() } },
+            headers = header?.cells.orEmpty(),
+            rows = rows.map { it.cells },
+            lines = rows.map { it.line },
         )
     }
 
-    /** The separator that occurs most often outside quotes in the header line. */
+    /**
+     * Text exports often start with an account name or a title line. The header is the first
+     * record whose cells match at least two known fields; without one, the first non-blank
+     * record is treated as the header so the preview can show what was read.
+     */
+    private fun headerIndex(records: List<ParsedRecord>): Int {
+        var firstNonBlank = -1
+        for ((index, record) in records.withIndex().take(HEADER_SCAN)) {
+            if (record.cells.all { it.isBlank() }) continue
+            if (firstNonBlank < 0) firstNonBlank = index
+            if (CsvMappingRules.suggest(record.cells).columns.size >= 2) return index
+        }
+        return firstNonBlank.coerceAtLeast(0)
+    }
+
+    private const val HEADER_SCAN = 20
+
+    /**
+     * The separator that splits the header record into the most fields. Only the header record is
+     * scored, so a data line full of semicolons inside a note cannot outvote the real commas, and a
+     * title line before the header (which has no separators) does not force a fallback.
+     */
     fun detectDelimiter(text: String): Char {
-        val header = firstRecord(text)
         val candidates = listOf(',', ';', '\t')
-        val counts = candidates.associateWith { countOutsideQuotes(header, it) }
+        val counts = candidates.associateWith { delimiter ->
+            val records = readRecords(text, delimiter)
+            val header = records.getOrNull(headerIndex(records)) ?: return@associateWith 0
+            (header.cells.size - 1).coerceAtLeast(0)
+        }
         val best = counts.maxOf { it.value }
         if (best <= 0) return ','
         return candidates.first { counts.getValue(it) == best }
@@ -349,46 +469,17 @@ object CsvTables {
     private val GROUPED_COMMA = Regex("""^-?\d{1,3}(,\d{3})+$""")
     private val GROUPED_DOT = Regex("""^-?\d{1,3}(\.\d{3})+$""")
 
-    private fun firstRecord(text: String): String {
-        val record = StringBuilder()
-        var quoted = false
-        var i = 0
-        while (i < text.length) {
-            val c = text[i]
-            when {
-                c == '"' -> {
-                    if (quoted && i + 1 < text.length && text[i + 1] == '"') {
-                        record.append(c); i++
-                    } else quoted = !quoted
-                }
-                !quoted && (c == '\n' || c == '\r') -> return record.toString()
-                else -> record.append(c)
-            }
-            i++
-        }
-        return record.toString()
-    }
+    private class ParsedRecord(val cells: List<String>, val line: Int)
 
-    private fun countOutsideQuotes(record: String, delimiter: Char): Int {
-        var quoted = false
-        var count = 0
-        var i = 0
-        while (i < record.length) {
-            when {
-                record[i] == '"' -> quoted = !quoted
-                !quoted && record[i] == delimiter -> count++
-            }
-            i++
-        }
-        return count
-    }
-
-    private fun readRecords(text: String, delimiter: Char): List<List<String>> {
-        val records = mutableListOf<List<String>>()
+    private fun readRecords(text: String, delimiter: Char): List<ParsedRecord> {
+        val records = mutableListOf<ParsedRecord>()
         var row = mutableListOf<String>()
         val field = StringBuilder()
         var quoted = false
         var started = false
+        // The line the current record begins on; a quoted field may span several lines.
+        var recordLine = 1
+        var line = 1
         var i = 0
         fun endField() {
             row += field.toString()
@@ -397,8 +488,9 @@ object CsvTables {
         }
         fun endRow() {
             endField()
-            records += row
+            records += ParsedRecord(row, recordLine)
             row = mutableListOf()
+            recordLine = line
         }
         while (i < text.length) {
             val c = text[i]
@@ -407,7 +499,10 @@ object CsvTables {
                     field.append('"'); i++
                 }
                 quoted && c == '"' -> quoted = false
-                quoted -> field.append(c)
+                quoted -> {
+                    if (c == '\n') line++
+                    field.append(c)
+                }
                 c == '"' && field.isEmpty() && !started -> {
                     quoted = true
                     started = true
@@ -415,6 +510,7 @@ object CsvTables {
                 c == delimiter -> endField()
                 c == '\r' || c == '\n' -> {
                     if (c == '\r' && i + 1 < text.length && text[i + 1] == '\n') i++
+                    line++
                     endRow()
                 }
                 else -> {
@@ -514,6 +610,66 @@ object CsvTypes {
             else -> null
         }
     }
+
+    /** Cash moves a broker lists next to trades; the ledger has no cash account, so they are skipped. */
+    fun isCashMove(text: String?): Boolean {
+        val value = text?.trim()?.uppercase(Locale.ROOT)?.replace(' ', '_') ?: return false
+        return value in setOf(
+            "DEPOSIT", "DEPOSITS", "WITHDRAWAL", "WITHDRAWALS", "WITHDRAW",
+            "TRANSFER", "TRANSFERS", "CONTRIBUTION", "CONTRIBUTIONS",
+            "EFT", "WIRE", "JOURNAL", "INTEREST", "FUNDING",
+        )
+    }
+}
+
+/** Yahoo symbols for a broker export: a Canadian listing gets the exchange suffix. */
+object CsvSymbols {
+    fun yahoo(symbol: String, exchange: String?): String {
+        val value = symbol.trim().uppercase(Locale.ROOT)
+        if (value.isEmpty() || '.' in value) return value
+        val listing = exchange?.uppercase(Locale.ROOT)?.filter { it.isLetterOrDigit() }.orEmpty()
+        val suffix = when (listing) {
+            "TSX", "TORONTO", "TORONTOSTOCKEXCHANGE" -> ".TO"
+            "TSXV", "TSXVENTURE", "TSXVENTUREEXCHANGE" -> ".V"
+            "NEO", "NEOEXCHANGE", "CBOE", "CBOECA", "CBOECANADA" -> ".NE"
+            else -> return value
+        }
+        return value + suffix
+    }
+}
+
+/**
+ * Recognises the Wealthsimple 'Holdings report' and 'Activity statement' exports by their header
+ * names. The layouts are partly unverified, so matching is case-insensitive and tolerant of a
+ * missing column; an unrecognised file falls back to the generic profile.
+ */
+object CsvProfiles {
+    fun detect(headers: List<String>, today: Long = System.currentTimeMillis()): CsvProfile {
+        val h = headers.map { it.lowercase(Locale.ROOT).filter { c -> c.isLetterOrDigit() } }.toSet()
+        // A Stock Widget transactions export: the only layout carrying status, source and fees.
+        val stockWidget = "symbol" in h && "type" in h && "date" in h && "status" in h &&
+            "source" in h && "fees" in h
+        // Holdings report: Account, Symbol, Name, Quantity, Market Value, Book Value, ... Exchange.
+        val holdings = "bookvalue" in h || ("marketvalue" in h && "quantity" in h && "account" in h)
+        // Activity statement: Date, Action, Symbol, Description, Quantity, Price, Amount, ... .
+        val activity = "action" in h && "symbol" in h &&
+            ("amount" in h || "description" in h) && ("exchangerate" in h || "currency" in h)
+        return when {
+            stockWidget -> CsvProfile(source = CsvSource.STOCK_WIDGET)
+            holdings -> CsvProfile(
+                source = CsvSource.WEALTHSIMPLE_HOLDINGS,
+                fillDate = today,
+                mapSymbols = true,
+                assumedType = TransactionType.OPENING_BALANCE,
+                typeIsKnown = true,
+            )
+            activity -> CsvProfile(
+                source = CsvSource.WEALTHSIMPLE_ACTIVITY,
+                mapSymbols = true,
+            )
+            else -> CsvProfile()
+        }
+    }
 }
 
 /** Status column of an exported CSV. Unknown broker words are ignored, known ones are honoured. */
@@ -532,19 +688,23 @@ object CsvStatuses {
 }
 
 object CsvMappingRules {
-    val REQUIRED = listOf(CsvField.DATE, CsvField.SYMBOL, CsvField.TYPE)
+    val REQUIRED = listOf(CsvField.DATE, CsvField.SYMBOL)
 
     private val keywords = mapOf(
         CsvField.DATE to listOf("date", "time", "tradedate", "executiondate", "datum", "timestamp"),
         CsvField.SYMBOL to listOf("symbol", "ticker", "instrument", "security", "isin"),
         CsvField.TYPE to listOf("type", "action", "side", "transactiontype", "kind"),
         CsvField.QUANTITY to listOf("quantity", "qty", "shares", "units", "amount", "volume"),
-        CsvField.PRICE to listOf("price", "unitprice", "tradeprice", "kurs", "rateperunit"),
+        // An explicit unit price; "cost"/"book cost" is the whole position cost and is handled below.
+        CsvField.PRICE to listOf("price", "unitprice", "tradeprice", "kurs", "rateperunit", "avgcost", "averagecost"),
+        // A total cost/amount column; the per-unit price is derived from it and the quantity.
+        CsvField.COST to listOf("bookvalue", "bookcost", "totalcost", "costbasis", "cost", "amount"),
         CsvField.CURRENCY to listOf("currency", "ccy", "cur"),
-        CsvField.FEES to listOf("fee", "fees", "commission", "charge", "cost"),
+        CsvField.FEES to listOf("fee", "fees", "commission", "charge"),
         CsvField.FX to listOf("fx", "fxrate", "exchangerate", "conversionrate"),
         CsvField.NOTE to listOf("note", "notes", "comment", "description", "memo"),
         CsvField.STATUS to listOf("status", "state", "transactionstatus"),
+        CsvField.EXCHANGE to listOf("exchange", "listing", "listingexchange"),
     )
 
     fun suggest(headers: List<String>): CsvMapping {

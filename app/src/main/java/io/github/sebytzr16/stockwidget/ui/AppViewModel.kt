@@ -528,6 +528,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val save = repo.importTransactions(rows, reconcileEstimateIds)
             if (save.result == TransactionSaveResult.SAVED) {
                 _messages.trySend(UiMessage.Text(R.string.msg_import_done, rows.size.toString()))
+                // Refetch quotes and day charts for the symbols the import just added.
+                repo.refreshAfterImport()
             } else {
                 reportSave(save)
             }
