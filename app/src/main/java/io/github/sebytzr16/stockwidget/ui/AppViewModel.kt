@@ -550,9 +550,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _messages.trySend(UiMessage.Text(resource))
     }
 
-    fun saveAlert(alert: PriceAlert) {
+    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null) {
         val created = repo.user.value.alerts.none { it.id == alert.id }
-        repo.saveAlert(alert)
+        val saved = repo.saveAlert(alert, expected)
+        if (expected != null && saved.alerts.none { it.id == alert.id && it.value == alert.value && it.enabled }) return
         _messages.trySend(
             UiMessage.Text(
                 if (created) R.string.msg_alert_created else R.string.msg_alert_updated,

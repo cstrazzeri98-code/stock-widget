@@ -298,6 +298,14 @@
     <string name="alerts_empty">No alerts for %1$s yet.</string>
     <string name="alerts_off_hint">Price alerts are turned off in Settings.</string>
     <string name="delete_alert">Delete alert</string>
+    <string name="chart_create_alert_above">Alert above %1$s</string>
+    <string name="chart_create_alert_below">Alert below %1$s</string>
+    <string name="chart_alert_scale">Price alerts: %1$s</string>
+    <string name="chart_alert_scale_empty">No price alerts on this scale</string>
+    <string name="chart_alert_level">%1$s %2$s</string>
+    <string name="chart_alert_edit_action">Edit %1$s</string>
+    <string name="chart_alert_delete_action">Delete %1$s</string>
+    <string name="chart_alert_add_action">Add alert at current price</string>
     <string name="delete_alert_message">Delete \"%1$s\"? This cannot be undone.</string>
     <string name="channel_alerts">Price alerts</string>
     <string name="channel_alerts_description">When a stock crosses a price or moves a lot in a day</string>

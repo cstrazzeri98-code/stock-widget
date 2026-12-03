@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -131,7 +133,7 @@ fun HoldingSheet(d: DetailUi, q: Quote, onSave: (HoldingInput?) -> Unit, onDismi
 }
 
 /** The id of an alert that is about to be created; the repository replaces it with a real one. */
-private const val NEW_ALERT_ID = -1L
+internal const val NEW_ALERT_ID = -1L
 
 /**
  * Creates a new price alert, or edits [initial] in place. The saved alert keeps the initial
@@ -144,8 +146,10 @@ fun AlertSheet(
     initial: PriceAlert? = null,
     onSave: (PriceAlert) -> Unit,
     onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
 ) {
     val key = initial?.id
+    var confirmDelete by rememberSaveable(key) { mutableStateOf(false) }
     // A missing or unusable cached quote must not block editing a stored alert: the trigger
     // values come from the alert itself, and only the price-dependent hints and checks wait.
     val priceKnown = q.hasPrice
@@ -445,6 +449,10 @@ fun AlertSheet(
             onChange = { fireOnce = it },
         )
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
+            if (onDelete != null && initial != null) {
+                TextButton(onClick = { confirmDelete = true }) { Text(stringResource(R.string.delete_alert)) }
+                Spacer(Modifier.weight(1f))
+            }
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(
                 onClick = {
@@ -474,6 +482,19 @@ fun AlertSheet(
                 Text(stringResource(if (initial == null) R.string.create_alert else R.string.save))
             }
         }
+    }
+    if (confirmDelete && initial != null && onDelete != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.delete_alert)) },
+            text = { Text(stringResource(R.string.delete_alert_message, alertKindLabel(initial.kind))) },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDelete() }) { Text(stringResource(R.string.delete_alert)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text(stringResource(R.string.cancel)) }
+            },
+        )
     }
 }
 

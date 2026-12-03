@@ -578,8 +578,13 @@ class Repository internal constructor(
      * Editing a trigger definition (kind, threshold, days or ladder) re-arms it and clears its
      * firing state; changing only a toggle such as fire-once keeps that state.
      */
-    fun saveAlert(alert: PriceAlert) = update(EFFECT_NONE) { cur ->
+    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null) = update(EFFECT_NONE) { cur ->
         val existing = cur.alerts.firstOrNull { it.id == alert.id }
+        // A chart drag edits the rule it picked up. It may have been removed, disabled or
+        // moved again before release, and an intervening fire-once edit must stay intact.
+        if (expected != null && (existing?.enabled != true || existing.symbol != expected.symbol ||
+                existing.kind != expected.kind || existing.value != expected.value)
+        ) return@update cur
         if (existing == null) {
             val id = (cur.alerts.maxOfOrNull { it.id } ?: 0L) + 1L
             cur.copy(alerts = cur.alerts + alert.copy(
@@ -598,7 +603,7 @@ class Repository internal constructor(
                 kind = alert.kind,
                 value = alert.value,
                 periodDays = alert.periodDays,
-                fireOnce = alert.fireOnce,
+                fireOnce = if (expected == null) alert.fireOnce else existing.fireOnce,
                 ladderFrom = alert.ladderFrom,
                 ladderTo = alert.ladderTo,
                 ladderStep = alert.ladderStep,

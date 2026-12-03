@@ -132,6 +132,27 @@ class RepositoryAlertsTest {
     }
 
     @Test(timeout = 10_000)
+    fun chartDragRearmsTheSameAlertAndIgnoresStaleMoves() = runBlocking {
+        val repo = repository(RecordingProvider())
+        repo.saveAlert(PriceAlert(-1L, "AAPL", AlertKind.ABOVE, 150.0, armed = false, lastFiredAt = 123L))
+        val picked = repo.user.value.alerts.single()
+        repo.saveAlert(picked.copy(fireOnce = true))
+        repo.saveAlert(picked.copy(value = 160.0), expected = picked)
+        val moved = repo.user.value.alerts.single()
+        assertEquals(picked.id, moved.id)
+        assertEquals(160.0, moved.value, 0.0)
+        assertTrue(moved.fireOnce)
+        assertTrue(moved.armed)
+        assertEquals(0L, moved.lastFiredAt)
+
+        repo.saveAlert(picked.copy(value = 170.0), expected = picked)
+        assertEquals(moved, repo.user.value.alerts.single())
+        repo.deleteAlert(moved.id)
+        repo.saveAlert(moved.copy(value = 180.0), expected = moved)
+        assertTrue(repo.user.value.alerts.isEmpty())
+    }
+
+    @Test(timeout = 10_000)
     fun savingAnOpenEditorKeepsTheLiveEnabledState() = runBlocking {
         val repo = repository(RecordingProvider())
         repo.addAlert("AAPL", AlertKind.ABOVE, 100.0)

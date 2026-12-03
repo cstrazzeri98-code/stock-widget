@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,11 +22,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,10 +38,12 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -56,8 +61,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -65,15 +72,24 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.chart.ChartBar
+import io.github.sebytzr16.stockwidget.core.chart.AlertTagCache
+import io.github.sebytzr16.stockwidget.core.chart.ChartAlertLevel
+import io.github.sebytzr16.stockwidget.core.chart.ChartAlerts
+import io.github.sebytzr16.stockwidget.core.chart.AlertTagLayout
 import io.github.sebytzr16.stockwidget.core.chart.ChartGrid
 import io.github.sebytzr16.stockwidget.core.chart.ChartLabels
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
@@ -83,6 +99,9 @@ import io.github.sebytzr16.stockwidget.core.chart.ChartViewport
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.DayWindow
 import io.github.sebytzr16.stockwidget.core.chart.chartBars
+import io.github.sebytzr16.stockwidget.core.chart.chartAlertAbove
+import io.github.sebytzr16.stockwidget.core.chart.chartAlertKind
+import io.github.sebytzr16.stockwidget.core.chart.chartAlertPrice
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
@@ -137,6 +156,7 @@ private val plotPaddingTop = 10.dp
 
 /** The room the chart-options button keeps free at the plot's top-right: its 48dp touch target and padding. */
 private val optionsInset = 52.dp
+private val priceAxisWidth = 76.dp
 
 data class ChartNavigation(
     val viewport: ChartViewport,
@@ -168,6 +188,8 @@ fun StockChart(
     style: ChartStyle = ChartStyle(),
     navigation: ChartNavigation? = null,
     showSession: Boolean = range == ChartRange.D1,
+    alerts: List<PriceAlert> = emptyList(),
+    alertActions: ChartAlertActions? = null,
 ) {
     // Pre- and post-market bars are dropped unless the user asked for them, so the default
     // one-day chart is a plain line of the regular session.
@@ -177,6 +199,8 @@ fun StockChart(
     }
     // A comparison needs the stock itself plus at least one other symbol.
     val comparing = compare.size >= 2
+    val chartAlerts = remember(symbol, alerts) { ChartAlerts(symbol, alerts) }
+    val alertAxis = !comparing && (!chartAlerts.isEmpty || alertActions != null)
     var selected by remember(bars) { mutableStateOf<Int?>(null) }
     val scrubbed by rememberUpdatedState(onScrub)
     val description = stringResource(R.string.chart_description, displaySymbol(symbol), range.label)
@@ -272,6 +296,9 @@ fun StockChart(
                 } else null,
                 averageValues = averages,
                 lastPrice = lastPrice.takeIf { showLastPrice },
+                currentPrice = quote?.takeIf { it.hasPrice }?.price,
+                alerts = chartAlerts,
+                alertActions = alertActions,
                 range = range,
                 currency = quote?.currency ?: series.currency,
                 priceHint = quote?.priceHint ?: -1,
@@ -286,7 +313,7 @@ fun StockChart(
             )
             val bar = selected?.let { shown.getOrNull(it) }
             // The options button sits at the top-right of the plot; the readout stops short of it.
-            val readoutEnd = if (controls) optionsInset else 0.dp
+            val readoutEnd = (if (controls) optionsInset else 0.dp) + (if (alertAxis) priceAxisWidth else 0.dp)
             when {
                 bar != null -> ChartReadout(
                     bar = bar,
@@ -306,7 +333,7 @@ fun StockChart(
                     onClearCompare = onClearCompare,
                     onFullscreen = onFullscreen,
                     extendedAvailable = extendedAvailable,
-                    modifier = Modifier.align(Alignment.TopEnd).padding(end = 4.dp),
+                    modifier = Modifier.align(Alignment.TopEnd).padding(end = if (alertAxis) priceAxisWidth else 4.dp),
                 )
             }
         }
@@ -458,6 +485,9 @@ private fun ChartCanvas(
     priceRange: ChartPriceRange?,
     averageValues: Map<Int, List<Double?>>,
     lastPrice: Double?,
+    currentPrice: Double?,
+    alerts: ChartAlerts,
+    alertActions: ChartAlertActions?,
     range: ChartRange,
     currency: String,
     priceHint: Int,
@@ -512,7 +542,9 @@ private fun ChartCanvas(
         val heightPx = with(density) { maxHeight.toPx() }
         val padX = with(density) { 16.dp.toPx() }
         val padY = with(density) { plotPaddingTop.toPx() }
-        val padRight = with(density) { if (axes || (style.lastPriceLabel && compare.size < 2)) 76.dp.toPx() else padX }
+        val padRight = with(density) {
+            if (axes || (compare.size < 2 && (style.lastPriceLabel || !alerts.isEmpty))) priceAxisWidth.toPx() else padX
+        }
         val padBottom = with(density) { if (axes) 24.dp.toPx() else padY }
         val volumeLabel = remember(measurer, labelStyle, volumeText) {
             measurer.measure(AnnotatedString(volumeText), labelStyle)
@@ -549,8 +581,36 @@ private fun ChartCanvas(
         val placedSegments = remember(drawing, segmentLabels, labelRight, density) {
             placeSegmentLabels(drawing, segmentLabels, labelRight, with(density) { 1.dp.toPx() })
         }
-        val axisLabels = remember(drawing, axes, lastPrice, style.lastPriceLabel, measurer, labelStyle, range, currency, priceHint) {
-            buildAxisLabels(drawing, axes, lastPrice.takeIf { style.lastPriceLabel }, range, currency, priceHint, context, measurer, labelStyle)
+        var preview by remember { mutableStateOf<ChartAlertLevel?>(null) }
+        var pendingPrice by remember { mutableStateOf<Double?>(null) }
+        val visibleAlerts = remember(drawing.priceRange, drawing.comparing, drawing.count > 0, alerts) {
+            if (drawing.comparing || drawing.count == 0) emptyList() else alerts.visible(drawing.priceRange)
+        }
+        // Tag texts are measured once per alert, price and width; the cache outlives a frame so a
+        // drag only measures the tag that moved.
+        val tagCache = remember { AlertTagCache<TextLayoutResult>() }
+        // A pan or zoom keeps the same visible levels, so the drawing itself is a key: without it
+        // the marks would keep their old y while the price scale under them moved.
+        val marks = remember(
+            drawing, visibleAlerts, preview, widthPx, style.body, cursorColor, density, measurer,
+            labelStyle, priceHint, tagCache,
+        ) {
+            with(density) {
+                buildAlertMarks(
+                    drawing, visibleAlerts, preview, widthPx, measurer, labelStyle, priceHint, tagCache,
+                    Color(style.body.up), Color(style.body.down), cursorColor, 1.dp.toPx(), 3.dp.toPx(),
+                )
+            }
+        }
+        val axisLabels = remember(drawing, axes, lastPrice, style.lastPriceLabel, measurer, labelStyle, range, currency, priceHint, marks) {
+            buildAxisLabels(
+                drawing, axes, lastPrice.takeIf { style.lastPriceLabel }, range, currency, priceHint, context, measurer, labelStyle,
+            ).filter { label ->
+                label.center != null || marks.none { mark ->
+                    val rect = mark.tag?.rect
+                    rect != null && label.y < rect.bottom && label.y + label.text.size.height > rect.top
+                }
+            }
         }
         val lastPriceY = if (style.lastPriceLine && !drawing.comparing) lastPrice?.let(drawing::y) else null
         val currentDrawing by rememberUpdatedState(drawing)
@@ -626,12 +686,143 @@ private fun ChartCanvas(
                 axisLabels = axisLabels,
                 tagText = tagText,
             )
+            drawChartAlerts(marks, drawing.plotLeft, drawing.plotRight, dash)
+        }
+        if (alertActions != null && !drawing.comparing && drawing.count > 0) {
+            val currentMarks by rememberUpdatedState(marks)
+            val actions by rememberUpdatedState(alertActions)
+            val livePrice by rememberUpdatedState(currentPrice)
+            val hint by rememberUpdatedState(priceHint)
+            val scaleTop = drawing.plotTop.roundToInt()
+            val currentScaleTop by rememberUpdatedState(scaleTop.toFloat())
+            // One semantics node for the whole scale: TalkBack reads every visible alert and
+            // offers edit, delete and add-at-price without needing to hit a drawn tag.
+            Box(
+                Modifier.align(AbsoluteAlignment.TopLeft)
+                    .absoluteOffset { IntOffset(drawing.plotRight.roundToInt(), scaleTop) }
+                    .size(
+                        with(density) { (widthPx - drawing.plotRight).coerceAtLeast(0f).toDp() },
+                        with(density) { (drawing.priceBottom - scaleTop).coerceAtLeast(0f).toDp() },
+                    )
+                    .alertScaleSemantics(marks, currentPrice, alertActions, currency, priceHint)
+                    .pointerInput(Unit) {
+                        fun priceAt(y: Float): Double {
+                            val frame = currentBounds
+                            val clamped = y.coerceIn(frame.top, frame.priceBottom)
+                            val price = frame.prices.priceAtY(clamped, frame.top, frame.priceBottom)
+                            return chartAlertPrice(price, hint).takeIf { it in frame.prices } ?: price
+                        }
+                        fun movedPrice(level: ChartAlertLevel, y: Float): Double? {
+                            val price = priceAt(y)
+                            val frame = currentBounds
+                            if (price !in frame.prices || price <= 0.0) return null
+                            val current = livePrice
+                            return price.takeIf { current == null || chartAlertKind(it, current) == level.alert.kind }
+                        }
+                        detectAlertScaleGestures(
+                            chartTop = { currentScaleTop },
+                            bounds = { currentBounds },
+                            marks = { currentMarks },
+                            navigation = { currentNavigation },
+                            onHold = { y ->
+                                val price = priceAt(y)
+                                pendingPrice = price.takeIf { chartAlertKind(it, livePrice) != null }
+                            },
+                            onTap = { pendingPrice = null; actions.onEdit(it) },
+                            onDrag = { level, y ->
+                                preview = movedPrice(level, y)?.let { ChartAlertLevel(level.alert, it) }
+                            },
+                            onRelease = { level, y ->
+                                movedPrice(level, y)?.takeIf { it != level.price }?.let { actions.onMove(level.alert, it) }
+                            },
+                            onCancel = { preview = null },
+                        )
+                    },
+            )
+            val price = pendingPrice
+            val kind = price?.let { chartAlertKind(it, currentPrice) }
+            if (price != null && kind != null) {
+                val tag = Fmt.price(price, currency, priceHint)
+                Row(
+                    Modifier.align(Alignment.TopCenter).background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AssistChip(
+                        onClick = { pendingPrice = null; alertActions.onCreate(price, kind) },
+                        label = {
+                            Text(stringResource(
+                                if (kind == AlertKind.ABOVE) R.string.chart_create_alert_above else R.string.chart_create_alert_below,
+                                tag,
+                            ))
+                        },
+                    )
+                    TextButton(onClick = { pendingPrice = null }) { Text(stringResource(R.string.cancel)) }
+                }
+            }
         }
     }
 }
 
 /** A shaded run of pre- or post-market bars, from the time its first bar covers. */
 private class ChartSegment(val startX: Float, val endX: Float, val startTime: Long, val preMarket: Boolean)
+
+/**
+ * The price scale as one accessibility node: it reads the visible alerts, each with the alert's
+ * kind and price, and offers a custom action to edit or delete each of them plus a way to add an
+ * alert at the current price. TalkBack can therefore work the overlay without touching a tag.
+ */
+@Composable
+private fun Modifier.alertScaleSemantics(
+    marks: List<ChartAlertMark>,
+    currentPrice: Double?,
+    actions: ChartAlertActions,
+    currency: String,
+    priceHint: Int,
+): Modifier {
+    // A ladder draws one line per rung; each distinct level answers for itself, once.
+    val levels = marks.map { it.level }.distinctBy { it.alert.id to it.price }
+    val labels = levels.map { level ->
+        stringResource(
+            R.string.chart_alert_level,
+            stringResource(chartAlertKindResource(level.alert.kind)),
+            Fmt.priceWithStep(level.price, level.alert.ladderStep, currency, priceHint),
+        )
+    }
+    val description = if (labels.isEmpty()) {
+        stringResource(R.string.chart_alert_scale_empty)
+    } else {
+        stringResource(R.string.chart_alert_scale, labels.joinToString(", "))
+    }
+    val addLabel = stringResource(R.string.chart_alert_add_action)
+    // Resource lookups cannot run inside the semantics lambda, so each action's label is resolved here.
+    val editLabels = labels.map { stringResource(R.string.chart_alert_edit_action, it) }
+    val deleteLabels = labels.map { stringResource(R.string.chart_alert_delete_action, it) }
+    val createPrice = currentPrice?.takeIf { it.isFinite() && it > 0.0 }
+    return semantics {
+        contentDescription = description
+        customActions = buildList {
+            labels.forEachIndexed { index, _ ->
+                val alert = levels[index].alert
+                add(CustomAccessibilityAction(editLabels[index]) {
+                    actions.onEdit(alert)
+                    true
+                })
+                add(CustomAccessibilityAction(deleteLabels[index]) {
+                    actions.onDelete(alert)
+                    true
+                })
+            }
+            // An alert sits just above the live price, so it is a crossing still ahead of the quote.
+            if (createPrice != null) {
+                add(CustomAccessibilityAction(addLabel) {
+                    actions.onCreate(chartAlertAbove(createPrice, priceHint), AlertKind.ABOVE)
+                    true
+                })
+            }
+        }
+    }
+}
 
 private class AveragePath(val period: Int, val path: Path, val color: Color)
 
@@ -679,7 +870,7 @@ private class ChartDrawing(
     val segments: List<ChartSegment>,
 ) {
     fun y(value: Double): Float =
-        (plotTop + (priceBottom - plotTop) * (priceRange.high - value) / priceRange.span).toFloat()
+        priceRange.yAtPrice(value, plotTop, priceBottom)
 }
 
 private fun buildChartDrawing(
@@ -734,8 +925,7 @@ private fun buildChartDrawing(
             ChartPriceRange(minOf(fit.low, reference), maxOf(fit.high, reference))
         } else fit
     }
-    val priceHeight = priceBottom - plotTop
-    fun y(value: Double): Float = (plotTop + priceHeight * (scale.high - value) / scale.span).toFloat()
+    fun y(value: Double): Float = scale.yAtPrice(value, plotTop, priceBottom)
 
     // A viewport supplies positions relative to the window's first bar, which the draw slides by
     // the pan; a one-day chart keeps the session placement of its day window.
@@ -905,6 +1095,76 @@ private class AxisLabel(
 
 private const val PRICE_DIVISIONS = 4
 private const val TIME_DIVISIONS = 4
+
+private fun buildAlertMarks(
+    drawing: ChartDrawing,
+    levels: List<ChartAlertLevel>,
+    preview: ChartAlertLevel?,
+    width: Float,
+    measurer: TextMeasurer,
+    style: TextStyle,
+    priceHint: Int,
+    cache: AlertTagCache<TextLayoutResult>,
+    up: Color,
+    down: Color,
+    muted: Color,
+    gap: Float,
+    padding: Float,
+): List<ChartAlertMark> {
+    val left = drawing.plotRight + gap * 2
+    val maxTextWidth = (width - left - padding * 2).toInt()
+    if (maxTextWidth < 1) return emptyList()
+    // Every tag is one line of the same style, so one probe gives the height every tag needs.
+    // Whether a tag fits is then decided before any of its text is measured.
+    val probe = cache.get("h|$maxTextWidth") {
+        measurer.measure(
+            AnnotatedString("0"), style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            constraints = Constraints(maxWidth = maxTextWidth),
+        )
+    }
+    val height = probe.size.height + gap * 2
+    val placed = mutableListOf<AlertTagLayout.Box>()
+    val taggedLadders = mutableSetOf<Long>()
+    return levels.map { level ->
+        val shown = preview?.takeIf { it.alert.id == level.alert.id } ?: level
+        val alert = shown.alert
+        val ladder = alert.kind == AlertKind.LADDER
+        val color = when (alert.kind) {
+            AlertKind.ABOVE -> up
+            AlertKind.BELOW -> down
+            else -> muted
+        }
+        val arrow = when (alert.kind) {
+            AlertKind.ABOVE -> "↑"
+            AlertKind.BELOW -> "↓"
+            else -> "↕"
+        }
+        val y = drawing.y(shown.price)
+        val top = AlertTagLayout.tagTop(
+            priceY = y, height = height, plotTop = drawing.plotTop, priceBottom = drawing.priceBottom,
+            gap = gap, placed = placed, ladder = ladder, ladderTagged = alert.id in taggedLadders,
+        )
+        // Rungs that get no tag are never measured; their text would be thrown away.
+        val text = top?.let {
+            val price = Fmt.priceWithStep(shown.price, alert.ladderStep, "", priceHint)
+            cache.get("${alert.id}|${shown.price}|$maxTextWidth") {
+                measurer.measure(
+                    AnnotatedString("$arrow $price"), style, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    constraints = Constraints(maxWidth = maxTextWidth),
+                )
+            }
+        }
+        val tag = if (text != null && top != null) {
+            val box = Rect(left, top, left + text.size.width + padding * 2, top + height)
+            placed += AlertTagLayout.Box(box.top, box.bottom)
+            if (ladder) taggedLadders += alert.id
+            ChartAlertTag(text, box, if (ladder) color.copy(alpha = 0.75f) else color)
+        } else {
+            null
+        }
+        ChartAlertMark(shown, y, color.copy(alpha = if (ladder) 0.35f else 0.9f), tag)
+    }
+}
 
 private fun buildAxisLabels(
     drawing: ChartDrawing,

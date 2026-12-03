@@ -7,6 +7,16 @@ import kotlin.math.floor
 data class ChartPriceRange(val low: Double, val high: Double) {
     val span: Double get() = high - low
 
+    operator fun contains(price: Double): Boolean = price >= low && price <= high
+
+    fun yAtPrice(price: Double, top: Float, bottom: Float): Float =
+        (top + (bottom - top) * ((high - price) / span)).toFloat()
+
+    fun priceAtY(y: Float, top: Float, bottom: Float): Double {
+        val fraction = (y.toDouble() - top) / (bottom - top)
+        return high * (1 - fraction) + low * fraction
+    }
+
     fun include(value: Double): ChartPriceRange = when {
         value < low -> copy(low = value - span * 0.06)
         value > high -> copy(high = value + span * 0.06)

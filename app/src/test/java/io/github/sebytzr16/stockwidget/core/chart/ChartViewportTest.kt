@@ -9,6 +9,19 @@ import java.time.ZoneId
 
 class ChartViewportTest {
     @Test
+    fun priceMappingUsesThePriceBandAndInvertsTheVerticalAxis() {
+        val prices = ChartPriceRange(80.0, 120.0)
+        val top = 16f
+        val bottom = 176f
+        assertEquals(top, prices.yAtPrice(120.0, top, bottom), 0f)
+        assertEquals(bottom, prices.yAtPrice(80.0, top, bottom), 0f)
+        assertEquals(110.0, prices.priceAtY(56f, top, bottom), 0.0)
+        val zoomed = prices.zoom(2.0, 0.5)
+        assertEquals(95.25, zoomed.priceAtY(zoomed.yAtPrice(95.25, top, bottom), top, bottom), 1e-6)
+        assertTrue(zoomed.yAtPrice(80.0, top, bottom) > bottom)
+    }
+
+    @Test
     fun panAndZoomClampToLoadedBars() {
         val latest = ChartViewport.auto(100)
         assertEquals(0.0, latest.pan(-500.0, 100).start, 0.0)
