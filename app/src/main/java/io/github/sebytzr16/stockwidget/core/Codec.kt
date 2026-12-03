@@ -48,6 +48,12 @@ object Codec {
                         .putOpt("t", it.lastFiredAt.takeIf { at -> at > 0L })
                         .putOpt("b", it.baseline?.takeIf { value -> value.isFinite() && value > 0.0 })
                         .putOpt("eventDays", it.remindedEventDays.takeIf { days -> days.isNotEmpty() }?.let { days -> JSONArray(days.sorted()) })
+                        .putOpt("fo", true.takeIf { _ -> it.fireOnce })
+                        .putOpt("lf", it.ladderFrom?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("lt", it.ladderTo?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("ls", it.ladderStep?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("lp", it.lastPrice?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("lts", it.lastSampleAt.takeIf { at -> at > 0L })
                 )
             }
         })
@@ -139,6 +145,14 @@ object Codec {
                     (0 until days.length()).mapNotNull { i -> days.optLong(i, 0L).takeIf { it > 0L } }.toSet()
                 }.orEmpty(),
                 baseline = if (a.isNull("b")) null else a.optDouble("b", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                // Files written before these fields existed load with the repeating behaviour and
+                // no ladder inputs, so every older alert still behaves exactly as before.
+                fireOnce = a.optBoolean("fo", false),
+                ladderFrom = if (a.isNull("lf")) null else a.optDouble("lf", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                ladderTo = if (a.isNull("lt")) null else a.optDouble("lt", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                ladderStep = if (a.isNull("ls")) null else a.optDouble("ls", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                lastPrice = if (a.isNull("lp")) null else a.optDouble("lp", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                lastSampleAt = a.optLong("lts", 0L),
             )
         }
         val notes = o.optJSONObject("notes").entries { s, v -> (v as? String)?.let { s to it } }.toMap()

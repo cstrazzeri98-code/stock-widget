@@ -369,4 +369,157 @@ class AlertEngineTest {
         assertTrue(result.hits.isEmpty())
         assertEquals(setOf(event / day), result.updated.single().remindedEventDays)
     }
+
+    // ---- Fire once -------------------------------------------------------------------------
+
+    @Test
+    fun fireOnceAlertDisablesItselfAfterTheFirstTrigger() {
+        val alert = PriceAlert(40, "AAPL", AlertKind.ABOVE, 100.0, fireOnce = true)
+        val first = run(alert, quote(price = 101.0))
+        assertEquals(1, first.hits.size)
+        val after = first.updated.single()
+        assertFalse(after.enabled)
+        assertFalse(after.armed)
+
+        // Even if the price crosses again, a disabled alert never fires.
+        val rearmed = first.updated.single().copy(armed = true)
+        assertTrue(run(rearmed, quote(price = 90.0)).hits.isEmpty())
+        assertTrue(run(rearmed, quote(price = 105.0)).hits.isEmpty())
+    }
+
+    @Test
+    fun defaultAlertStillRepeats() {
+        val alert = PriceAlert(41, "AAPL", AlertKind.ABOVE, 100.0)
+        assertFalse(alert.fireOnce)
+        val first = run(alert, quote(price = 101.0))
+        assertEquals(1, first.hits.size)
+        assertTrue(first.updated.single().enabled)
+    }
+
+    // ---- Ladder ----------------------------------------------------------------------------
+
+    private fun ladder(
+        from: Double = 90.0,
+        to: Double = 110.0,
+        step: Double = 5.0,
+        lastPrice: Double? = null,
+    ) = PriceAlert(
+        50, "AAPL", AlertKind.LADDER, 0.0,
+        ladderFrom = from, ladderTo = to, ladderStep = step, lastPrice = lastPrice,
+    )
+
+    @Test
+    fun ladderLevelsAreInclusiveAndSorted() {
+        assertEquals(listOf(90.0, 95.0, 100.0, 105.0, 110.0), AlertEngine.ladderLevels(ladder())!!)
+        // Reversed bounds produce the same ascending levels.
+        assertEquals(
+            AlertEngine.ladderLevels(ladder())!!,
+            AlertEngine.ladderLevels(ladder(from = 110.0, to = 90.0))!!,
+        )
+    }
+
+    @Test
+    fun ladderRejectsInvalidOrTooManyLevels() {
+        assertNull(AlertEngine.ladderLevels(ladder(from = 0.0)))
+        assertNull(AlertEngine.ladderLevels(ladder(step = 0.0)))
+        assertNull(AlertEngine.ladderLevels(ladder(step = -1.0)))
+        assertNull(AlertEngine.ladderLevels(PriceAlert(1, "AAPL", AlertKind.LADDER, 0.0)))
+        // 2001 levels at a 0.01 step exceeds the cap.
+        assertNull(AlertEngine.ladderLevels(ladder(from = 1.0, to = 21.0, step = 0.01)))
+        assertEquals(2000, AlertEngine.ladderLevels(ladder(from = 1.0, to = 20.99, step = 0.01))!!.size)
+    }
+
+    @Test
+    fun ladderFirstSightingOnlyRecordsThePrice() {
+        val first = run(ladder(), quote(price = 103.0))
+        assertTrue(first.hits.isEmpty())
+        assertEquals(103.0, first.updated.single().lastPrice!!, 1e-9)
+    }
+
+    @Test
+    fun ladderFiresWhenPriceCrossesALevelUpThenQuietsForFiveMinutes() {
+        val alert = ladder(lastPrice = 98.0)
+        val up = run(alert, quote(price = 102.0))
+        assertEquals(1, up.hits.size)
+        assertEquals(100.0, up.hits.single().level!!, 1e-9)
+        assertEquals(102.0, up.updated.single().lastPrice!!, 1e-9)
+
+        // A second crossing within the quiet window is silent but still tracked.
+        val quiet = run(up.updated.single(), quote(price = 106.0), at = now + 60_000L)
+        assertTrue(quiet.hits.isEmpty())
+        assertEquals(106.0, quiet.updated.single().lastPrice!!, 1e-9)
+
+        // After the quiet period a further crossing fires again (106 -> 111 crosses 110).
+        val later = run(quiet.updated.single(), quote(price = 111.0), at = now + AlertEngine.LADDER_QUIET_MS + 1L)
+        assertEquals(1, later.hits.size)
+        assertEquals(110.0, later.hits.single().level!!, 1e-9)
+    }
+
+    @Test
+    fun ladderFiresWhenPriceCrossesALevelDown() {
+        val alert = ladder(lastPrice = 103.0)
+        val down = run(alert, quote(price = 99.0))
+        assertEquals(1, down.hits.size)
+        // The crossed level closest to the current price, i.e. 100.
+        assertEquals(100.0, down.hits.single().level!!, 1e-9)
+    }
+
+    @Test
+    fun ladderIgnoresAPriceThatDoesNotCrossALevel() {
+        val alert = ladder(lastPrice = 96.0)
+        val result = run(alert, quote(price = 98.5))
+        assertTrue(result.hits.isEmpty())
+        assertEquals(98.5, result.updated.single().lastPrice!!, 1e-9)
+    }
+
+    @Test
+    fun ladderLevelsAvoidBinaryArithmeticDrift() {
+        // A 0.1 step must generate 0.3 exactly; 0.2 + 0.1 once read 0.30000000000000004.
+        val alert = ladder(from = 0.1, to = 0.5, step = 0.1)
+        val levels = AlertEngine.ladderLevels(alert)!!
+        assertEquals(
+            listOf("0.1", "0.2", "0.3", "0.4", "0.5"),
+            levels.map { java.math.BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() },
+        )
+        // The count is exact too: 19.99 / 0.01 must be 1999 rungs, not 1998.
+        assertEquals(1999, AlertEngine.ladderLevels(ladder(from = 0.01, to = 19.99, step = 0.01))!!.size)
+    }
+
+    @Test
+    fun ladderFiresWhenTheQuoteLandsExactlyOnAStepLevel() {
+        // last 0.25 -> price 0.3 is a genuine crossing of the 0.3 rung.
+        val alert = ladder(from = 0.1, to = 0.5, step = 0.1, lastPrice = 0.25)
+        val result = run(alert, quote(price = 0.3))
+        assertEquals(1, result.hits.size)
+        assertEquals(0.3, result.hits.single().level!!, 1e-12)
+    }
+
+    @Test
+    fun ladderRejectsAnOlderQuoteThatWouldRollBackTheBaseline() {
+        // A newer trade at 102 has already been accepted...
+        val alert = ladder(lastPrice = 102.0).copy(lastSampleAt = now)
+        // ...so an older sample at 98 must not fabricate a downward crossing of 100.
+        val older = quote(price = 98.0, marketTime = now - 60_000L, fetchedAt = now)
+        val result = run(alert, older)
+        assertTrue(result.hits.isEmpty())
+        assertEquals(102.0, result.updated.single().lastPrice!!, 1e-9)
+        assertEquals(now, result.updated.single().lastSampleAt)
+    }
+
+    @Test
+    fun ladderRecordsTheNewestAcceptedTradeTime() {
+        val alert = ladder(lastPrice = 98.0)
+        val trade = now - 5_000L
+        val result = run(alert, quote(price = 102.0, marketTime = trade))
+        assertEquals(1, result.hits.size)
+        assertEquals(trade, result.updated.single().lastSampleAt)
+    }
+
+    @Test
+    fun ladderQuietWindowTreatsAFutureStartAsExpired() {
+        // The clock moved back: lastFiredAt is in the future, so the window must not last hours.
+        val alert = ladder(lastPrice = 98.0).copy(lastFiredAt = now + day)
+        val result = run(alert, quote(price = 102.0))
+        assertEquals(1, result.hits.size)
+    }
 }

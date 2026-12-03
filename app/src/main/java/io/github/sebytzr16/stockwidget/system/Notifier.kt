@@ -66,6 +66,11 @@ object Notifier {
             AlertKind.LOW_52W -> context.getString(R.string.alert_title_low, q.displaySymbol, price)
             AlertKind.EARNINGS -> context.getString(R.string.alert_title_earnings, q.displaySymbol, dateText(context, q.earningsDate, q))
             AlertKind.DIVIDEND -> context.getString(R.string.alert_title_dividend, q.displaySymbol, dateText(context, q.dividendDate, q))
+            AlertKind.LADDER -> context.getString(
+                R.string.alert_title_ladder,
+                q.displaySymbol,
+                Fmt.priceWithStep(hit.level, a.ladderStep, q.currency, q.priceHint),
+            )
         }
         val at = if (q.marketTime > 0L) q.marketTime else q.fetchedAt
         val text = context.getString(R.string.alert_text, price, Fmt.percent(q.changePercent), timeText(context, at))
