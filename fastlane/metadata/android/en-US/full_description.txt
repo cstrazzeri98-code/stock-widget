@@ -4,9 +4,10 @@
 <ul>
 <li>Keep several named watchlists and switch between them with one tap</li>
 <li>Prices, today's change in percent and amount, and a sparkline for every stock</li>
-<li>Indices strip with as many indices as you like, market status and a portfolio summary</li>
+<li>Indices strip with as many indices as you like — choose any Yahoo symbol in Settings and order them yourself — market status and a compact portfolio summary with day change, total gain and holdings count</li>
 <li>Market movers from Yahoo's public screener results</li>
-<li>Heatmap of your list as a grid coloured by the day's move</li>
+<li>Heatmap of your list as a grid coloured by the day's move, and a sector heatmap</li>
+<li>A "Yahoo · exchange" label under prices, so you know where a quote comes from</li>
 <li>Sort by name, change, price or position value; pin favorites to the top</li>
 </ul>
 
@@ -22,7 +23,8 @@
 <p><b>Details that answer questions</b></p>
 <ul>
 <li>A clean line chart from 1 day to all time with drag-to-inspect; a small options menu adds candlesticks, volume and 20/50/200-day moving averages</li>
-<li>Compare overlay, optional pre- and after-hours prices, and a fullscreen chart</li>
+<li>Compare overlay, optional pre- and after-hours prices, and a full-screen trading chart with pan, pinch zoom and draggable axes, Auto, candle sizes from 1 minute to 1 month and saved chart styles</li>
+<li>Add alert lines straight on the full-screen chart: long-press to add one, drag it to move it, tap it to edit the alert</li>
 <li>Key stats: day change and range, 52-week high and low and how far the price is from them, volume, value traded and trading hours</li>
 <li>Fundamentals cards: key stats, company profile, financial statements, dividends, analyst views, ownership, ETFs and crypto, when Yahoo has the data</li>
 <li>News headlines with categories and thumbnails, and your own notes</li>
@@ -35,7 +37,7 @@
 <li>Value, today's change, total return and performance, converted into one home currency</li>
 <li>Edit or close any position straight from the portfolio screen</li>
 <li>Allocation donut, diversification and concentration checks</li>
-<li>CSV import and export through Android's file picker</li>
+<li>CSV import and export through Android's file picker; JSON, CSV, TSV and TXT files are detected by content, including Wealthsimple holdings and activity CSVs, and holdings and transactions export as CSV from a compact tools menu</li>
 <li>Scenario simulator to try a price move against your holdings, and an income calendar for known dividend dates</li>
 <li>Compare several stocks side by side</li>
 <li>A privacy mask to hide portfolio values at a glance</li>
@@ -44,18 +46,20 @@
 <p><b>Alerts and tools</b></p>
 <ul>
 <li>Alerts when a stock crosses a price, moves a set percentage in a day or over a chosen period, reaches a 52-week high or low, or before its earnings and dividend dates</li>
+<li>Edit any alert after creating it, set it to fire once, or turn it into a ladder of rising or falling levels</li>
 <li>Glossary of the terms used in the app, and a licenses screen</li>
 </ul>
 
 <p><b>Your data stays yours</b></p>
 <ul>
-<li>Encrypted backup and restore through Android's file picker, with a passphrase you choose</li>
+<li>Encrypted backup and restore through Android's file picker, with a passphrase you choose; prices refresh straight after a restore</li>
+<li>stockwidget://symbol/&lt;ticker&gt; links open a stock from another app or a browser</li>
 <li>No accounts, no ads, no analytics, no telemetry</li>
 </ul>
 
 <p><b>Light on your phone</b></p>
 <ul>
-<li>Background refresh only while the markets you follow are open</li>
+<li>Background refresh only while the markets you follow are open, with a choice of Live, 5, 15, 30 or 60 minutes</li>
 <li>A small app with few dependencies</li>
 <li>Material 3 with Light, Dark and System themes, pure black for OLED, and wallpaper colors</li>
 <li>Smooth at your screen's highest refresh rate, such as 120 Hz</li>

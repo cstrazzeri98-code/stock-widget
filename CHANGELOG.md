@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.1.0 — 2026-12-03
+
+- Alerts can be edited after they are created, can fire once and then switch themselves off, and can be set as a ladder of rising or falling levels.
+- Alert lines are drawn on the full-screen chart: long-press the chart to add one, drag it to move it, tap it to edit the alert.
+- Full-screen trading chart with pan, pinch zoom, dragging the axes to rescale, Auto, candle sizes from 1 minute to 1 month, and saved chart styles.
+- The default indices chosen in Settings now appear on the home screen, accept any Yahoo symbol and can be reordered.
+- Sector heatmap, and a "Yahoo · exchange" source label under prices.
+- Compact home portfolio card showing day change, total gain and the number of holdings.
+- Refresh choices of Live, 5, 15, 30 and 60 minutes.
+- `stockwidget://symbol/<ticker>` links open a stock's detail page from other apps or a browser.
+- CSV import fixed. Import JSON, CSV, TSV or TXT detected by its content, including Wealthsimple holdings and activity CSV files, and export holdings and transactions as CSV from a compact portfolio tools menu.
+- Restoring a backup refreshes market data straight away, so charts are no longer flat after a restore.
+- Existing data and widgets are kept.
+
 ## 2.0.0
 
 - Named watchlists, an auto-scrolling index strip, and a market movers band on the home screen.
