@@ -1,5 +1,8 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.chart.CandleColors
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
+
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsCodec
 import io.github.sebytzr16.stockwidget.core.tools.DividendEvent
 import io.github.sebytzr16.stockwidget.core.tools.EventsSnapshot
@@ -380,6 +383,7 @@ object Codec {
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
         .put("privacyMask", s.privacyMask)
+        .put("chartStyle", encodeChartStyle(s.chartStyle))
         .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
 
     private fun decodeSettings(o: JSONObject?): Settings {
@@ -413,6 +417,7 @@ object Codec {
                 }.distinct().ifEmpty { d.moversCategories }
             },
             privacyMask = o.optBoolean("privacyMask", d.privacyMask),
+            chartStyle = decodeChartStyle(o.optJSONObject("chartStyle")),
             csvMapping = o.optJSONObject("csvMapping")?.let { m ->
                 val keys = m.keys()
                 buildMap {
@@ -423,6 +428,36 @@ object Codec {
                     }
                 }
             } ?: d.csvMapping,
+        )
+    }
+
+    private fun encodeChartStyle(s: ChartStyle) = JSONObject()
+        .put("bodyUp", s.body.up).put("bodyDown", s.body.down)
+        .put("borderUp", s.border.up).put("borderDown", s.border.down)
+        .put("wickUp", s.wick.up).put("wickDown", s.wick.down)
+        .put("hollowUp", s.hollowUp)
+        .putOpt("background", s.background)
+        .put("grid", s.grid.name)
+        .putOpt("crosshair", s.crosshair)
+        .put("lastPriceLine", s.lastPriceLine)
+        .put("lastPriceLabel", s.lastPriceLabel)
+
+    private fun decodeChartStyle(o: JSONObject?): ChartStyle {
+        val defaults = ChartStyle()
+        if (o == null) return defaults
+        fun colors(key: String, fallback: CandleColors) = CandleColors(
+            o.optInt("${key}Up", fallback.up), o.optInt("${key}Down", fallback.down),
+        )
+        return ChartStyle(
+            body = colors("body", defaults.body),
+            border = colors("border", defaults.border),
+            wick = colors("wick", defaults.wick),
+            hollowUp = o.optBoolean("hollowUp", defaults.hollowUp),
+            background = (o.opt("background") as? Number)?.toInt(),
+            grid = enumOr(o.optString("grid"), defaults.grid),
+            crosshair = (o.opt("crosshair") as? Number)?.toInt(),
+            lastPriceLine = o.optBoolean("lastPriceLine", defaults.lastPriceLine),
+            lastPriceLabel = o.optBoolean("lastPriceLabel", defaults.lastPriceLabel),
         )
     }
 

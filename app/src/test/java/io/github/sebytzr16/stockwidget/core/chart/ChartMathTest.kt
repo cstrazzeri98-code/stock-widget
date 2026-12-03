@@ -97,6 +97,23 @@ class ChartMathTest {
     }
 
     @Test
+    fun mergingNeverGrowsAWickBeyondTheReportedHighAndLow() {
+        // The second bar has no high or low of its own; its close must not stretch the wick.
+        val bars = listOf(
+            bar(1_000, 10.0, 11.0, 9.0, 10.5, 1),
+            ChartBar(2_000, 10.5, null, null, 50.0, 1),
+            ChartBar(3_000, null, null, null, 12.0, 1),
+            ChartBar(4_000, null, null, null, 13.0, 1),
+        )
+        val merged = ChartMath.downsampleBars(bars, 2)
+        assertEquals(11.0, merged[0].high!!, 1e-9)
+        assertEquals(9.0, merged[0].low!!, 1e-9)
+        // A bucket with no reported high or low at all keeps both null.
+        assertNull(merged[1].high)
+        assertNull(merged[1].low)
+    }
+
+    @Test
     fun downsamplingLeavesFittingBarsAndUnknownValuesAlone() {
         val bars = listOf(
             ChartBar(1_000, null, null, null, 10.0, null),

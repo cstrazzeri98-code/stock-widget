@@ -46,8 +46,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +61,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Dp
@@ -69,8 +74,12 @@ import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.chart.ChartBar
+import io.github.sebytzr16.stockwidget.core.chart.ChartGrid
 import io.github.sebytzr16.stockwidget.core.chart.ChartLabels
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
+import io.github.sebytzr16.stockwidget.core.chart.ChartPriceRange
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
+import io.github.sebytzr16.stockwidget.core.chart.ChartViewport
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.DayWindow
 import io.github.sebytzr16.stockwidget.core.chart.chartBars
@@ -78,6 +87,7 @@ import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** How the price series is drawn: a filled line, or one candle per bar. */
 enum class ChartMode { LINE, CANDLE }
@@ -124,10 +134,16 @@ private val AVERAGE_COLORS = listOf(Color(0xFFE0A030), Color(0xFF3C8CE0), Color(
 
 /** The plot's top padding and the inset of a segment label from its segment and the baseline. */
 private val plotPaddingTop = 10.dp
-private val segmentLabelInset = 2.dp
 
 /** The room the chart-options button keeps free at the plot's top-right: its 48dp touch target and padding. */
 private val optionsInset = 52.dp
+
+data class ChartNavigation(
+    val viewport: ChartViewport,
+    val scrubMode: Boolean,
+    val onViewport: ((ChartViewport) -> ChartViewport) -> Unit,
+    val onEarlier: () -> Unit,
+)
 
 /**
  * The detail chart: a line or candles, an optional volume band below, moving averages, a
@@ -149,6 +165,9 @@ fun StockChart(
     onCompare: (() -> Unit)? = null,
     onClearCompare: (() -> Unit)? = null,
     onFullscreen: (() -> Unit)? = null,
+    style: ChartStyle = ChartStyle(),
+    navigation: ChartNavigation? = null,
+    showSession: Boolean = range == ChartRange.D1,
 ) {
     // Pre- and post-market bars are dropped unless the user asked for them, so the default
     // one-day chart is a plain line of the regular session.
@@ -169,23 +188,60 @@ fun StockChart(
     Column(modifier) {
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = description }) {
             val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
+            val viewport = navigation?.viewport
+            val lastPrice = quote?.takeIf { it.hasPrice }?.price ?: bars.lastOrNull()?.close
+            val showLastPrice = style.lastPriceLine || style.lastPriceLabel
+            val first = viewport?.firstIndex(bars.size) ?: 0
+            val end = viewport?.endIndex(bars.size) ?: bars.size
+            val visible = remember(bars, first, end) { bars.subList(first, end) }
             // Bars much denser than the screen are merged, so one frame stays cheap to draw.
-            val shown = remember(bars, widthPx) {
-                ChartMath.downsampleBars(bars, (widthPx / 2f).toInt().coerceAtLeast(2))
+            val shown = remember(visible, widthPx) {
+                ChartMath.downsampleBars(visible, (widthPx / 3f).toInt().coerceAtLeast(2))
+            }
+            val fullAverages = remember(bars, settings.averages, comparing, navigation != null) {
+                if (navigation == null || comparing || settings.averages.isEmpty()) emptyMap()
+                else {
+                    val closes = bars.map { it.close }
+                    settings.averages.associateWith { ChartMath.movingAverage(closes, it) }
+                }
+            }
+            val averages = remember(fullAverages, shown, visible, first) {
+                fullAverages.mapValues { (_, values) ->
+                    shown.mapIndexed { index, bar ->
+                        val source = if (shown === visible) index else visible.binarySearchBy(bar.time) { it.time }
+                        values.getOrNull(first + source)
+                    }
+                }
             }
             // A comparison is measured on the points, so its values follow the merged bars by time.
             val overlays = remember(series.points, compare, shown) {
                 if (comparing) ChartMath.alignCompare(series.points, compare, shown) else compare
             }
-            val day = remember(shown, range, quote?.pre, quote?.regular, quote?.post) {
-                if (range == ChartRange.D1) ChartMath.dayWindow(shown, quote?.regular, quote?.pre, quote?.post) else null
+            val day = remember(shown, showSession, quote?.pre, quote?.regular, quote?.post) {
+                if (showSession) ChartMath.dayWindow(shown, quote?.regular, quote?.pre, quote?.post) else null
+            }
+            // Bar centers relative to the first visible index, so panning inside one bar only slides
+            // the canvas instead of rebuilding the geometry. A one-day chart keeps its session
+            // placement, so the viewport only places bars when there is no day window.
+            val positions = remember(shown, visible, first, viewport?.span, day) {
+                val span = viewport?.span
+                if (viewport == null || day != null || span == null) null else FloatArray(shown.size) { index ->
+                    val source = if (shown === visible) index else visible.binarySearchBy(shown[index].time) { it.time }
+                    ((source + 0.5) / span).toFloat()
+                }
+            }
+            // The fraction of the plot the canvas is slid by because the viewport moved inside a bar.
+            val panFraction = if (positions != null && viewport != null) {
+                ((viewport.start - first) / viewport.span).toFloat()
+            } else {
+                0f
             }
             // The one after-hours label that is drawn: the latest post-market price and its time
             // when the provider reports them, else the canvas names the segment and its start.
             val regularStart = day?.regularStart ?: quote?.regular?.start
             val extPrice = series.extPrice
             val afterHoursLabel = if (
-                range == ChartRange.D1 && !comparing && shown.any { it.extended } && extPrice != null &&
+                showSession && !comparing && shown.any { it.extended } && extPrice != null &&
                 regularStart != null && series.extTime >= regularStart
             ) {
                 stringResource(
@@ -204,7 +260,21 @@ fun StockChart(
                 compare = overlays,
                 up = up,
                 reference = series.reference,
-                showReference = range == ChartRange.D1,
+                showReference = showSession,
+                style = style,
+                navigation = navigation,
+                barCount = bars.size,
+                positions = positions,
+                panFraction = panFraction,
+                priceRange = if (viewport != null && !comparing) viewport.price ?: remember(visible, end, bars.size, lastPrice, showLastPrice) {
+                    val fit = ChartPriceRange.fit(visible)
+                    if (end == bars.size && showLastPrice && lastPrice != null) fit.include(lastPrice) else fit
+                } else null,
+                averageValues = averages,
+                lastPrice = lastPrice.takeIf { showLastPrice },
+                range = range,
+                currency = quote?.currency ?: series.currency,
+                priceHint = quote?.priceHint ?: -1,
                 selected = selected,
                 onSelect = { index ->
                     selected = index
@@ -379,6 +449,18 @@ private fun ChartCanvas(
     up: Boolean,
     reference: Double?,
     showReference: Boolean,
+    style: ChartStyle,
+    navigation: ChartNavigation?,
+    barCount: Int,
+    positions: FloatArray?,
+    /** How much of the plot the geometry slides by, so a pan inside a bar allocates nothing. */
+    panFraction: Float,
+    priceRange: ChartPriceRange?,
+    averageValues: Map<Int, List<Double?>>,
+    lastPrice: Double?,
+    range: ChartRange,
+    currency: String,
+    priceHint: Int,
     selected: Int?,
     onSelect: (Int?) -> Unit,
     /** The single after-hours label, with its price and time, when the provider reports them. */
@@ -390,22 +472,24 @@ private fun ChartCanvas(
     val palette = LocalPalette.current
     val density = LocalDensity.current
     val view = LocalView.current
-    val cursorColor = MaterialTheme.colorScheme.onSurfaceVariant
-    val background = MaterialTheme.colorScheme.background
+    val cursorColor = style.crosshair?.let { Color(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant
+    val background = style.background?.let { Color(it) } ?: MaterialTheme.colorScheme.background
     // A segment label is drawn over the price line, so it needs its own surface behind it.
     val labelBackground = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f)
     val upColor = palette.upLine
     val downColor = palette.downLine
     val segmentColor = palette.text3.copy(alpha = 0.12f)
-    val gridColor = palette.text3
+    val gridColor = if (style.background == null) palette.text3
+    else if (background.luminance() > 0.35f) Color.DarkGray else Color.LightGray
     val picked by rememberUpdatedState(onSelect)
     val context = LocalContext.current
-    val measurer = rememberTextMeasurer()
-    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = palette.text3, fontSize = 10.sp)
+    val measurer = rememberTextMeasurer(cacheSize = 32)
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(color = gridColor, fontSize = 10.sp)
     val preMarket = stringResource(R.string.pre_market)
     val afterHours = stringResource(R.string.after_hours)
     val volumeText = stringResource(R.string.chart_volume_label)
     val lineColor = if (up) upColor else downColor
+    val tagText = if (lineColor.luminance() > 0.35f) Color.Black else Color.White
     // The brush, the pens and the dashed baseline are reused, so a frame only paints.
     val areaBrush = remember(lineColor) { Brush.verticalGradient(listOf(lineColor.copy(alpha = 0.22f), Color.Transparent)) }
     val dash = remember(density) {
@@ -423,15 +507,30 @@ private fun ChartCanvas(
     }
 
     BoxWithConstraints(modifier) {
+        val axes = navigation != null
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
         val padX = with(density) { 16.dp.toPx() }
         val padY = with(density) { plotPaddingTop.toPx() }
+        val padRight = with(density) { if (axes || (style.lastPriceLabel && compare.size < 2)) 76.dp.toPx() else padX }
+        val padBottom = with(density) { if (axes) 24.dp.toPx() else padY }
         val volumeLabel = remember(measurer, labelStyle, volumeText) {
             measurer.measure(AnnotatedString(volumeText), labelStyle)
         }
-        val drawing = remember(bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY) {
-            buildChartDrawing(bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY)
+        val drawing = remember(
+            bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY,
+            padRight, padBottom, positions, priceRange, averageValues, lastPrice,
+        ) {
+            buildChartDrawing(
+                bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY,
+                padRight, padBottom, positions, priceRange, averageValues, lastPrice,
+            )
+        }
+        // The geometry is built with the window's first bar at the plot's left; panning inside a
+        // bar only slides it, so no arrays or paths are allocated while a finger moves.
+        val panPx = -panFraction * (drawing.plotRight - drawing.plotLeft)
+        val candlePaint = remember(style.body, style.border, style.wick, style.hollowUp, drawing.candleWidth, density) {
+            CandlePaint(style, Stroke(minOf(with(density) { 1.dp.toPx() }, drawing.candleWidth * 0.25f)))
         }
         // Each shaded run is labelled once: the pre-market one with its name and start time, the
         // after-hours one with the latest post-market price and time when they are known.
@@ -447,29 +546,57 @@ private fun ChartCanvas(
         }
         // Labels stop before the options button at the plot's right edge.
         val labelRight = drawing.plotRight - with(density) { labelInsetEnd.toPx() }
+        val placedSegments = remember(drawing, segmentLabels, labelRight, density) {
+            placeSegmentLabels(drawing, segmentLabels, labelRight, with(density) { 1.dp.toPx() })
+        }
+        val axisLabels = remember(drawing, axes, lastPrice, style.lastPriceLabel, measurer, labelStyle, range, currency, priceHint) {
+            buildAxisLabels(drawing, axes, lastPrice.takeIf { style.lastPriceLabel }, range, currency, priceHint, context, measurer, labelStyle)
+        }
+        val lastPriceY = if (style.lastPriceLine && !drawing.comparing) lastPrice?.let(drawing::y) else null
+        val currentDrawing by rememberUpdatedState(drawing)
+        val gestureBounds = remember(drawing) {
+            ChartGestureBounds(
+                drawing.plotLeft, drawing.plotRight, drawing.plotTop, drawing.plotBottom,
+                drawing.priceBottom, drawing.priceRange, !drawing.comparing,
+            )
+        }
+        val currentBounds by rememberUpdatedState(gestureBounds)
+        val currentNavigation by rememberUpdatedState(navigation)
+        val currentBarCount by rememberUpdatedState(barCount)
+        val currentPan by rememberUpdatedState(panPx)
+        val scrubMode = navigation == null || navigation.scrubMode
         Canvas(
-            Modifier.fillMaxSize().pointerInput(drawing) {
-                if (drawing.count < 2) return@pointerInput
-                fun indexAt(x: Float): Int {
-                    var best = 0
-                    var bestDistance = Float.MAX_VALUE
-                    for (i in 0 until drawing.count) {
-                        val distance = abs(drawing.xs[i] - x)
-                        if (distance < bestDistance) {
-                            bestDistance = distance
-                            best = i
-                        }
-                    }
-                    return best
+            Modifier.fillMaxSize().pointerInput(if (axes) null else drawing, scrubMode) {
+                if (!scrubMode) {
+                    detectChartNavigation(
+                        navigation = { currentNavigation },
+                        barCount = { currentBarCount },
+                        bounds = { currentBounds },
+                    )
+                    return@pointerInput
                 }
-                fun pick(i: Int) {
-                    picked(i)
-                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                fun indexAt(x: Float): Int {
+                    val frame = currentDrawing
+                    if (frame.count == 0) return -1
+                    val shifted = x - currentPan
+                    val found = frame.xs.binarySearch(shifted)
+                    if (found >= 0) return found
+                    val next = (-found - 1).coerceIn(0, frame.count - 1)
+                    val previous = (next - 1).coerceAtLeast(0)
+                    return if (abs(frame.xs[previous] - shifted) < abs(frame.xs[next] - shifted)) previous else next
+                }
+                if (currentDrawing.count == 0) return@pointerInput
+                var lastIndex = -1
+                fun pick(index: Int) {
+                    if (lastIndex == index) return
+                    lastIndex = index
+                    picked(index.takeIf { it >= 0 })
+                    if (index >= 0) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                 }
                 detectHorizontalDragGestures(
                     onDragStart = { pick(indexAt(it.x)) },
-                    onDragEnd = { picked(null) },
-                    onDragCancel = { picked(null) },
+                    onDragEnd = { pick(-1) },
+                    onDragCancel = { pick(-1) },
                 ) { change, _ ->
                     change.consume()
                     pick(indexAt(change.position.x))
@@ -478,23 +605,26 @@ private fun ChartCanvas(
         ) {
             drawChart(
                 drawing = drawing,
+                panPx = panPx,
                 volumeLabel = volumeLabel,
-                segmentLabels = segmentLabels,
-                labelRight = labelRight,
+                segmentLabels = placedSegments,
                 lineColor = lineColor,
                 areaBrush = areaBrush,
                 dash = dash,
                 lineStroke = lineStroke,
                 compareStroke = compareStroke,
                 averageStroke = averageStroke,
-                up = upColor,
-                down = downColor,
+                candles = candlePaint,
                 segment = segmentColor,
                 grid = gridColor,
+                gridMode = style.grid,
                 cursor = cursorColor,
                 background = background,
                 labelBackground = labelBackground,
                 selected = selected,
+                lastPriceY = lastPriceY,
+                axisLabels = axisLabels,
+                tagText = tagText,
             )
         }
     }
@@ -506,6 +636,16 @@ private class ChartSegment(val startX: Float, val endX: Float, val startTime: Lo
 private class AveragePath(val period: Int, val path: Path, val color: Color)
 
 private class ComparePath(val symbol: String, val path: Path, val color: Color)
+
+private class CandlePaint(style: ChartStyle, val stroke: Stroke) {
+    val bodyUp = Color(style.body.up)
+    val bodyDown = Color(style.body.down)
+    val borderUp = Color(style.border.up)
+    val borderDown = Color(style.border.down)
+    val wickUp = Color(style.wick.up)
+    val wickDown = Color(style.wick.down)
+    val hollowUp = style.hollowUp
+}
 
 /** Everything the canvas paints, in device pixels, computed once per size or data change. */
 private class ChartDrawing(
@@ -524,6 +664,9 @@ private class ChartDrawing(
     val plotRight: Float,
     val plotTop: Float,
     val plotBottom: Float,
+    val priceBottom: Float,
+    val priceRange: ChartPriceRange,
+    val clipCandlesAtAxis: Boolean,
     val volumeTop: Float,
     val volumeBottom: Float,
     val volumeY: FloatArray,
@@ -534,7 +677,10 @@ private class ChartDrawing(
     val referenceY: Float?,
     val zeroY: Float?,
     val segments: List<ChartSegment>,
-)
+) {
+    fun y(value: Double): Float =
+        (plotTop + (priceBottom - plotTop) * (priceRange.high - value) / priceRange.span).toFloat()
+}
 
 private fun buildChartDrawing(
     bars: List<ChartBar>,
@@ -547,6 +693,12 @@ private fun buildChartDrawing(
     height: Float,
     padX: Float,
     padY: Float,
+    padRight: Float,
+    padBottom: Float,
+    positions: FloatArray?,
+    priceRange: ChartPriceRange?,
+    averageValues: Map<Int, List<Double?>>,
+    lastPrice: Double?,
 ): ChartDrawing {
     val count = bars.size
     // A comparison replaces the price chart with percent change, which has its own scale.
@@ -554,10 +706,10 @@ private fun buildChartDrawing(
     // Candles need an open, high and low per bar; a close-only series still draws as a line.
     val candles = !comparing && settings.mode == ChartMode.CANDLE && ChartMath.hasOhlc(bars)
     val plotLeft = padX
-    val plotWidth = ((width - padX).coerceAtLeast(plotLeft + 1f)) - plotLeft
+    val plotWidth = (width - padRight - plotLeft).coerceAtLeast(1f)
     val plotRight = plotLeft + plotWidth
     val plotTop = padY
-    val plotBottom = (height - padY).coerceAtLeast(plotTop + 1f)
+    val plotBottom = (height - padBottom).coerceAtLeast(plotTop + 1f)
     val showVolume = settings.volume && !comparing
     val bandHeight = (plotBottom - plotTop) * 0.18f
     val gap = (plotBottom - plotTop) * 0.03f
@@ -565,37 +717,40 @@ private fun buildChartDrawing(
     val volumeTop = plotBottom - bandHeight
     val priceBottom = if (showVolume) volumeTop - gap else plotBottom
 
-    val values = if (comparing) compare.flatMap { it.values.filterNotNull() }
-    else bars.flatMap { listOfNotNull(it.high, it.low, it.close) }
-    var min = values.minOrNull() ?: 0.0
-    var max = values.maxOrNull() ?: 1.0
-    if (!comparing && showReference && reference != null && reference > 0.0) {
-        min = minOf(min, reference)
-        max = maxOf(max, reference)
+    val scale = priceRange ?: if (comparing) {
+        var low = 0.0
+        var high = 0.0
+        for (line in compare) for (value in line.values) {
+            if (value == null) continue
+            low = minOf(low, value)
+            high = maxOf(high, value)
+        }
+        val margin = maxOf(high - low, 1.0) * 0.06
+        ChartPriceRange(low - margin, high + margin)
+    } else {
+        val fitted = ChartPriceRange.fit(bars)
+        val fit = lastPrice?.let(fitted::include) ?: fitted
+        if (showReference && reference != null && reference > 0.0) {
+            ChartPriceRange(minOf(fit.low, reference), maxOf(fit.high, reference))
+        } else fit
     }
-    if (max - min < 1e-9) {
-        max += 1.0
-        min -= 1.0
-    }
-    val margin = (max - min) * 0.06
-    min -= margin
-    max += margin
-    val span = max - min
     val priceHeight = priceBottom - plotTop
-    fun y(value: Double): Float = (plotTop + priceHeight * (1.0 - (value - min) / span)).toFloat()
+    fun y(value: Double): Float = (plotTop + priceHeight * (scale.high - value) / scale.span).toFloat()
 
+    // A viewport supplies positions relative to the window's first bar, which the draw slides by
+    // the pan; a one-day chart keeps the session placement of its day window.
     val xs = FloatArray(count) { i ->
-        val f = day?.positions?.getOrNull(i) ?: if (count > 1) i.toFloat() / (count - 1) else 0f
+        val f = positions?.get(i) ?: day?.positions?.getOrNull(i) ?: if (count > 1) i.toFloat() / (count - 1) else 0.5f
         plotLeft + plotWidth * f
     }
-    val candleWidth = (plotWidth / count.coerceAtLeast(1) * 0.62f).coerceIn(1f, 12f)
+    val candleWidth = (plotWidth / count.coerceAtLeast(1) * 0.62f).coerceIn(1f, if (positions == null) 12f else 48f)
 
     val openY = FloatArray(count) { y(bars[it].open ?: bars[it].close) }
     val closeY = FloatArray(count) { y(bars[it].close) }
     val highY = FloatArray(count) { y(bars[it].high ?: bars[it].close) }
     val lowY = FloatArray(count) { y(bars[it].low ?: bars[it].close) }
 
-    val maxVolume = bars.mapNotNull { it.volume }.maxOrNull() ?: 0L
+    val maxVolume = bars.maxOfOrNull { it.volume ?: 0L } ?: 0L
     val volumeY = if (showVolume && maxVolume > 0L) {
         FloatArray(count) { i ->
             val volume = bars[i].volume
@@ -621,7 +776,8 @@ private fun buildChartDrawing(
     }
 
     val averages = if (comparing) emptyList() else settings.averages.sorted().mapNotNull { period ->
-        val path = pathThrough(xs, ChartMath.movingAverage(bars.map { it.close }, period)) { y(it) } ?: return@mapNotNull null
+        val values = averageValues[period] ?: ChartMath.movingAverage(bars.map { it.close }, period)
+        val path = pathThrough(xs, values) { y(it) } ?: return@mapNotNull null
         AveragePath(period, path, AVERAGE_COLORS[ChartMath.AVERAGES.indexOf(period).coerceAtLeast(0) % AVERAGE_COLORS.size])
     }
 
@@ -664,6 +820,9 @@ private fun buildChartDrawing(
         plotRight = plotRight,
         plotTop = plotTop,
         plotBottom = plotBottom,
+        priceBottom = priceBottom,
+        priceRange = scale,
+        clipCandlesAtAxis = positions != null,
         volumeTop = volumeTop,
         volumeBottom = volumeBottom,
         volumeY = volumeY,
@@ -696,39 +855,158 @@ private fun pathThrough(xs: FloatArray, values: List<Double?>, y: (Double) -> Fl
     return if (drawn) path else null
 }
 
+private class SegmentLabel(
+    val text: TextLayoutResult,
+    val box: ChartLabels.Box,
+    val backgroundLeft: Float,
+    val backgroundRight: Float,
+)
+
+private fun placeSegmentLabels(
+    drawing: ChartDrawing,
+    labels: List<TextLayoutResult>,
+    labelRight: Float,
+    dp: Float,
+): List<SegmentLabel> {
+    val placed = ArrayList<ChartLabels.Box>(labels.size)
+    val edge = labelRight.coerceAtLeast(drawing.plotLeft + 1f)
+    return drawing.segments.mapIndexed { i, run ->
+        val label = labels[i]
+        val box = ChartLabels.segmentLabel(
+            segmentLeft = run.startX - drawing.candleWidth,
+            segmentRight = run.endX + drawing.candleWidth,
+            preMarket = run.preMarket,
+            labelWidth = label.size.width.toFloat(),
+            labelHeight = label.size.height.toFloat(),
+            top = drawing.plotTop + 2 * dp,
+            plotLeft = drawing.plotLeft,
+            plotRight = edge,
+            plotBottom = drawing.plotBottom,
+            placed = placed,
+            inset = 3 * dp,
+            bottomInset = 2 * dp,
+        )
+        placed += box
+        SegmentLabel(label, box, maxOf(box.left - 2 * dp, drawing.plotLeft), minOf(box.right + 2 * dp, edge))
+    }
+}
+
+/**
+ * A label on the axes. A time tick carries the bar [center] it belongs to, so the draw can slide
+ * it with the bars' pan instead of re-measuring the text on every frame.
+ */
+private class AxisLabel(
+    val text: TextLayoutResult,
+    val x: Float,
+    val y: Float,
+    val tag: Boolean = false,
+    val center: Float? = null,
+)
+
+private const val PRICE_DIVISIONS = 4
+private const val TIME_DIVISIONS = 4
+
+private fun buildAxisLabels(
+    drawing: ChartDrawing,
+    axes: Boolean,
+    lastPrice: Double?,
+    range: ChartRange,
+    currency: String,
+    priceHint: Int,
+    context: Context,
+    measurer: TextMeasurer,
+    style: TextStyle,
+): List<AxisLabel> = buildList {
+    if (drawing.count == 0) return@buildList
+    fun measure(text: String) = measurer.measure(AnnotatedString(text), style)
+    val lastY = lastPrice?.takeUnless { drawing.comparing }?.let(drawing::y)
+        ?.takeIf { it in drawing.plotTop..drawing.priceBottom }
+    val priceX = drawing.plotRight + 5f
+    if (axes) {
+        for (i in 0..PRICE_DIVISIONS) {
+            val price = drawing.priceRange.high - drawing.priceRange.span * i / PRICE_DIVISIONS
+            val y = drawing.y(price)
+            val label = measure(if (drawing.comparing) Fmt.percent(price) else Fmt.price(price, "", priceHint))
+            if (lastY == null || abs(y - lastY) > label.size.height + 2f) {
+                add(AxisLabel(label, priceX, y - label.size.height / 2f))
+            }
+        }
+        // Choose a distinct, visible bar per tick. Drop labels that cannot fit between their neighbours.
+        var lastIndex = -1
+        var right = drawing.plotLeft - 6f
+        for (i in 0..TIME_DIVISIONS) {
+            val index = ((drawing.count - 1).toDouble() * i / TIME_DIVISIONS).roundToInt()
+            if (index == lastIndex) continue
+            val text = measure(chartTimeLabel(context, drawing.bars[index].time, range))
+            val center = drawing.xs[index]
+            val x = (center - text.size.width / 2f)
+                .coerceIn(drawing.plotLeft, maxOf(drawing.plotLeft, drawing.plotRight - text.size.width))
+            if (x >= right + 6f) {
+                add(AxisLabel(text, x, drawing.plotBottom + 4f, center = center))
+                right = x + text.size.width
+                lastIndex = index
+            }
+        }
+    }
+    if (lastY != null) {
+        val label = measure(Fmt.price(lastPrice, currency, priceHint))
+        add(AxisLabel(label, priceX, lastY - label.size.height / 2f, tag = true))
+    }
+}
+
 private fun DrawScope.drawChart(
     drawing: ChartDrawing,
+    // The geometry is built with the window's first bar at the plot's left; a pan inside a bar
+    // only slides it, so a moving finger never rebuilds an array or a path.
+    panPx: Float,
     volumeLabel: TextLayoutResult,
-    segmentLabels: List<TextLayoutResult>,
-    /** The right edge a segment label may reach, clear of the options button when there is one. */
-    labelRight: Float,
+    segmentLabels: List<SegmentLabel>,
     lineColor: Color,
     areaBrush: Brush,
     dash: PathEffect,
     lineStroke: Stroke,
     compareStroke: Stroke,
     averageStroke: Stroke,
-    up: Color,
-    down: Color,
+    candles: CandlePaint,
     segment: Color,
     grid: Color,
+    gridMode: ChartGrid,
     cursor: Color,
     background: Color,
     labelBackground: Color,
     selected: Int?,
+    lastPriceY: Float?,
+    axisLabels: List<AxisLabel>,
+    tagText: Color,
 ) {
+    drawRect(background)
     val right = drawing.xs.lastOrNull() ?: drawing.plotLeft
+    val hairline = 1.dp.toPx()
+    if (gridMode != ChartGrid.NONE) {
+        val color = grid.copy(alpha = 0.18f)
+        for (i in 0..PRICE_DIVISIONS) {
+            val y = drawing.plotTop + (drawing.priceBottom - drawing.plotTop) * i / PRICE_DIVISIONS
+            drawLine(color, Offset(drawing.plotLeft, y), Offset(drawing.plotRight, y), hairline)
+        }
+        if (gridMode == ChartGrid.BOTH) for (i in 0..TIME_DIVISIONS) {
+            val x = drawing.plotLeft + (drawing.plotRight - drawing.plotLeft) * i / TIME_DIVISIONS
+            drawLine(color, Offset(x, drawing.plotTop), Offset(x, drawing.plotBottom), hairline)
+        }
+    }
 
     // Pre- and post-market bars: a shaded band with its label, across the price area.
-    drawing.segments.forEach { run ->
-        val left = run.startX - drawing.candleWidth
-        val end = run.endX + drawing.candleWidth
-        drawRect(
-            color = segment,
-            topLeft = Offset(left, drawing.plotTop),
-            size = Size((end - left).coerceAtLeast(1f), drawing.plotBottom - drawing.plotTop),
-        )
-        drawLine(grid.copy(alpha = 0.3f), Offset(end, drawing.plotTop), Offset(end, drawing.plotBottom), strokeWidth = 1.dp.toPx())
+    translate(left = panPx) {
+        for (i in drawing.segments.indices) {
+            val run = drawing.segments[i]
+            val left = run.startX - drawing.candleWidth
+            val end = run.endX + drawing.candleWidth
+            drawRect(
+                color = segment,
+                topLeft = Offset(left, drawing.plotTop),
+                size = Size((end - left).coerceAtLeast(1f), drawing.plotBottom - drawing.plotTop),
+            )
+            drawLine(grid.copy(alpha = 0.3f), Offset(end, drawing.plotTop), Offset(end, drawing.plotBottom), strokeWidth = 1.dp.toPx())
+        }
     }
 
     drawing.referenceY?.let { y ->
@@ -738,85 +1016,109 @@ private fun DrawScope.drawChart(
         drawLine(grid.copy(alpha = 0.6f), Offset(drawing.plotLeft, y), Offset(right, y), strokeWidth = 1.dp.toPx(), pathEffect = dash)
     }
 
-    drawing.compares.forEach { line ->
-        drawPath(line.path, line.color, style = compareStroke)
-    }
+    val candleInset = if (drawing.clipCandlesAtAxis) 0f else minOf(drawing.candleWidth / 2, drawing.plotLeft)
+    clipRect(drawing.plotLeft - candleInset, drawing.plotTop, drawing.plotRight + candleInset, drawing.priceBottom) {
+        translate(left = panPx) {
+            for (i in drawing.compares.indices) {
+                val line = drawing.compares[i]
+                drawPath(line.path, line.color, style = compareStroke)
+            }
 
-    if (drawing.line != null && drawing.area != null) {
-        drawPath(drawing.area, areaBrush)
-        drawPath(drawing.line, lineColor, style = lineStroke)
-    }
+            if (drawing.line != null && drawing.area != null) {
+                drawPath(drawing.area, areaBrush)
+                drawPath(drawing.line, lineColor, style = lineStroke)
+            }
 
-    if (!drawing.comparing && drawing.candles) {
-        val half = drawing.candleWidth / 2f
-        for (i in 0 until drawing.count) {
-            val bar = drawing.bars[i]
-            val color = if (bar.close >= (bar.open ?: bar.close)) up else down
-            drawLine(color, Offset(drawing.xs[i], drawing.highY[i]), Offset(drawing.xs[i], drawing.lowY[i]), strokeWidth = 1.dp.toPx())
-            val top = minOf(drawing.openY[i], drawing.closeY[i])
-            val bottom = maxOf(drawing.openY[i], drawing.closeY[i])
-            drawRect(color, Offset(drawing.xs[i] - half, top), Size(drawing.candleWidth, (bottom - top).coerceAtLeast(1f)))
+            if (drawing.candles) {
+                val half = drawing.candleWidth / 2f
+                for (i in 0 until drawing.count) {
+                    val bar = drawing.bars[i]
+                    val rising = bar.close >= (bar.open ?: bar.close)
+                    val wick = if (rising) candles.wickUp else candles.wickDown
+                    val x = drawing.xs[i]
+                    val top = minOf(drawing.openY[i], drawing.closeY[i])
+                    val bottom = maxOf(drawing.openY[i], drawing.closeY[i])
+                    drawLine(wick, Offset(x, drawing.highY[i]), Offset(x, top), hairline)
+                    drawLine(wick, Offset(x, bottom), Offset(x, drawing.lowY[i]), hairline)
+                    val bodyStart = Offset(x - half, top)
+                    val bodySize = Size(drawing.candleWidth, (bottom - top).coerceAtLeast(1f))
+                    if (!rising || !candles.hollowUp) {
+                        drawRect(if (rising) candles.bodyUp else candles.bodyDown, bodyStart, bodySize)
+                    }
+                    drawRect(if (rising) candles.borderUp else candles.borderDown, bodyStart, bodySize, style = candles.stroke)
+                }
+            }
+
+            for (i in drawing.averages.indices) {
+                val average = drawing.averages[i]
+                drawPath(average.path, average.color, style = averageStroke)
+            }
         }
-    }
-
-    drawing.averages.forEach { average ->
-        drawPath(average.path, average.color, style = averageStroke)
+        // The last-price line spans the plot, so it stays put instead of following a pan.
+        if (lastPriceY != null && lastPriceY >= drawing.plotTop && lastPriceY <= drawing.priceBottom) {
+            drawLine(lineColor, Offset(drawing.plotLeft, lastPriceY), Offset(drawing.plotRight, lastPriceY), hairline, pathEffect = dash)
+        }
     }
 
     if (drawing.volumeY.isNotEmpty()) {
         val half = (drawing.candleWidth / 2f).coerceAtLeast(0.5f)
-        for (i in 0 until drawing.count) {
-            if (drawing.bars[i].volume == null) continue
-            val top = drawing.volumeY[i]
-            drawRect(grid.copy(alpha = 0.45f), Offset(drawing.xs[i] - half, top), Size(half * 2f, (drawing.volumeBottom - top).coerceAtLeast(0f)))
+        val volumeColor = grid.copy(alpha = 0.45f)
+        translate(left = panPx) {
+            for (i in 0 until drawing.count) {
+                if (drawing.bars[i].volume == null) continue
+                val left = maxOf(drawing.plotLeft - candleInset, drawing.xs[i] - half)
+                val end = minOf(drawing.plotRight + candleInset, drawing.xs[i] + half)
+                if (end <= left) continue
+                val top = drawing.volumeY[i]
+                drawRect(volumeColor, Offset(left, top), Size(end - left, (drawing.volumeBottom - top).coerceAtLeast(0f)))
+            }
         }
         drawText(volumeLabel, topLeft = Offset(drawing.plotLeft + 2.dp.toPx(), drawing.volumeTop + 2.dp.toPx()))
     }
 
-    // A segment carries one label inside its own shaded band: pre-market at its top-left,
-    // after-hours right-aligned at its segment's right edge, clamped to the plot. An after-hours
-    // label that would cover the pre-market one moves to the bottom of the plot instead.
-    val placed = ArrayList<ChartLabels.Box>(drawing.segments.size)
-    val labelPad = 2.dp.toPx()
     val labelCorner = CornerRadius(3.dp.toPx())
-    // Keep the whole label left of the options button when one is shown.
-    val labelEdge = labelRight.coerceAtLeast(drawing.plotLeft + 1f)
-    drawing.segments.forEachIndexed { i, run ->
-        val label = segmentLabels.getOrNull(i) ?: return@forEachIndexed
-        val box = ChartLabels.segmentLabel(
-            segmentLeft = run.startX - drawing.candleWidth,
-            segmentRight = run.endX + drawing.candleWidth,
-            preMarket = run.preMarket,
-            labelWidth = label.size.width.toFloat(),
-            labelHeight = label.size.height.toFloat(),
-            top = drawing.plotTop + segmentLabelInset.toPx(),
-            plotLeft = drawing.plotLeft,
-            plotRight = labelEdge,
-            plotBottom = drawing.plotBottom,
-            placed = placed,
-            inset = 3.dp.toPx(),
-            bottomInset = segmentLabelInset.toPx(),
-        )
-        placed += box
-        // A rounded surface behind the text keeps it readable over the price line.
-        val backgroundLeft = (box.left - labelPad).coerceAtLeast(drawing.plotLeft)
-        val backgroundRight = (box.right + labelPad).coerceAtMost(labelEdge)
-        drawRoundRect(
-            color = labelBackground,
-            topLeft = Offset(backgroundLeft, box.top),
-            size = Size((backgroundRight - backgroundLeft).coerceAtLeast(1f), box.height),
-            cornerRadius = labelCorner,
-        )
-        drawText(label, topLeft = Offset(box.left, box.top))
+    translate(left = panPx) {
+        for (i in segmentLabels.indices) {
+            val label = segmentLabels[i]
+            val box = label.box
+            drawRoundRect(
+                color = labelBackground,
+                topLeft = Offset(label.backgroundLeft, box.top),
+                size = Size((label.backgroundRight - label.backgroundLeft).coerceAtLeast(1f), box.height),
+                cornerRadius = labelCorner,
+            )
+            drawText(label.text, topLeft = Offset(box.left, box.top))
+        }
+    }
+    for (i in axisLabels.indices) {
+        val label = axisLabels[i]
+        when {
+            label.tag -> {
+                val tag = lineColor
+                drawRoundRect(tag, Offset(label.x - 3f, label.y - 1f), Size(label.text.size.width + 6f, label.text.size.height + 2f), labelCorner)
+                drawText(label.text, color = tagText, topLeft = Offset(label.x, label.y))
+            }
+            // A time tick's own bar moves with the pan, so the tick slides with it, kept on the axis.
+            label.center != null -> {
+                val x = (label.center + panPx - label.text.size.width / 2f)
+                    .coerceIn(drawing.plotLeft, maxOf(drawing.plotLeft, drawing.plotRight - label.text.size.width))
+                drawText(label.text, topLeft = Offset(x, label.y))
+            }
+            else -> drawText(label.text, topLeft = Offset(label.x, label.y))
+        }
     }
 
     selected?.let { index ->
         if (index in 0 until drawing.count) {
-            val x = drawing.xs[index]
+            val x = drawing.xs[index] + panPx
             drawLine(cursor, Offset(x, drawing.plotTop), Offset(x, drawing.plotBottom), strokeWidth = 1.dp.toPx())
-            val center = Offset(x, drawing.closeY[index])
-            drawCircle(background, radius = 7.dp.toPx(), center = center)
-            drawCircle(cursor, radius = 4.dp.toPx(), center = center)
+            val y = drawing.closeY[index]
+            if (y >= drawing.plotTop && y <= drawing.priceBottom && !drawing.comparing) {
+                drawLine(cursor, Offset(drawing.plotLeft, y), Offset(drawing.plotRight, y), hairline)
+                val center = Offset(x, y)
+                drawCircle(background, radius = 7.dp.toPx(), center = center)
+                drawCircle(cursor, radius = 4.dp.toPx(), center = center)
+            }
         }
     }
 }

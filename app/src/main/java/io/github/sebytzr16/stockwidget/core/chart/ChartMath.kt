@@ -2,6 +2,8 @@ package io.github.sebytzr16.stockwidget.core.chart
 
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Session
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.ceil
 
 /**
@@ -145,19 +147,50 @@ object ChartMath {
         return bars.chunked(size).map(::merge)
     }
 
+    /** Keep the exchange day's last partial candle and start fresh on the next day. */
+    fun groupHourlyBars(bars: List<ChartBar>, hours: Int, zone: ZoneId): List<ChartBar> {
+        if (hours <= 1 || bars.isEmpty()) return bars
+        val grouped = ArrayList<ChartBar>()
+        var start = 0
+        var day = Instant.ofEpochMilli(bars.first().time).atZone(zone).toLocalDate()
+        for (i in 1 until bars.size) {
+            val nextDay = Instant.ofEpochMilli(bars[i].time).atZone(zone).toLocalDate()
+            if (i - start == hours || nextDay != day || bars[i].time - bars[i - 1].time > 3_600_000L) {
+                grouped += merge(bars.subList(start, i))
+                start = i
+                day = nextDay
+            }
+        }
+        grouped += merge(bars.subList(start, bars.size))
+        return grouped
+    }
+
     private fun merge(bucket: List<ChartBar>): ChartBar {
         val first = bucket.first()
         val last = bucket.last()
-        val volumes = bucket.mapNotNull { it.volume }
+        var high: Double? = null
+        var low: Double? = null
+        var volume: Long? = null
+        var adjusted: Double? = null
+        var extended = true
+        for (bar in bucket) {
+            // Only the highs and lows the provider actually reports count, so a bucket with a
+            // missing value never grows a wick beyond the prices that traded.
+            bar.high?.let { high = if (high == null) it else maxOf(high!!, it) }
+            bar.low?.let { low = if (low == null) it else minOf(low!!, it) }
+            bar.volume?.let { volume = (volume ?: 0L) + it }
+            adjusted = bar.adjClose ?: adjusted
+            extended = extended && bar.extended
+        }
         return ChartBar(
             time = first.time,
             open = first.open,
-            high = bucket.mapNotNull { it.high }.maxOrNull(),
-            low = bucket.mapNotNull { it.low }.minOrNull(),
+            high = high,
+            low = low,
             close = last.close,
-            volume = if (volumes.isEmpty()) null else volumes.sum(),
-            adjClose = bucket.lastOrNull { it.adjClose != null }?.adjClose,
-            extended = bucket.all { it.extended },
+            volume = volume,
+            adjClose = adjusted,
+            extended = extended,
         )
     }
 }

@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.core
 
 import io.github.sebytzr16.stockwidget.core.chart.ChartBar
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 
@@ -210,6 +211,7 @@ data class Settings(
     val privacyMask: Boolean = false,
     /** Last CSV column mapping: CsvField name to header name. */
     val csvMapping: Map<String, String> = emptyMap(),
+    val chartStyle: ChartStyle = ChartStyle(),
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
