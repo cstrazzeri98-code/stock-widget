@@ -383,6 +383,8 @@ object Codec {
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
         .put("privacyMask", s.privacyMask)
+        .put("appLockEnabled", s.appLockEnabled)
+        .put("hideAppContent", s.hideAppContent)
         .put("chartStyle", encodeChartStyle(s.chartStyle))
         .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
 
@@ -417,6 +419,8 @@ object Codec {
                 }.distinct().ifEmpty { d.moversCategories }
             },
             privacyMask = o.optBoolean("privacyMask", d.privacyMask),
+            appLockEnabled = o.optBoolean("appLockEnabled", d.appLockEnabled),
+            hideAppContent = o.optBoolean("hideAppContent", d.hideAppContent),
             chartStyle = decodeChartStyle(o.optJSONObject("chartStyle")),
             csvMapping = o.optJSONObject("csvMapping")?.let { m ->
                 val keys = m.keys()

@@ -212,6 +212,8 @@ data class Settings(
     /** Last CSV column mapping: CsvField name to header name. */
     val csvMapping: Map<String, String> = emptyMap(),
     val chartStyle: ChartStyle = ChartStyle(),
+    val appLockEnabled: Boolean = false,
+    val hideAppContent: Boolean = false,
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")

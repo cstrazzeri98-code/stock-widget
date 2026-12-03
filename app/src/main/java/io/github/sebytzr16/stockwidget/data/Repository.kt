@@ -200,6 +200,8 @@ class Repository internal constructor(
 
     private val _market = MutableStateFlow(store.loadMarket())
     private val userLoad = store.loadUserState()
+    // A read or corruption notice means the in-memory settings came from defaults.
+    private var localPrivacyAvailable = userLoad.notice == null
     private val ledgerLoad = store.loadLedger(_market.value)
     private val _ledgerFlow = MutableStateFlow(ledgerLoad.ledger)
     /** The ledger as last loaded or saved; null while it is unavailable this session. */
@@ -264,19 +266,26 @@ class Repository internal constructor(
     internal fun backupSnapshot(): BackupSnapshot = backupSnapshot(_user.value)
 
     internal fun previewBackup(bundle: BackupBundle, mode: RestoreMode): BackupRestoreTicket {
-        val (user, current) = synchronized(this) { _user.value.let { it to backupSnapshot(it, restoring = true) } }
-        return BackupRestoreTicket(Backup.prepare(bundle, current, mode, platform.liveWidgetIds()), current.ledgerJson, user)
+        val (user, current, privacyAvailable) = synchronized(this) {
+            val user = _user.value
+            Triple(user, backupSnapshot(user, restoring = true), localPrivacyAvailable)
+        }
+        val prepared = Backup.prepare(bundle, current, mode, platform.liveWidgetIds(), localPrivacyAvailable = privacyAvailable)
+        return BackupRestoreTicket(prepared, current.ledgerJson, user, privacyAvailable)
     }
 
     @Synchronized
     internal fun restoreBackup(ticket: BackupRestoreTicket) {
         val before = _user.value
         val current = backupSnapshot(before, restoring = true)
-        if (before != ticket.currentUser || current.ledgerJson != ticket.currentLedgerJson) {
+        if (before != ticket.currentUser || current.ledgerJson != ticket.currentLedgerJson ||
+            localPrivacyAvailable != ticket.localPrivacyAvailable
+        ) {
             throw BackupException(BackupProblem.CHANGED)
         }
         val prepared = ticket.prepared
         store.restoreBackup(prepared.snapshot, current.copy(ledgerJson = LedgerCodec.encode(checkNotNull(ledger))))
+        localPrivacyAvailable = true
         ledger = prepared.ledger
         fallbackHoldings = prepared.user.holdings
         _user.value = prepared.user
@@ -782,6 +791,25 @@ class Repository internal constructor(
             if (after.moversEnabled) scope.launch { refreshMovers() }
         }
     }
+
+    internal suspend fun updatePrivacySettings(appLockEnabled: Boolean? = null, hideAppContent: Boolean? = null): Boolean =
+        withContext(ioDispatcher) {
+            synchronized(this@Repository) {
+                val current = _user.value
+                val settings = current.settings.copy(
+                    appLockEnabled = appLockEnabled ?: current.settings.appLockEnabled,
+                    hideAppContent = hideAppContent ?: current.settings.hideAppContent,
+                )
+                val updated = current.copy(settings = settings)
+                if (updated == current) return@synchronized true
+                val notices = saveUserNow(updated)
+                val saved = notices.none { it.kind == StorageNoticeKind.USER_SAVE_FAILED || it.kind == StorageNoticeKind.USER_UNAVAILABLE }
+                if (!saved) return@synchronized false
+                localPrivacyAvailable = true
+                _user.value = updated
+                true
+            }
+        }
 
     // ---- Network ----------------------------------------------------------------------
 
@@ -1316,14 +1344,12 @@ class Repository internal constructor(
         scope.launch(ioDispatcher) { saveUserNow() }
     }
 
-    /** Writes the user data now; false when the file could not be written. */
+    /** Writes the user data now and reports any storage notices. */
     @Synchronized
-    private fun saveUserNow(): Boolean {
-        val current = _user.value
+    private fun saveUserNow(user: UserData? = null): List<StorageNotice> {
+        val current = user ?: _user.value
         val snapshot = if (ledger?.canDeriveHoldings() == true) current else current.copy(holdings = fallbackHoldings)
-        val notices = store.saveUser(snapshot)
-        notices.forEach(::reportStorageNotice)
-        return notices.none { it.kind == StorageNoticeKind.USER_SAVE_FAILED }
+        return store.saveUser(snapshot).also { it.forEach(::reportStorageNotice) }
     }
 
     private fun Ledger.canDeriveHoldings(): Boolean =
@@ -1418,8 +1444,10 @@ class Repository internal constructor(
             if (_user.compareAndSet(current, current.copy(alerts = committed.updated))) {
                 // The disabled state and the cooldown must reach disk before the notification:
                 // otherwise process death right after notifying could let the same alert fire
-                // again. If the write fails, keep the state in memory but do not notify.
-                if (saveUserNow()) committed.hits.forEach(platform::notifyAlert)
+                // again. A user save failure suppresses the notifications.
+                if (saveUserNow().none { it.kind == StorageNoticeKind.USER_SAVE_FAILED }) {
+                    committed.hits.forEach(platform::notifyAlert)
+                }
                 return
             }
         }

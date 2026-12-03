@@ -437,6 +437,15 @@
     <string name="license_hint">MIT, free and open source</string>
     <string name="privacy">Privacy</string>
     <string name="privacy_hint">No accounts, no ads, no tracking</string>
+    <string name="app_lock">App lock</string>
+    <string name="app_lock_hint">Require authentication at startup and after 60 seconds away.</string>
+    <string name="app_locked">App locked</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_use_credential">Use screen lock</string>
+    <string name="app_lock_needs_screen_lock">Set a PIN, pattern, or password in Android settings to use App lock.</string>
+    <string name="app_lock_auth_unavailable">Could not open device authentication. Try again.</string>
+    <string name="hide_app_content">Hide app content</string>
+    <string name="hide_app_content_hint">Block screenshots and hide the preview in recent apps.</string>
     <string name="licenses">Open-source licenses</string>
     <string name="licenses_hint">Open-source licenses of the app and its libraries</string>
     <string name="licenses_title">Licenses</string>

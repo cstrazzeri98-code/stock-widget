@@ -67,6 +67,32 @@ class CodecTest {
     fun userRoundTrip() = assertEquals(user, Codec.decodeUser(Codec.encodeUser(user)))
 
     @Test
+    fun privacySettingsPersistIndependently() {
+        val dir = Files.createTempDirectory("privacy-settings").toFile()
+        try {
+            val store = FileStore(dir)
+            for (locked in listOf(false, true)) {
+                for (hidden in listOf(false, true)) {
+                    val updated = user.copy(settings = user.settings.copy(appLockEnabled = locked, hideAppContent = hidden))
+                    assertTrue(store.saveUser(updated).isEmpty())
+                    assertEquals(updated, FileStore(dir).loadUser())
+                }
+            }
+        } finally {
+            File(dir, "user.json").delete()
+            dir.delete()
+        }
+    }
+
+    @Test
+    fun olderSettingsHaveAppLockAndScreenPrivacyOff() {
+        val settings = Codec.decodeUser("""{"v":1,"settings":{"privacyMask":true}}""").settings
+        assertTrue(settings.privacyMask)
+        assertFalse(settings.appLockEnabled)
+        assertFalse(settings.hideAppContent)
+    }
+
+    @Test
     fun userFileBeforeChartStylesKeepsSettingsAndWatchlist() {
         val legacy = Codec.decodeUser(
             """{"v":1,"items":[{"s":"AAPL","n":"Apple"}],"settings":{"theme":"DARK","home":"EUR"}}""",

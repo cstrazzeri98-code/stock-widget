@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.core.backup
 
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.Watchlist
@@ -367,6 +368,28 @@ class BackupTest {
         val none = Backup.prepare(source, current, RestoreMode.REPLACE, liveWidgetIds = emptySet())
         assertTrue(none.user.widgetConfigs.isEmpty())
         assertEquals(0, none.preview.keptLocalWidgets)
+    }
+
+    @Test fun restoreKeepsLocalPrivacySettings() {
+        val local = Settings(appLockEnabled = true, hideAppContent = false)
+        val imported = Settings(appLockEnabled = false, hideAppContent = true)
+        val current = snapshot(UserData(settings = local))
+        val source = bundle().copy(snapshot = snapshot(UserData(settings = imported)))
+        for (mode in RestoreMode.entries) {
+            val restored = Backup.prepare(source, current, mode)
+            assertEquals(local, restored.user.settings)
+            assertEquals(local, Codec.decodeUser(restored.snapshot.userJson).settings)
+        }
+    }
+
+    @Test fun restoreUsesImportedPrivacyWhenLocalSettingsWereUnavailable() {
+        val imported = Settings(appLockEnabled = true, hideAppContent = true)
+        val source = bundle().copy(snapshot = snapshot(UserData(settings = imported)))
+        for (mode in RestoreMode.entries) {
+            val restored = Backup.prepare(source, empty, mode, localPrivacyAvailable = false)
+            assertEquals(imported, restored.user.settings)
+            assertEquals(imported, Codec.decodeUser(restored.snapshot.userJson).settings)
+        }
     }
 
     @Test fun remapNeverDetachesALiveFutureVersionConfig() {

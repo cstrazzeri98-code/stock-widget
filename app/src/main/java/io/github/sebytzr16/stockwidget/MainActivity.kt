@@ -5,38 +5,52 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import io.github.sebytzr16.stockwidget.core.DeepLinks
+import io.github.sebytzr16.stockwidget.system.AppLockActivity
 import io.github.sebytzr16.stockwidget.system.Shortcuts
 import io.github.sebytzr16.stockwidget.ui.AppRoot
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
 import io.github.sebytzr16.stockwidget.ui.theme.StockTheme
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 
-class MainActivity : ComponentActivity() {
+class MainActivity : AppLockActivity() {
 
     private val vm: AppViewModel by viewModels()
-    private val requests = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private var pendingRoutes by mutableStateOf<List<String>>(emptyList())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         preferHighestRefreshRate()
-        // After a configuration change the restored back stack wins over the launch intent.
-        val initial = if (savedInstanceState == null) routeFor(intent) else null
+        // After recreation a consumed launch intent must not replace the restored back stack.
+        pendingRoutes = if (savedInstanceState == null) listOfNotNull(routeFor(intent))
+        else savedInstanceState.getStringArrayList(PENDING_ROUTES).orEmpty()
         setContent {
-            val user by vm.user.collectAsStateWithLifecycle()
-            StockTheme(user.settings) {
-                AppRoot(vm, initial, requests)
+            AppLockContent { user, locked ->
+                StockTheme(user.settings) {
+                    AppRoot(
+                        vm = vm,
+                        pendingRoutes = pendingRoutes,
+                        onRoutesHandled = { count -> pendingRoutes = pendingRoutes.drop(count) },
+                        onUnlock = if (locked) ::unlockApp else null,
+                        onAppLockChange = { enabled ->
+                            if (enabled) authenticateAppLockEnable()
+                            else savePrivacySettings(appLockEnabled = false)
+                        },
+                        onHideAppContentChange = { savePrivacySettings(hideAppContent = it) },
+                    )
+                }
             }
         }
         if (savedInstanceState == null) {
@@ -46,7 +60,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        routeFor(intent)?.let { requests.tryEmit(it) }
+        routeFor(intent)?.let { pendingRoutes = pendingRoutes + it }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putStringArrayList(PENDING_ROUTES, ArrayList(pendingRoutes))
     }
 
     override fun onResume() {
@@ -57,6 +76,17 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         vm.onBackground()
+    }
+
+    override fun onAppLockEnableAuthenticated() = savePrivacySettings(appLockEnabled = true)
+
+    private fun savePrivacySettings(appLockEnabled: Boolean? = null, hideAppContent: Boolean? = null) {
+        val context = applicationContext
+        ProcessLifecycleOwner.get().lifecycleScope.launch {
+            if (!context.repository.updatePrivacySettings(appLockEnabled, hideAppContent)) {
+                Toast.makeText(context, R.string.msg_user_save_failed, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     /**
@@ -93,6 +123,7 @@ class MainActivity : ComponentActivity() {
         const val ACTION_OPEN = "io.github.sebytzr16.stockwidget.OPEN"
         const val ACTION_SEARCH = "io.github.sebytzr16.stockwidget.SEARCH"
         private const val EXTRA_SYMBOL = "symbol"
+        private const val PENDING_ROUTES = "pending_routes"
 
         /** Opens a stock's detail. The data URI keeps PendingIntents for different stocks apart. */
         fun openSymbolIntent(context: Context, symbol: String): Intent =
