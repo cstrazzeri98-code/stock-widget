@@ -357,6 +357,11 @@
     <string name="share_as_text">Share as text</string>
     <string name="copy_text">Copy text</string>
     <string name="share_text">%1$s is at %2$s (%3$s today)</string>
+    <string name="share_snapshot">Share snapshot</string>
+    <string name="share_snapshot_text">My portfolio: %1$s</string>
+    <string name="share_snapshot_hidden">amounts hidden</string>
+    <string name="share_snapshot_empty">No priced holdings to share yet</string>
+    <string name="share_snapshot_failed">Could not share the snapshot</string>
 
     <!-- Messages -->
     <string name="msg_added">Added %1$s</string>
@@ -520,6 +525,7 @@
     <string name="widget_name_strip">Ticker strip</string>
     <string name="widget_name_portfolio">Portfolio</string>
     <string name="widget_name_chart">Chart</string>
+    <string name="widget_name_tile">Quote tile</string>
     <string name="widget_list_title">Stocks</string>
     <string name="widget_list_empty">Open the app to add stocks</string>
     <string name="widget_loading">Loading prices…</string>
@@ -535,6 +541,7 @@
     <string name="widget_strip_description">Up to four stocks in a single row</string>
     <string name="widget_portfolio_description">Your portfolio\'s value and today\'s change</string>
     <string name="widget_chart_description">A large chart of today for one stock</string>
+    <string name="widget_tile_description">A small 2×1 tile with one stock\'s price and today\'s change</string>
 
     <!-- Widget setup -->
     <string name="setup_title_one">Choose a stock</string>

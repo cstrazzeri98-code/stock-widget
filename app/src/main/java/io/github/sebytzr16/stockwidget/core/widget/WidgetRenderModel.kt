@@ -48,7 +48,7 @@ val widgetDetailFields = setOf(
 )
 
 fun WidgetKind.symbolLimit(): Int = when (this) {
-    WidgetKind.SINGLE, WidgetKind.CHART -> 1
+    WidgetKind.SINGLE, WidgetKind.CHART, WidgetKind.TILE -> 1
     WidgetKind.TWO, WidgetKind.PORTFOLIO -> 2
     WidgetKind.STRIP -> 4
     WidgetKind.LIST, WidgetKind.LEGACY_UNKNOWN -> Int.MAX_VALUE
@@ -59,7 +59,7 @@ fun WidgetConfig.supportedFields(): Set<WidgetField> {
     return when {
         kind == WidgetKind.PORTFOLIO && source == WidgetSource.Portfolio ->
             WidgetPresets.forKind(kind)!!.fields
-        kind == WidgetKind.STRIP -> quote
+        kind == WidgetKind.STRIP || kind == WidgetKind.TILE -> quote
         else -> quote + widgetDetailFields + setOf(WidgetField.CHART, WidgetField.TIMESTAMP)
     }
 }
