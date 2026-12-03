@@ -454,6 +454,7 @@
     <string name="privacy_hide">Hide balances</string>
     <string name="group_portfolio_tools">Portfolio tools</string>
     <string name="portfolio_tools_menu">More portfolio tools</string>
+    <string name="portfolio_tools_open">Open</string>
     <string name="portfolio_value">Market value</string>
     <string name="portfolio_day_change">Today</string>
     <string name="portfolio_invested">Cost basis</string>

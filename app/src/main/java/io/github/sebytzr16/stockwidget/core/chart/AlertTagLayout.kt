@@ -14,6 +14,15 @@ internal object AlertTagLayout {
     data class Box(val top: Float, val bottom: Float)
 
     /**
+     * The two x ends of the leader that ties a tag moved off its line back to it, as
+     * (lineX, tagX): it runs from (lineX, the line's y) to (tagX, the tag's centre). An inline tag
+     * hangs at the plot's left over its own line, so the leader is a short vertical at its right
+     * edge; a gutter tag is reached from the scale's right edge at the tag's left edge.
+     */
+    fun connector(inside: Boolean, scaleRight: Float, tagLeft: Float, tagRight: Float): Pair<Float, Float> =
+        if (inside) tagRight to tagRight else scaleRight to tagLeft
+
+    /**
      * The top of a tag [height] high whose line sits at [priceY], or null when a [ladder] rung
      * gets no tag. A rung that fits at its own line is always tagged, so a spread-out ladder can
      * show a tag near each of its lines.

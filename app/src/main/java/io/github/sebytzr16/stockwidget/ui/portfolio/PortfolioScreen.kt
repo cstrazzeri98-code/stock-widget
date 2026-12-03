@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -330,21 +333,48 @@ private fun PortfolioActions(
     onBackup: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    SectionCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.group_portfolio_tools), style = MaterialTheme.typography.titleSmall)
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        // The whole row opens the menu, and the "Open" button makes that obvious.
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable { expanded = true }
+                .heightIn(min = 64.dp)
+                .padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.group_portfolio_tools),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                // Purchases waiting for review stay visible without opening the menu.
                 if (inboxCount > 0) {
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         stringResource(R.string.recurring_review_count, inboxCount),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             Box {
-                IconButton(onClick = { expanded = true }) {
-                    AppIcon(R.drawable.ic_more_vert, stringResource(R.string.portfolio_tools_menu))
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    Text(stringResource(R.string.portfolio_tools_open), style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(4.dp))
+                    AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     fun pick(action: () -> Unit) {
@@ -397,115 +427,143 @@ private fun PortfolioActions(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryCard(summary: PortfolioAnalyticsSummary, mask: Boolean, unavailable: Boolean) {
-    SectionCard {
-        if (unavailable) {
-            CardTitle(stringResource(R.string.portfolio_value))
-            Text(
-                stringResource(R.string.portfolio_ledger_unavailable),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // The hero card keeps only the market value and today's move.
+        SectionCard {
+            if (unavailable) {
+                CardTitle(stringResource(R.string.portfolio_value))
                 Text(
-                    stringResource(R.string.portfolio_value),
-                    style = MaterialTheme.typography.labelMedium,
+                    stringResource(R.string.portfolio_ledger_unavailable),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.portfolio_value),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            Privacy.money(summary.marketValue?.toDouble(), summary.currency, enabled = mask),
+                            style = MaterialTheme.typography.headlineLarge,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(summary.currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val dayUp = (summary.dailyChange?.signum() ?: 0) >= 0
                 Text(
-                    Privacy.money(summary.marketValue?.toDouble(), summary.currency, enabled = mask),
-                    style = MaterialTheme.typography.headlineLarge,
-                    maxLines = 1,
+                    stringResource(R.string.portfolio_day_change) + " " +
+                        Privacy.money(summary.dailyChange?.toDouble(), summary.currency, signed = true, enabled = mask),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (summary.dailyChange == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(dayUp),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
-            }
-            Text(summary.currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val dayUp = (summary.dailyChange?.signum() ?: 0) >= 0
-        Text(
-            stringResource(R.string.portfolio_day_change) + " " +
-                Privacy.money(summary.dailyChange?.toDouble(), summary.currency, signed = true, enabled = mask),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (summary.dailyChange == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(dayUp),
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        val totalReturn = PortfolioAnalytics.totalReturn(summary)
-        if (totalReturn != null) {
-            FlowRow(
-                Modifier.padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Metric(stringResource(R.string.total_return), Privacy.money(totalReturn.toDouble(), summary.currency, signed = true, enabled = mask), trendColor(totalReturn.signum() >= 0))
-                Metric(
-                    stringResource(R.string.portfolio_invested),
-                    Privacy.money(summary.invested?.toDouble(), summary.currency, enabled = mask),
-                    termId = "cost_basis",
-                )
+                if (!summary.complete) {
+                    if (summary.missingPrices.isNotEmpty()) {
+                        Text(stringResource(R.string.portfolio_partial_prices), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                    }
+                    if (summary.missingFx.isNotEmpty() || !summary.contributionsComplete) {
+                        Text(stringResource(R.string.portfolio_partial_fx), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                    }
+                }
+                if (summary.containsEstimates) {
+                    Text(stringResource(R.string.portfolio_partial_estimates), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
+                if (summary.hasInconsistencies) {
+                    Text(stringResource(R.string.portfolio_partial_inconsistent), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
+                if (!summary.dailyChangeComplete) {
+                    Text(stringResource(R.string.portfolio_partial_day_change), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
             }
         }
-        if (!summary.complete) {
-            if (summary.missingPrices.isNotEmpty()) {
-                Text(stringResource(R.string.portfolio_partial_prices), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+        if (!unavailable) {
+            val totalReturn = PortfolioAnalytics.totalReturn(summary)
+            val upColor = trendColor(true)
+            val downColor = trendColor(false)
+            fun gainColor(value: BigDecimal?): Color? = value?.let { if (it.signum() >= 0) upColor else downColor }
+            val labelTotal = stringResource(R.string.total_return)
+            val labelCost = stringResource(R.string.portfolio_invested)
+            val labelNet = stringResource(R.string.portfolio_net_contributions)
+            val labelRealized = stringResource(R.string.portfolio_realized)
+            val labelUnrealized = stringResource(R.string.portfolio_unrealized)
+            val labelDividends = stringResource(R.string.portfolio_dividends)
+            val labelFees = stringResource(R.string.portfolio_fees)
+            val stats = buildList {
+                // Both cards always render: a missing figure shows its own dash instead of
+                // removing the card and shifting the grid.
+                add(SummaryStat(labelTotal, Privacy.money(totalReturn?.toDouble(), summary.currency, signed = true, enabled = mask), gainColor(totalReturn)))
+                add(SummaryStat(labelCost, Privacy.money(summary.invested?.toDouble(), summary.currency, enabled = mask), termId = "cost_basis"))
+                add(SummaryStat(labelNet, Privacy.money(summary.netContributions?.toDouble(), summary.currency, enabled = mask), termId = "net_contributions"))
+                add(SummaryStat(labelRealized, Privacy.money(summary.realizedGain?.toDouble(), summary.currency, signed = true, enabled = mask), gainColor(summary.realizedGain), "realized_gain"))
+                add(SummaryStat(labelUnrealized, Privacy.money(summary.unrealizedGain?.toDouble(), summary.currency, signed = true, enabled = mask), gainColor(summary.unrealizedGain), "unrealized_gain"))
+                add(SummaryStat(labelDividends, Privacy.money(summary.dividends?.toDouble(), summary.currency, enabled = mask)))
+                add(SummaryStat(labelFees, Privacy.money(summary.fees?.toDouble(), summary.currency, enabled = mask)))
             }
-            if (summary.missingFx.isNotEmpty() || !summary.contributionsComplete) {
-                Text(stringResource(R.string.portfolio_partial_fx), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+            // Each figure gets its own card, two equal columns per row with equal heights.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                stats.chunked(2).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        row.forEach { stat -> SummaryStatCard(stat, Modifier.weight(1f).fillMaxHeight()) }
+                        if (row.size < 2) Spacer(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
             }
-        }
-        if (summary.containsEstimates) {
-            Text(stringResource(R.string.portfolio_partial_estimates), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-        }
-        if (summary.hasInconsistencies) {
-            Text(stringResource(R.string.portfolio_partial_inconsistent), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-        }
-        if (!summary.dailyChangeComplete) {
-            Text(stringResource(R.string.portfolio_partial_day_change), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-        }
-        FlowRow(
-            Modifier.padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Metric(
-                stringResource(R.string.portfolio_net_contributions),
-                Privacy.money(summary.netContributions?.toDouble(), summary.currency, enabled = mask),
-                termId = "net_contributions",
-            )
-            Metric(
-                stringResource(R.string.portfolio_realized),
-                Privacy.money(summary.realizedGain?.toDouble(), summary.currency, signed = true, enabled = mask),
-                summary.realizedGain?.let { trendColor(it.signum() >= 0) } ?: MaterialTheme.colorScheme.onSurface,
-                termId = "realized_gain",
-            )
-            Metric(
-                stringResource(R.string.portfolio_unrealized),
-                Privacy.money(summary.unrealizedGain?.toDouble(), summary.currency, signed = true, enabled = mask),
-                summary.unrealizedGain?.let { trendColor(it.signum() >= 0) } ?: MaterialTheme.colorScheme.onSurface,
-                termId = "unrealized_gain",
-            )
-            Metric(stringResource(R.string.portfolio_dividends), Privacy.money(summary.dividends?.toDouble(), summary.currency, enabled = mask))
-            Metric(stringResource(R.string.portfolio_fees), Privacy.money(summary.fees?.toDouble(), summary.currency, enabled = mask))
-        }
         }
     }
 }
 
+private data class SummaryStat(
+    val label: String,
+    val value: String,
+    val color: Color? = null,
+    val termId: String? = null,
+)
+
 @Composable
-private fun Metric(
-    label: String,
-    value: String,
-    color: Color = MaterialTheme.colorScheme.onSurface,
-    termId: String? = null,
-) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (termId != null) InfoTerm(termId)
+private fun SummaryStatCard(stat: SummaryStat, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            // Every card gives its header the same height, so a row with an info button is not
+            // taller than one without; the button's width is reserved before the label is laid out.
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stat.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                    if (stat.termId != null) InfoTerm(stat.termId, Modifier.size(36.dp))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stat.value,
+                style = MaterialTheme.typography.bodyLarge,
+                color = stat.color ?: MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = 24.dp),
+            )
         }
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = color, maxLines = 1)
     }
 }
 

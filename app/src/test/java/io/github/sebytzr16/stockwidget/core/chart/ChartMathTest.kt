@@ -221,6 +221,26 @@ class ChartMathTest {
         assertEquals(emptyList<ChartBar>(), ChartMath.regularOnly(emptyList()))
     }
 
+    @Test
+    fun anInlineWindowEndsOnTheLastBarSoAnOpenSessionFillsTheWidth() {
+        val t0 = 10 * day
+        val regular = Session(t0 + 9 * hour, t0 + 17 * hour)
+        // Two bars traded so far, well before the scheduled close: the inline chart must draw the
+        // last bar at the right edge instead of leaving an empty afternoon.
+        val bars = listOf(
+            ChartBar(regular.start, null, null, null, 10.0),
+            ChartBar(regular.start + 2 * hour, null, null, null, 11.0),
+        )
+        val inline = ChartMath.dayWindow(bars, regular, null, null, endAtLastBar = true)!!
+        assertEquals(regular.start + 2 * hour, inline.end)
+        assertEquals(listOf(0f, 1f), inline.positions!!)
+        // The full-screen chart keeps the whole scheduled session, so the first bar stays at its
+        // time of day instead of stretching to the right edge.
+        val full = ChartMath.dayWindow(bars, regular, null, null)!!
+        assertEquals(regular.end, full.end)
+        assertEquals(listOf(0f, 0.25f), full.positions!!)
+    }
+
     private fun bar(time: Long, open: Double, high: Double, low: Double, close: Double, volume: Long) =
         ChartBar(time, open, high, low, close, volume)
 }

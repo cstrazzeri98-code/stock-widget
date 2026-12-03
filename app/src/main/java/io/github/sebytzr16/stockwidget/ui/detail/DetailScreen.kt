@@ -503,18 +503,20 @@ private fun ChartSection(
     if (series != null && series.points.size >= 2) {
         val points = series.points
         // A one-day chart spans its whole session, extended hours included only when it draws them.
+        // The inline chart ends its window on the last bar, so the labels follow the same window.
         val window = remember(series, range, q?.regular, q?.pre, q?.post, settings.extended) {
             if (range == ChartRange.D1) {
                 val bars = series.chartBars().let { if (settings.extended) it else ChartMath.regularOnly(it) }
-                ChartMath.dayWindow(bars, q?.regular, q?.pre, q?.post)
+                ChartMath.dayWindow(bars, q?.regular, q?.pre, q?.post, endAtLastBar = true)
             } else {
                 null
             }
         }
         val times = if (window != null) listOf(window.start, (window.start + window.end) / 2, window.end)
         else listOf(points.first().time, points[points.size / 2].time, points.last().time)
-        val end = if (style.lastPriceLabel && compare.size < 2) 76.dp else 16.dp
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = end, top = 4.dp, bottom = 4.dp)) {
+        // The inline plot insets both sides by 16dp and draws its last-price tag inside the plot,
+        // so the labels use the same insets and the final tick stays under its bar.
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
             times.forEachIndexed { i, t ->
                 if (i > 0) Spacer(Modifier.weight(1f))
                 Text(pointLabel(context, t, range, axis = true), style = MaterialTheme.typography.labelSmall, color = text3)

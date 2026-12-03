@@ -39,8 +39,6 @@ data class StockRow(
     val display: String,
     val name: String,
     val subtitle: String,
-    /** Where the quote comes from and its exchange, e.g. "Yahoo · NASDAQ"; shown under the ticker. */
-    val source: String,
     val pinned: Boolean,
     val hasPrice: Boolean,
     val price: String,
@@ -66,8 +64,6 @@ data class IndexChip(
     /** False while the quote is missing: the card shows dashes and a neutral background. */
     val hasPrice: Boolean = true,
     val spark: List<Double> = emptyList(),
-    /** True when this exchange's holiday calendar is only weekends, so statuses may be off. */
-    val holidayHint: Boolean = false,
 )
 
 /** One item in the home-screen movers strip. [up] is null when Yahoo reported no change. */
@@ -91,11 +87,15 @@ data class MoversUi(
 data class PortfolioUi(
     val currency: String,
     val total: String,
-    /** Today's change as an amount and a percent, e.g. "+$151.06 (+1.22%)". */
+    /** Today's change as an amount, e.g. "+$151.06"; the percent has its own line. */
     val day: String,
+    /** Today's percent on its own, so the card can put it on a line of its own. */
+    val dayPercent: String,
     val dayUp: Boolean,
-    /** All-time gain as an amount and a percent. */
+    /** All-time gain as an amount, e.g. "+$1,204.10". */
     val gain: String,
+    /** All-time percent on its own, next to [gain]. */
+    val gainPercent: String,
     val gainUp: Boolean,
     val series: List<Double>,
     val partial: Boolean,
@@ -236,7 +236,6 @@ object Ui {
                 up = q?.isUp ?: true,
                 hasPrice = q != null,
                 spark = q?.intraday?.map { it.price }.orEmpty(),
-                holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
             )
         }
         val summary = Portfolio.summarize(u.holdings, m.quotes, m.fx, settings.homeCurrency)
@@ -246,9 +245,11 @@ object Ui {
             PortfolioUi(
                 currency = it.currency,
                 total = Privacy.money(it.value, it.currency, enabled = mask),
-                day = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(it.dayChange, it.currency, signed = true), it.dayChangePercent)),
+                day = Privacy.masked(mask, Fmt.money(it.dayChange, it.currency, signed = true)),
+                dayPercent = Privacy.percent(it.dayChangePercent, enabled = mask),
                 dayUp = it.dayChange?.let { change -> change >= 0.0 } ?: true,
-                gain = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(it.gain, it.currency, signed = true), it.gainPercent)),
+                gain = Privacy.masked(mask, Fmt.money(it.gain, it.currency, signed = true)),
+                gainPercent = Privacy.percent(it.gainPercent, enabled = mask),
                 gainUp = it.gain >= 0.0,
                 series = it.series,
                 partial = !it.complete,
@@ -432,7 +433,6 @@ object Ui {
             display = displaySymbol(item.symbol),
             name = item.name,
             subtitle = subtitle,
-            source = sourceLabel(context, q),
             pinned = item.pinned,
             hasPrice = has,
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,
