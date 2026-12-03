@@ -42,11 +42,14 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.system.ShareCard
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -127,28 +130,76 @@ fun HoldingSheet(d: DetailUi, q: Quote, onSave: (HoldingInput?) -> Unit, onDismi
     }
 }
 
-/** A new price alert: a price crossing, a move, a new 52-week extreme or a reminder. */
+/** The id of an alert that is about to be created; the repository replaces it with a real one. */
+private const val NEW_ALERT_ID = -1L
+
+/**
+ * Creates a new price alert, or edits [initial] in place. The saved alert keeps the initial
+ * alert's id, so editing never creates a duplicate. [initial] null creates a new alert.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: () -> Unit) {
-    var kind by rememberSaveable { mutableStateOf(AlertKind.ABOVE) }
+fun AlertSheet(
+    q: Quote,
+    initial: PriceAlert? = null,
+    onSave: (PriceAlert) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val key = initial?.id
+    // A missing or unusable cached quote must not block editing a stored alert: the trigger
+    // values come from the alert itself, and only the price-dependent hints and checks wait.
+    val priceKnown = q.hasPrice
     val decimals = Fmt.priceDecimals(q.price, q.priceHint)
-    var above by rememberSaveable { mutableStateOf(Fmt.plain(rounded(q.price * 1.05, decimals))) }
-    var below by rememberSaveable { mutableStateOf(Fmt.plain(rounded(q.price * 0.95, decimals))) }
-    var move by rememberSaveable { mutableStateOf(Fmt.plain(5.0)) }
-    var periodMove by rememberSaveable { mutableStateOf(Fmt.plain(5.0)) }
-    var periodDaysText by rememberSaveable { mutableStateOf("5") }
-    var daysBeforeText by rememberSaveable { mutableStateOf("1") }
+    fun defaultPriceText(factor: Double) = if (priceKnown) Fmt.plain(rounded(q.price * factor, decimals)) else ""
+    val initialKind = initial?.kind
+    var kind by rememberSaveable(key) { mutableStateOf(initialKind ?: AlertKind.ABOVE) }
+    var above by rememberSaveable(key) {
+        mutableStateOf(if (initialKind == AlertKind.ABOVE) Fmt.plain(initial!!.value) else defaultPriceText(1.05))
+    }
+    var below by rememberSaveable(key) {
+        mutableStateOf(if (initialKind == AlertKind.BELOW) Fmt.plain(initial!!.value) else defaultPriceText(0.95))
+    }
+    var move by rememberSaveable(key) {
+        mutableStateOf(if (initialKind == AlertKind.MOVE) Fmt.plain(initial!!.value) else Fmt.plain(5.0))
+    }
+    var periodMove by rememberSaveable(key) {
+        mutableStateOf(if (initialKind == AlertKind.PCT_PERIOD) Fmt.plain(initial!!.value) else Fmt.plain(5.0))
+    }
+    var periodDaysText by rememberSaveable(key) {
+        mutableStateOf(if (initialKind == AlertKind.PCT_PERIOD) initial!!.periodDays.toString() else "5")
+    }
+    var daysBeforeText by rememberSaveable(key) {
+        mutableStateOf(
+            if (initialKind == AlertKind.EARNINGS || initialKind == AlertKind.DIVIDEND) {
+                initial!!.periodDays.toString()
+            } else {
+                "1"
+            }
+        )
+    }
+    var ladderFromText by rememberSaveable(key) {
+        mutableStateOf(initial?.ladderFrom?.let { Fmt.plain(it) } ?: defaultPriceText(0.9))
+    }
+    var ladderToText by rememberSaveable(key) {
+        mutableStateOf(initial?.ladderTo?.let { Fmt.plain(it) } ?: defaultPriceText(1.1))
+    }
+    var ladderStepText by rememberSaveable(key) {
+        // A stored step such as 0.000001 must keep every digit; a fixed eight cannot collapse it.
+        mutableStateOf(initial?.ladderStep?.let { Fmt.plainExact(it) } ?: defaultPriceText(0.02))
+    }
+    var fireOnce by rememberSaveable(key) { mutableStateOf(initial?.fireOnce ?: false) }
 
     val hasYearHigh = q.yearHigh != null && q.yearHigh > 0.0
     val hasYearLow = q.yearLow != null && q.yearLow > 0.0
     val hasEarnings = q.earningsDate != null && q.earningsDate > 0L
     val hasDividend = q.dividendDate != null && q.dividendDate > 0L
     fun available(k: AlertKind): Boolean = when (k) {
-        AlertKind.HIGH_52W -> hasYearHigh
-        AlertKind.LOW_52W -> hasYearLow
-        AlertKind.EARNINGS -> hasEarnings
-        AlertKind.DIVIDEND -> hasDividend
+        // An alert that already exists keeps its kind available even without cached data:
+        // otherwise a missing quote would make it impossible to edit.
+        AlertKind.HIGH_52W -> hasYearHigh || initial?.kind == k
+        AlertKind.LOW_52W -> hasYearLow || initial?.kind == k
+        AlertKind.EARNINGS -> hasEarnings || initial?.kind == k
+        AlertKind.DIVIDEND -> hasDividend || initial?.kind == k
         else -> true
     }
     val kindAvailable = available(kind)
@@ -164,18 +215,41 @@ fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: 
     val value = Fmt.parse(text)
     val periodDays = periodDaysText.toIntOrNull()
     val daysBefore = daysBeforeText.toIntOrNull()
+    val ladderFrom = Fmt.parse(ladderFromText)
+    val ladderTo = Fmt.parse(ladderToText)
+    val ladderStep = Fmt.parse(ladderStepText)
+    val ladderProbe = PriceAlert(
+        id = 0, symbol = q.symbol, kind = AlertKind.LADDER, value = 0.0,
+        ladderFrom = ladderFrom, ladderTo = ladderTo, ladderStep = ladderStep,
+    )
+    val ladderLevels = if (kind == AlertKind.LADDER) AlertEngine.ladderLevels(ladderProbe) else null
+    val ladderError = when {
+        kind != AlertKind.LADDER -> null
+        ladderFromText.isBlank() || ladderToText.isBlank() || ladderStepText.isBlank() -> null
+        ladderFrom == null || ladderTo == null || ladderStep == null ||
+            ladderFrom <= 0.0 || ladderTo <= 0.0 || ladderStep <= 0.0 -> stringResource(R.string.alert_error_ladder)
+        ladderLevels == null -> stringResource(R.string.alert_error_ladder_levels, AlertEngine.LADDER_MAX_LEVELS)
+        else -> null
+    }
+    // An unchanged threshold may already be on the far side of the current price; a changed
+    // one (or a new alert) must still be created ahead of it. A changed threshold on an old
+    // side re-arms the alert, so it would otherwise fire on the very next quote.
+    val unchangedThreshold = initial?.kind == kind && value != null && value == initial.value
+    // Without a cached price there is nothing to compare against; only the value itself is checked.
     val error = when {
         !kindAvailable -> null
         kind == AlertKind.ABOVE -> when {
             text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
-            value <= q.price -> stringResource(R.string.alert_error_above, q.displaySymbol)
+            priceKnown && value <= q.price && !unchangedThreshold ->
+                stringResource(R.string.alert_error_above, q.displaySymbol)
             else -> null
         }
         kind == AlertKind.BELOW -> when {
             text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
-            value >= q.price -> stringResource(R.string.alert_error_below, q.displaySymbol)
+            priceKnown && value >= q.price && !unchangedThreshold ->
+                stringResource(R.string.alert_error_below, q.displaySymbol)
             else -> null
         }
         kind == AlertKind.MOVE -> when {
@@ -196,23 +270,28 @@ fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: 
             daysBefore == null || daysBefore !in 1..30 -> stringResource(R.string.alert_error_days)
             else -> null
         }
+        kind == AlertKind.LADDER -> ladderError
         else -> null
     }
     val valid = kindAvailable && when (kind) {
-        AlertKind.ABOVE -> value != null && value > 0.0 && value > q.price
-        AlertKind.BELOW -> value != null && value > 0.0 && value < q.price
+        AlertKind.ABOVE -> value != null && value > 0.0 && (!priceKnown || value > q.price || unchangedThreshold)
+        AlertKind.BELOW -> value != null && value > 0.0 && (!priceKnown || value < q.price || unchangedThreshold)
         AlertKind.MOVE -> value != null && value > 0.0 && value <= 100.0
         AlertKind.PCT_PERIOD -> value != null && value > 0.0 && value <= 100.0 && periodDays != null && periodDays in 1..30
-        AlertKind.HIGH_52W -> hasYearHigh
-        AlertKind.LOW_52W -> hasYearLow
-        AlertKind.EARNINGS -> hasEarnings && daysBefore != null && daysBefore in 1..30
-        AlertKind.DIVIDEND -> hasDividend && daysBefore != null && daysBefore in 1..30
+        // Availability (a cached date or the alert's own kind) is already in kindAvailable above.
+        AlertKind.HIGH_52W, AlertKind.LOW_52W -> true
+        AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBefore != null && daysBefore in 1..30
+        AlertKind.LADDER -> ladderLevels != null
     }
 
     Sheet(onDismiss) {
         SheetTitle(
-            stringResource(R.string.new_alert),
-            stringResource(R.string.alert_now, q.displaySymbol, Fmt.price(q.price, q.currency, q.priceHint)),
+            stringResource(if (initial == null) R.string.new_alert else R.string.edit_alert),
+            if (priceKnown) {
+                stringResource(R.string.alert_now, q.displaySymbol, Fmt.price(q.price, q.currency, q.priceHint))
+            } else {
+                stringResource(R.string.alert_now_unavailable, q.displaySymbol)
+            },
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             AlertKind.entries.forEach { option ->
@@ -274,6 +353,47 @@ fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: 
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
             )
+            kind == AlertKind.LADDER -> {
+                OutlinedTextField(
+                    value = ladderFromText,
+                    onValueChange = { ladderFromText = it },
+                    label = { Text(stringResource(R.string.field_ladder_from)) },
+                    suffix = { Text(currencyLabel(q.currency)) },
+                    isError = ladderError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                )
+                OutlinedTextField(
+                    value = ladderToText,
+                    onValueChange = { ladderToText = it },
+                    label = { Text(stringResource(R.string.field_ladder_to)) },
+                    suffix = { Text(currencyLabel(q.currency)) },
+                    isError = ladderError != null,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Next),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                OutlinedTextField(
+                    value = ladderStepText,
+                    onValueChange = { ladderStepText = it },
+                    label = { Text(stringResource(R.string.field_ladder_step)) },
+                    suffix = { Text(currencyLabel(q.currency)) },
+                    isError = ladderError != null,
+                    supportingText = {
+                        Text(
+                            ladderError ?: stringResource(
+                                if (priceKnown) R.string.alert_hint_ladder else R.string.alert_hint_ladder_no_quote,
+                                ladderLevels?.size ?: 0,
+                                q.displaySymbol,
+                            )
+                        )
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+            }
             else -> {
                 OutlinedTextField(
                     value = text,
@@ -294,7 +414,9 @@ fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: 
                             error ?: when (kind) {
                                 AlertKind.MOVE -> stringResource(R.string.alert_hint_move, q.displaySymbol)
                                 AlertKind.PCT_PERIOD -> stringResource(R.string.alert_hint_period, q.displaySymbol)
-                                else -> stringResource(R.string.alert_hint_price)
+                                else -> stringResource(
+                                    if (priceKnown) R.string.alert_hint_price else R.string.alert_hint_price_no_quote,
+                                )
                             }
                         )
                     },
@@ -316,6 +438,12 @@ fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: 
                 }
             }
         }
+        SwitchRow(
+            title = stringResource(R.string.alert_fire_once),
+            subtitle = stringResource(R.string.alert_fire_once_hint),
+            checked = fireOnce,
+            onChange = { fireOnce = it },
+        )
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
             Button(
@@ -325,12 +453,25 @@ fun AlertSheet(q: Quote, onCreate: (AlertKind, Double, Int) -> Unit, onDismiss: 
                         AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBefore ?: 0
                         else -> 0
                     }
-                    onCreate(kind, value ?: 0.0, days)
+                    val ladder = kind == AlertKind.LADDER
+                    // A negative id marks a brand-new alert; the repository assigns a real id.
+                    val saved = (
+                        initial ?: PriceAlert(id = NEW_ALERT_ID, symbol = q.symbol, kind = kind, value = 0.0)
+                        ).copy(
+                        kind = kind,
+                        value = if (ladder) 0.0 else value ?: 0.0,
+                        periodDays = days,
+                        fireOnce = fireOnce,
+                        ladderFrom = if (ladder) ladderFrom else null,
+                        ladderTo = if (ladder) ladderTo else null,
+                        ladderStep = if (ladder) ladderStep else null,
+                    )
+                    onSave(saved)
                 },
                 enabled = valid,
                 modifier = Modifier.padding(start = 8.dp),
             ) {
-                Text(stringResource(R.string.create_alert))
+                Text(stringResource(if (initial == null) R.string.create_alert else R.string.save))
             }
         }
     }
@@ -347,6 +488,7 @@ private fun alertKindLabel(kind: AlertKind): String = stringResource(
         AlertKind.LOW_52W -> R.string.alert_kind_low
         AlertKind.EARNINGS -> R.string.alert_kind_earnings
         AlertKind.DIVIDEND -> R.string.alert_kind_dividend
+        AlertKind.LADDER -> R.string.alert_kind_ladder
     }
 )
 

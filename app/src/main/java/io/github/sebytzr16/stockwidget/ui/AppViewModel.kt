@@ -5,10 +5,10 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sebytzr16.stockwidget.R
-import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.NewsItem
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.RefreshSchedule
@@ -548,9 +548,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _messages.trySend(UiMessage.Text(resource))
     }
 
-    fun addAlert(symbol: String, kind: AlertKind, value: Double, periodDays: Int = 0) {
-        repo.addAlert(symbol, kind, value, periodDays)
-        _messages.trySend(UiMessage.Text(R.string.msg_alert_created, displaySymbol(symbol)))
+    fun saveAlert(alert: PriceAlert) {
+        val created = repo.user.value.alerts.none { it.id == alert.id }
+        repo.saveAlert(alert)
+        _messages.trySend(
+            UiMessage.Text(
+                if (created) R.string.msg_alert_created else R.string.msg_alert_updated,
+                displaySymbol(alert.symbol),
+            )
+        )
     }
 
     fun setAlertEnabled(id: Long, enabled: Boolean) {

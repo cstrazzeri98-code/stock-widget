@@ -99,4 +99,42 @@ class AlertCodecCompatTest {
         assertFalse(alert.enabled)
         assertFalse(alert.armed)
     }
+
+    @Test
+    fun oldAlertJsonWithoutNewFieldsLoadsWithDefaults() {
+        // user.json written before fire-once and ladders existed.
+        val json = """
+            {"v":1,"items":[],"alerts":[
+              {"id":7,"s":"AAPL","k":"ABOVE","v":200.0,"on":true,"d":"2026-10-26"},
+              {"id":8,"s":"MSFT","k":"MOVE","v":3.0,"on":true,"a":true,"t":1798000000000}
+            ]}
+        """.trimIndent()
+        val alerts = Codec.decodeUser(json).alerts
+        assertEquals(2, alerts.size)
+        for (alert in alerts) {
+            assertFalse(alert.fireOnce)
+            assertNull(alert.ladderFrom)
+            assertNull(alert.ladderTo)
+            assertNull(alert.ladderStep)
+            assertNull(alert.lastPrice)
+            assertEquals(0L, alert.lastSampleAt)
+        }
+        // Existing state is untouched.
+        assertEquals("2026-10-26", alerts[0].lastFiredDay)
+        assertEquals(1_798_000_000_000L, alerts[1].lastFiredAt)
+    }
+
+    @Test
+    fun fireOnceAndLadderFieldsRoundTrip() {
+        val alert = PriceAlert(
+            id = 11, symbol = "AAPL", kind = AlertKind.LADDER, value = 0.0,
+            fireOnce = true, ladderFrom = 90.0, ladderTo = 110.0, ladderStep = 5.0,
+            lastPrice = 103.0, lastSampleAt = 1_798_000_000_000L,
+        )
+        val json = Codec.encodeUser(io.github.sebytzr16.stockwidget.core.UserData(alerts = listOf(alert)))
+        val decoded = Codec.decodeUser(json).alerts.single()
+        assertEquals(alert, decoded)
+        assertEquals(AlertKind.LADDER, decoded.kind)
+        assertTrue(decoded.fireOnce)
+    }
 }

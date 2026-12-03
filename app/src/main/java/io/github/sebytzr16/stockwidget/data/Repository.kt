@@ -29,6 +29,7 @@ import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.StorageNotice
+import io.github.sebytzr16.stockwidget.core.StorageNoticeKind
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
@@ -535,15 +536,73 @@ class Repository internal constructor(
 
     fun setAlertEnabled(id: Long, enabled: Boolean) = update(EFFECT_NONE) { cur ->
         cur.copy(alerts = cur.alerts.map {
-            if (it.id == id) it.copy(
+            if (it.id != id) return@map it
+            val ladder = it.kind == AlertKind.LADDER
+            it.copy(
                 enabled = enabled,
                 lastFiredDay = null,
                 armed = true,
-                lastFiredAt = 0L,
-                // Re-enabling starts from today's cached extreme, not from an old baseline.
+                // A ladder keeps its firing time so a quiet window that is still running is not
+                // cleared; other kinds re-arm from scratch.
+                lastFiredAt = if (ladder) it.lastFiredAt else 0L,
+                // Re-enabling starts from today's cached extreme, not from an old baseline. A
+                // ladder's baseline is its last price, so the next quote only records it again
+                // instead of replaying a crossing that happened while the alert was off.
                 baseline = if (enabled) baselineFor(it.kind, _market.value.quotes[it.symbol]) else it.baseline,
-            ) else it
+                lastPrice = if (enabled && ladder) null else it.lastPrice,
+                lastSampleAt = if (enabled && ladder) 0L else it.lastSampleAt,
+            )
         })
+    }
+
+    /**
+     * Creates the alert when its id is new, otherwise replaces the alert with the same id.
+     * Editing a trigger definition (kind, threshold, days or ladder) re-arms it and clears its
+     * firing state; changing only a toggle such as fire-once keeps that state.
+     */
+    fun saveAlert(alert: PriceAlert) = update(EFFECT_NONE) { cur ->
+        val existing = cur.alerts.firstOrNull { it.id == alert.id }
+        if (existing == null) {
+            val id = (cur.alerts.maxOfOrNull { it.id } ?: 0L) + 1L
+            cur.copy(alerts = cur.alerts + alert.copy(
+                id = id,
+                baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol]),
+            ))
+        } else {
+            val newTrigger = existing.kind != alert.kind || existing.value != alert.value ||
+                existing.periodDays != alert.periodDays || existing.ladderFrom != alert.ladderFrom ||
+                existing.ladderTo != alert.ladderTo || existing.ladderStep != alert.ladderStep
+            // Apply only the sheet's editable fields to the live record. Its enabled flag is a
+            // live toggle (a fire-once alert may have fired while the sheet was open) and must
+            // not be overwritten by the stale copy the sheet was opened with.
+            val edited = existing.copy(
+                symbol = alert.symbol,
+                kind = alert.kind,
+                value = alert.value,
+                periodDays = alert.periodDays,
+                fireOnce = alert.fireOnce,
+                ladderFrom = alert.ladderFrom,
+                ladderTo = alert.ladderTo,
+                ladderStep = alert.ladderStep,
+            )
+            val reminder = existing.kind == alert.kind &&
+                (alert.kind == AlertKind.EARNINGS || alert.kind == AlertKind.DIVIDEND)
+            val saved = if (newTrigger) {
+                edited.copy(
+                    armed = true,
+                    lastFiredDay = null,
+                    lastFiredAt = 0L,
+                    lastPrice = null,
+                    lastSampleAt = 0L,
+                    // Editing a reminder's lead time must not forget the events already notified.
+                    remindedEventDays = if (reminder) existing.remindedEventDays else emptySet(),
+                    baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol]),
+                )
+            } else {
+                edited
+            }
+            cur.copy(alerts = cur.alerts.map { if (it.id == alert.id) saved else it })
+        }
     }
 
     private fun baselineFor(kind: AlertKind, quote: Quote?): Double? = when (kind) {
@@ -1193,11 +1252,14 @@ class Repository internal constructor(
         scope.launch(ioDispatcher) { saveUserNow() }
     }
 
+    /** Writes the user data now; false when the file could not be written. */
     @Synchronized
-    private fun saveUserNow() {
+    private fun saveUserNow(): Boolean {
         val current = _user.value
         val snapshot = if (ledger?.canDeriveHoldings() == true) current else current.copy(holdings = fallbackHoldings)
-        store.saveUser(snapshot).forEach(::reportStorageNotice)
+        val notices = store.saveUser(snapshot)
+        notices.forEach(::reportStorageNotice)
+        return notices.none { it.kind == StorageNoticeKind.USER_SAVE_FAILED }
     }
 
     private fun Ledger.canDeriveHoldings(): Boolean =
@@ -1290,8 +1352,10 @@ class Repository internal constructor(
             val committed = commitAlertEvaluation(current.alerts, evaluated, result)
             if (committed.updated == current.alerts) return
             if (_user.compareAndSet(current, current.copy(alerts = committed.updated))) {
-                saveUser()
-                committed.hits.forEach(platform::notifyAlert)
+                // The disabled state and the cooldown must reach disk before the notification:
+                // otherwise process death right after notifying could let the same alert fire
+                // again. If the write fails, keep the state in memory but do not notify.
+                if (saveUserNow()) committed.hits.forEach(platform::notifyAlert)
                 return
             }
         }

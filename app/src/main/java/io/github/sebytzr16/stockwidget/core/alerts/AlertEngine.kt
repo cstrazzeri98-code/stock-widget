@@ -10,7 +10,9 @@ import io.github.sebytzr16.stockwidget.core.MarketHours
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.eventCalendarDate
 import io.github.sebytzr16.stockwidget.core.exchangeZone
+import java.math.RoundingMode
 import kotlin.math.abs
+import kotlin.math.pow
 
 /** The pure result of one alert pass: what fired, the new alert state and what is waiting. */
 data class AlertEvaluation(
@@ -34,6 +36,12 @@ object AlertEngine {
 
     /** How far past the threshold the price must return before a price alert re-arms (0.5%). */
     const val REARM_MARGIN = 0.005
+
+    /** A ladder alert stays quiet for this long after it fires (five minutes). */
+    const val LADDER_QUIET_MS = 5 * 60_000L
+
+    /** The most levels a single ladder alert may contain. */
+    const val LADDER_MAX_LEVELS = 2000
 
     /**
      * How much older than the requested window a base close may be (weekends, holidays, a
@@ -61,8 +69,13 @@ object AlertEngine {
                 return@map alert
             }
             val outcome = evaluateOne(alert, quote, dailyCloses[alert.symbol].orEmpty(), now)
-            if (outcome.hit) hits += AlertHit(alert, quote, outcome.percent)
-            outcome.alert
+            if (outcome.hit) {
+                hits += AlertHit(alert, quote, outcome.percent, outcome.level)
+                // A fire-once alert disables itself once it has triggered.
+                if (alert.fireOnce) outcome.alert.copy(enabled = false, armed = false) else outcome.alert
+            } else {
+                outcome.alert
+            }
         }
         return AlertEvaluation(hits, updated, waiting)
     }
@@ -82,7 +95,12 @@ object AlertEngine {
     fun localDay(q: Quote): String =
         eventCalendarDate(q.marketTime.takeIf { it > 0L } ?: q.fetchedAt, exchangeZone(q)).toString()
 
-    private class Outcome(val alert: PriceAlert, val hit: Boolean, val percent: Double? = null)
+    private class Outcome(
+        val alert: PriceAlert,
+        val hit: Boolean,
+        val percent: Double? = null,
+        val level: Double? = null,
+    )
 
     private fun evaluateOne(alert: PriceAlert, q: Quote, closes: List<PricePoint>, now: Long): Outcome =
         when (alert.kind) {
@@ -94,7 +112,65 @@ object AlertEngine {
             AlertKind.LOW_52W -> newExtreme(alert, q, high = false, now)
             AlertKind.EARNINGS -> reminder(alert, q.earningsDate, q, now)
             AlertKind.DIVIDEND -> reminder(alert, q.dividendDate, q, now)
+            AlertKind.LADDER -> ladder(alert, q.price, q.marketTime, now)
         }
+
+    /**
+     * The levels of a [AlertKind.LADDER], ascending. Null when the alert's inputs are missing
+     * or invalid: a non-positive or non-finite bound or step, or more than
+     * [LADDER_MAX_LEVELS] levels.
+     */
+    fun ladderLevels(alert: PriceAlert): List<Double>? {
+        val from = alert.ladderFrom ?: return null
+        val to = alert.ladderTo ?: return null
+        val step = alert.ladderStep ?: return null
+        if (!from.isFinite() || !to.isFinite() || !step.isFinite()) return null
+        if (from <= 0.0 || to <= 0.0 || step <= 0.0) return null
+        // BigDecimal.valueOf keeps the short decimal form ("0.3"), not the exact binary value.
+        val lo = java.math.BigDecimal.valueOf(minOf(from, to))
+        val hi = java.math.BigDecimal.valueOf(maxOf(from, to))
+        val size = java.math.BigDecimal.valueOf(step)
+        // Count in decimal arithmetic, so 19.99 / 0.01 is exactly 1999 rungs, not 1998.
+        val count = (hi - lo).divide(size, 0, RoundingMode.FLOOR).toInt() + 1
+        if (count !in 1..LADDER_MAX_LEVELS) return null
+        // Generate each level as from + i*step in decimal, so a step of 0.1 yields 0.3 instead of
+        // 0.30000000000000004 and a quote landing exactly on it is not missed.
+        return (0 until count).map { i -> (lo + size * i.toBigDecimal()).toDouble() }
+    }
+
+    /** Half of the smallest tick the levels are expressed in, well below the step itself. */
+    private fun ladderEpsilon(step: Double): Double {
+        val scale = java.math.BigDecimal.valueOf(step).scale().coerceIn(0, 12)
+        return minOf(0.5 * 10.0.pow(-scale), step / 10_000.0)
+    }
+
+    /**
+     * Fires when the price crosses any ladder level, then stays quiet for
+     * [LADDER_QUIET_MS]. The first sight of a symbol only records its price, so a fresh alert
+     * does not fire for a level the price already sits above or below.
+     */
+    private fun ladder(alert: PriceAlert, price: Double, marketTime: Long, now: Long): Outcome {
+        val levels = ladderLevels(alert) ?: return Outcome(alert, false)
+        // A sample older than the one already accepted would roll the baseline back and fabricate
+        // a crossing that never happened after the newer trade.
+        if (alert.lastSampleAt > 0L && marketTime < alert.lastSampleAt) return Outcome(alert, false)
+        val tracked = alert.copy(lastPrice = price, lastSampleAt = maxOf(alert.lastSampleAt, marketTime))
+        val last = alert.lastPrice?.takeIf { it.isFinite() && it > 0.0 }
+        if (last == null) return Outcome(tracked, false)
+        // During the quiet period the price is still tracked so crossings are not replayed. A start
+        // in the future means the clock moved back; treat that stale window as already expired.
+        val quiet = alert.lastFiredAt in 1..now && now - alert.lastFiredAt < LADDER_QUIET_MS
+        if (quiet) return Outcome(tracked, false)
+        val epsilon = ladderEpsilon(alert.ladderStep ?: 0.0)
+        val crossed = levels.filter { level ->
+            (last < level - epsilon && price >= level - epsilon) ||
+                (last > level + epsilon && price <= level + epsilon)
+        }
+        if (crossed.isEmpty()) return Outcome(tracked, false)
+        // Name the level closest to the current price: the last one crossed by the move.
+        val nearest = crossed.minByOrNull { abs(it - price) }!!
+        return Outcome(tracked.copy(lastFiredAt = now), true, level = nearest)
+    }
 
     /**
      * Date-only reminders (earnings, dividends) evaluated independently of the price: they run
@@ -120,8 +196,12 @@ object AlertEngine {
                 return@map alert
             }
             val outcome = evaluateOne(alert, quote, emptyList(), now)
-            if (outcome.hit) hits += AlertHit(alert, quote)
-            outcome.alert
+            if (outcome.hit) {
+                hits += AlertHit(alert, quote, outcome.percent, outcome.level)
+                if (alert.fireOnce) outcome.alert.copy(enabled = false, armed = false) else outcome.alert
+            } else {
+                outcome.alert
+            }
         }
         return AlertEvaluation(hits, updated, waiting)
     }

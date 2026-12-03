@@ -29,6 +29,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -72,6 +73,7 @@ import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketPhase
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
@@ -79,6 +81,7 @@ import io.github.sebytzr16.stockwidget.core.chart.chartBars
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
+import io.github.sebytzr16.stockwidget.ui.AlertUi
 import io.github.sebytzr16.stockwidget.ui.ChartLoad
 import io.github.sebytzr16.stockwidget.ui.ChartRequest
 import io.github.sebytzr16.stockwidget.ui.DetailUi
@@ -133,10 +136,15 @@ fun DetailScreen(
     val ledger by vm.ledger.collectAsStateWithLifecycle()
     val compareSymbols by vm.compareSymbols.collectAsStateWithLifecycle()
     var sheet by rememberSaveable(symbol) { mutableStateOf<String?>(null) }
+    // Remember the id, not the alert object: a rotation restores the sheet, so the alert it edits
+    // is resolved from the current list instead of being lost and creating a duplicate on save.
+    var editingAlertId by rememberSaveable(symbol) { mutableStateOf<Long?>(null) }
+    var deletingAlert by remember { mutableStateOf<AlertUi?>(null) }
     var fullscreen by rememberSaveable(symbol) { mutableStateOf(false) }
     var chartSettings by rememberSaveable(symbol, stateSaver = ChartSettingsSaver) { mutableStateOf(ChartSettings()) }
     var scrub by remember(symbol, range, chart) { mutableStateOf<Long?>(null) }
     val d = detail?.takeIf { it.symbol == symbol }
+    val editingAlert = editingAlertId?.let { id -> d?.alerts?.firstOrNull { it.id == id }?.alert }
     val background = MaterialTheme.colorScheme.background
     val context = LocalContext.current
     val notifyPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -212,7 +220,14 @@ fun DetailScreen(
                 else d.positionWarning?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                AlertsCard(d, alertsOn = user.settings.alertsEnabled, onAdd = { sheet = "alert" }, onToggle = vm::setAlertEnabled, onDelete = vm::deleteAlert)
+                AlertsCard(
+                    d,
+                    alertsOn = user.settings.alertsEnabled,
+                    onAdd = { editingAlertId = null; sheet = "alert" },
+                    onEdit = { editingAlertId = it.id; sheet = "alert" },
+                    onToggle = vm::setAlertEnabled,
+                    onDelete = { deletingAlert = it },
+                )
                 NotesCard(d.note, onSave = { vm.setNote(symbol, it) })
             }
             NewsSection(news)
@@ -233,10 +248,13 @@ fun DetailScreen(
         "alert" -> if (q != null) {
             AlertSheet(
                 q,
-                onCreate = { kind, value, days ->
-                    vm.addAlert(symbol, kind, value, days)
+                initial = editingAlert,
+                onSave = {
+                    val creating = editingAlert == null
+                    vm.saveAlert(it)
+                    editingAlertId = null
                     sheet = null
-                    if (Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(context)) {
+                    if (creating && Build.VERSION.SDK_INT >= 33 && !Notifier.canNotify(context)) {
                         notifyPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                 },
@@ -269,6 +287,20 @@ fun DetailScreen(
             onToggle = { vm.toggleCompare(it) },
             onClear = { vm.clearCompare() },
             onDismiss = { sheet = null },
+        )
+    }
+    deletingAlert?.let { alert ->
+        AlertDialog(
+            onDismissRequest = { deletingAlert = null },
+            title = { Text(stringResource(R.string.delete_alert)) },
+            text = { Text(stringResource(R.string.delete_alert_message, alert.title)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteAlert(alert.id)
+                    deletingAlert = null
+                }) { Text(stringResource(R.string.delete_alert)) }
+            },
+            dismissButton = { TextButton(onClick = { deletingAlert = null }) { Text(stringResource(R.string.cancel)) } },
         )
     }
     // Kept open across range changes: the dialog shows the load itself instead of closing.
@@ -522,7 +554,14 @@ private fun PositionCard(d: DetailUi, onEdit: () -> Unit, onAddTransaction: () -
 
 /** Price alerts with their re-arm state, plus the background-refresh note. */
 @Composable
-private fun AlertsCard(d: DetailUi, alertsOn: Boolean, onAdd: () -> Unit, onToggle: (Long, Boolean) -> Unit, onDelete: (Long) -> Unit) {
+private fun AlertsCard(
+    d: DetailUi,
+    alertsOn: Boolean,
+    onAdd: () -> Unit,
+    onEdit: (PriceAlert) -> Unit,
+    onToggle: (Long, Boolean) -> Unit,
+    onDelete: (AlertUi) -> Unit,
+) {
     val text3 = LocalPalette.current.text3
     SectionCard {
         CardTitle(stringResource(R.string.price_alerts)) {
@@ -542,12 +581,15 @@ private fun AlertsCard(d: DetailUi, alertsOn: Boolean, onAdd: () -> Unit, onTogg
         }
         d.alerts.forEach { a ->
             RowDivider()
-            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(enabled = d.quote != null) { onEdit(a.alert) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(Modifier.weight(1f)) {
                     Text(a.title, style = MaterialTheme.typography.bodyLarge)
                     Text(a.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                IconButton(onClick = { onDelete(a.id) }) { AppIcon(R.drawable.ic_trash, stringResource(R.string.delete_alert), Modifier.size(20.dp), tint = text3) }
+                IconButton(onClick = { onDelete(a) }) { AppIcon(R.drawable.ic_trash, stringResource(R.string.delete_alert), Modifier.size(20.dp), tint = text3) }
                 Switch(checked = a.enabled, onCheckedChange = { onToggle(a.id, it) })
             }
         }

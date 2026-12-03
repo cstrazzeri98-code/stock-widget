@@ -102,6 +102,22 @@ class FmtTest {
     }
 
     @Test
+    fun exactInputKeepsTinyStoredValuesRoundTripping() {
+        // Eight decimals would turn 0.000001 into a different number; every digit must survive.
+        assertEquals("0.000001", Fmt.plainExact(0.000001, us))
+        assertEquals(0.000001, Fmt.parse(Fmt.plainExact(0.000001, us), us)!!, 0.0)
+        assertEquals("0,000001", Fmt.plainExact(0.000001, Locale.GERMANY))
+    }
+
+    @Test
+    fun ladderLevelsKeepEnoughDecimalsToBeDistinguishable() {
+        // 100.005 must not render as 100.00, or two adjacent rungs look identical.
+        assertEquals("$100.005", Fmt.priceWithStep(100.005, 0.005, "USD", 2, us))
+        assertEquals("$100.01", Fmt.priceWithStep(100.01, 0.01, "USD", 2, us))
+        assertEquals("$100.00", Fmt.priceWithStep(100.0, 0.01, "USD", 2, us))
+    }
+
+    @Test
     fun rejectsWhatIsNotANumber() {
         for (bad in listOf("", " ", ".", "-3", "abc", "1.2.3,4,5", "1e5", "12a")) {
             assertEquals(bad, null, Fmt.parse(bad, us))

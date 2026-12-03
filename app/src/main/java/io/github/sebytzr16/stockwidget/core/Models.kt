@@ -119,6 +119,11 @@ enum class AlertKind {
     EARNINGS,
     /** Reminder [PriceAlert.periodDays] days before the cached [Quote.dividendDate]. */
     DIVIDEND,
+    /**
+     * Price crossings of a ladder: every level from [PriceAlert.ladderFrom] to
+     * [PriceAlert.ladderTo] in steps of [PriceAlert.ladderStep].
+     */
+    LADDER,
 }
 
 data class PriceAlert(
@@ -146,10 +151,28 @@ data class PriceAlert(
     val baseline: Double? = null,
     /** Exchange-local calendar dates of events already notified, encoded as epoch days. */
     val remindedEventDays: Set<Long> = emptySet(),
+    /** Disables the alert after its first trigger instead of re-arming it. */
+    val fireOnce: Boolean = false,
+    /** First level of a [AlertKind.LADDER]; null for other kinds. */
+    val ladderFrom: Double? = null,
+    /** Last level of a [AlertKind.LADDER]; null for other kinds. */
+    val ladderTo: Double? = null,
+    /** Spacing between [AlertKind.LADDER] levels; null for other kinds. */
+    val ladderStep: Double? = null,
+    /** Last price seen by a [AlertKind.LADDER], used to detect the next crossing. */
+    val lastPrice: Double? = null,
+    /** Trade timestamp of the last accepted [AlertKind.LADDER] sample, so older quotes are ignored. */
+    val lastSampleAt: Long = 0L,
 )
 
 /** One alert that fired, with the quote that fired it and a measured percent when relevant. */
-data class AlertHit(val alert: PriceAlert, val quote: Quote, val percent: Double? = null)
+data class AlertHit(
+    val alert: PriceAlert,
+    val quote: Quote,
+    val percent: Double? = null,
+    /** The crossed ladder level for [AlertKind.LADDER]; null for other kinds. */
+    val level: Double? = null,
+)
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 

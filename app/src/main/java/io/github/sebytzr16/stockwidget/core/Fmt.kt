@@ -69,6 +69,23 @@ object Fmt {
         withCurrency(number(price, decimals, locale), currency, isNegative(price, decimals))
     }
 
+    /**
+     * A price that must stay distinguishable from its neighbours, such as a ladder level: as many
+     * decimals as the step needs, so 100.005 and 100.010 never both render as 100.00.
+     */
+    fun priceWithStep(
+        value: Double?,
+        step: Double?,
+        currency: String,
+        priceHint: Int = -1,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val base = priceDecimals(value ?: 0.0, priceHint)
+        val stepScale = step?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { java.math.BigDecimal.valueOf(it).scale() } ?: 0
+        return price(value, currency, maxOf(base, stepScale).coerceIn(0, 10), locale)
+    }
+
     /** A signed amount with the given decimals: "+$2.79", "−0.84p". */
     fun signedPrice(
         delta: Double?,
@@ -142,6 +159,14 @@ object Fmt {
             minimumFractionDigits = 0
             maximumFractionDigits = 8
         }.format(value)
+
+    /**
+     * Every significant digit of a stored value for an input field, so a tiny step such as
+     * 0.000001 never rounds to zero and a value never changes silently on save. [plain]'s eight
+     * digits are not enough for the smallest triggers.
+     */
+    fun plainExact(value: Double, locale: Locale = Locale.getDefault()): String =
+        plainDecimal(java.math.BigDecimal.valueOf(value), locale)
 
     /**
      * Reads a number typed by the user, accepting either decimal separator: "1.5", "1,5",

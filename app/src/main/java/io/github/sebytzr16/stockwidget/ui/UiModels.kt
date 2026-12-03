@@ -151,6 +151,8 @@ sealed interface FundamentalsLoad {
 }
 
 data class AlertUi(
+    /** The stored alert, so the edit sheet can be pre-filled and save the same id. */
+    val alert: PriceAlert,
     val id: Long,
     val title: String,
     val subtitle: String,
@@ -340,18 +342,22 @@ object Ui {
                 // stale, so they must not claim to be waiting for a fresh price.
                 val reminder = a.kind == AlertKind.EARNINGS || a.kind == AlertKind.DIVIDEND
                 val waiting = a.enabled && !reminder && (q == null || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
-                val daily = a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
+                val ladder = a.kind == AlertKind.LADDER
+                val daily = !ladder && a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
                 AlertUi(
+                    alert = a,
                     id = a.id,
                     title = alertTitle(context, q, a),
                     subtitle = when {
                         !a.enabled -> context.getString(R.string.alert_off)
                         waiting -> context.getString(R.string.alert_waiting)
+                        a.fireOnce && firedAt != null -> context.getString(R.string.alert_fired_once, firedAt)
                         !a.armed && firedAt != null -> context.getString(R.string.alert_fired_rearm, firedAt)
                         !a.armed -> context.getString(R.string.alert_fired_rearm_short)
                         firedAt != null && daily -> context.getString(R.string.alert_fired_daily, firedAt)
                         firedAt != null -> context.getString(R.string.alert_fired, firedAt)
                         daily -> context.getString(R.string.alert_armed_daily)
+                        ladder -> context.getString(R.string.alert_armed_ladder)
                         else -> context.getString(R.string.alert_armed_crossing)
                     },
                     enabled = a.enabled,
@@ -375,6 +381,12 @@ object Ui {
         AlertKind.LOW_52W -> context.getString(R.string.alert_low)
         AlertKind.EARNINGS -> context.getString(R.string.alert_earnings, a.periodDays)
         AlertKind.DIVIDEND -> context.getString(R.string.alert_dividend, a.periodDays)
+        AlertKind.LADDER -> context.getString(
+            R.string.alert_ladder,
+            price(q, a.ladderFrom ?: 0.0),
+            price(q, a.ladderTo ?: 0.0),
+            price(q, a.ladderStep ?: 0.0),
+        )
     }
 
     /** "10 shares", "0.05 BTC". */

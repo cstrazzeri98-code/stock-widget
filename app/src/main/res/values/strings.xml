@@ -196,7 +196,9 @@
     <!-- Alerts -->
     <string name="price_alerts">Price alerts</string>
     <string name="new_alert">New price alert</string>
+    <string name="edit_alert">Edit alert</string>
     <string name="alert_now">%1$s is at %2$s now</string>
+    <string name="alert_now_unavailable">%1$s has no cached price right now</string>
     <string name="alert_kind_above">Above</string>
     <string name="alert_kind_below">Below</string>
     <string name="alert_kind_move" formatted="false">Moves ±%</string>
@@ -205,17 +207,28 @@
     <string name="alert_kind_low">52w low</string>
     <string name="alert_kind_earnings">Earnings</string>
     <string name="alert_kind_dividend">Dividend</string>
+    <string name="alert_kind_ladder">Price ladder</string>
     <string name="field_price">Price</string>
     <string name="field_move">Move from previous close</string>
     <string name="field_period_days">Days in the period</string>
     <string name="field_days_before">Days before</string>
+    <string name="field_ladder_from">From</string>
+    <string name="field_ladder_to">To</string>
+    <string name="field_ladder_step">Step</string>
     <string name="alert_hint_price">Notifies you once per crossing, then re-arms when the price moves back</string>
+    <string name="alert_hint_price_no_quote">Notifies you once per crossing, then re-arms when the price moves back. The price is checked against the current quote once one is available.</string>
     <string name="alert_hint_move">Notifies you at most once a day when %1$s moves this much</string>
     <string name="alert_hint_period">Notifies you at most once a day when %1$s moves this much over the chosen number of days</string>
     <string name="alert_hint_period_days">Use 1 to 30 days; gaps such as weekends use the closest earlier close</string>
     <string name="alert_hint_high">Notifies you at most once a day when %1$s sets a new 52-week high</string>
     <string name="alert_hint_low">Notifies you at most once a day when %1$s sets a new 52-week low</string>
     <string name="alert_hint_reminder">Use 1 to 30 days before the date</string>
+    <string name="alert_hint_ladder">%1$d levels. Notifies when %2$s crosses any level, then waits 5 minutes</string>
+    <string name="alert_hint_ladder_no_quote">%1$d levels. Notifies when %2$s crosses any level, then waits 5 minutes. Levels are checked once a price is available.</string>
+    <string name="alert_error_ladder" formatted="false">Enter a positive price and step</string>
+    <string name="alert_error_ladder_levels" formatted="false">Use %1$d levels or fewer</string>
+    <string name="alert_fire_once">Fire once</string>
+    <string name="alert_fire_once_hint">Turn the alert off after it fires instead of re-arming it</string>
     <string name="alert_error_number">Enter a number</string>
     <string name="alert_error_above">%1$s is already above this price</string>
     <string name="alert_error_below">%1$s is already below this price</string>
@@ -235,18 +248,22 @@
     <string name="alert_low">New 52-week low</string>
     <string name="alert_earnings">Earnings reminder, %1$d days before</string>
     <string name="alert_dividend">Dividend reminder, %1$d days before</string>
+    <string name="alert_ladder">Price ladder %1$s to %2$s, step %3$s</string>
     <string name="alert_off">Off</string>
     <string name="alert_waiting">Waiting for a fresh price</string>
     <string name="alert_fired">Last fired %1$s</string>
     <string name="alert_fired_daily">Last fired %1$s · checks once a day</string>
+    <string name="alert_fired_once">Last fired %1$s · fired once</string>
     <string name="alert_fired_rearm">Last fired %1$s · re-arms when the price moves back</string>
     <string name="alert_fired_rearm_short">Fired · re-arms when the price moves back</string>
     <string name="alert_armed_daily">Armed · checks once a day</string>
+    <string name="alert_armed_ladder">Armed · notifies on each level crossing</string>
     <string name="alert_armed_crossing">Armed · notifies on each crossing</string>
     <string name="alert_background_note">Background checks run about every 15 minutes or later; Android may delay them.</string>
     <string name="alerts_empty">No alerts for %1$s yet.</string>
     <string name="alerts_off_hint">Price alerts are turned off in Settings.</string>
     <string name="delete_alert">Delete alert</string>
+    <string name="delete_alert_message">Delete \"%1$s\"? This cannot be undone.</string>
     <string name="channel_alerts">Price alerts</string>
     <string name="channel_alerts_description">When a stock crosses a price or moves a lot in a day</string>
     <string name="alert_title_above">%1$s is above %2$s</string>
@@ -258,6 +275,7 @@
     <string name="alert_title_low">%1$s hit a new 52-week low at %2$s</string>
     <string name="alert_title_earnings">%1$s earnings on %2$s</string>
     <string name="alert_title_dividend">%1$s dividend on %2$s</string>
+    <string name="alert_title_ladder">%1$s crossed %2$s</string>
     <string name="alert_text">Now %1$s (%2$s today) · %3$s</string>
 
     <!-- Heatmap -->
@@ -284,6 +302,7 @@
     <string name="msg_removed">Removed %1$s</string>
     <string name="undo">Undo</string>
     <string name="msg_alert_created">Alert set for %1$s</string>
+    <string name="msg_alert_updated">Alert updated for %1$s</string>
     <string name="msg_copied">Copied</string>
     <string name="msg_refresh_failed">%1$s Showing the last prices.</string>
     <string name="msg_notifications_denied">Notifications are off, so alerts can\'t reach you. You can allow them in Settings.</string>
