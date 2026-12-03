@@ -203,7 +203,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            NewsLoad.Failed
+            // A failed refresh must not blank the screen while yesterday's headlines are cached.
+            repo.cachedNews(symbol).takeIf { it.isNotEmpty() }?.let { NewsLoad.Ready(it) } ?: NewsLoad.Failed
         }
         emit(DetailLoad(symbol, load))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -572,6 +573,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setNote(symbol: String, note: String) {
         repo.setNote(symbol, note)
+    }
+
+    /** Turns automatic dividend reinvestment on or off for a holding. */
+    fun setDrip(symbol: String, enabled: Boolean) {
+        repo.setDrip(symbol, enabled)
     }
 
     fun updateSettings(transform: (Settings) -> Settings) = repo.updateSettings(transform)

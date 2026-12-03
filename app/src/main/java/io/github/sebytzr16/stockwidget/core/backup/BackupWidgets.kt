@@ -108,6 +108,10 @@ internal fun mergeBackupUsers(local: UserData, incoming: UserData): UserData {
         val key = if (id in localWidgetIds) alias-- else id
         importedRaw[key] = raw
     }
+    // DRIP is a per-symbol choice: keep the local one for a holding that already exists, and
+    // only bring the backup's choice in for a holding this device did not have before.
+    val importedHoldingSymbols = incoming.holdings.keys - local.holdings.keys
+    val dripSymbols = local.dripSymbols + incoming.dripSymbols.intersect(importedHoldingSymbols)
     return local.copy(
         items = (local.items + incoming.items).distinctBy { it.symbol },
         watchlists = local.watchlists.map { list ->
@@ -116,6 +120,7 @@ internal fun mergeBackupUsers(local: UserData, incoming: UserData): UserData {
         holdings = incoming.holdings + local.holdings,
         alerts = (local.alerts + incoming.alerts).distinctBy { it.id },
         notes = incoming.notes + local.notes,
+        dripSymbols = dripSymbols,
         widgetConfigsRaw = local.widgetConfigsRaw + importedRaw,
         detachedWidgetIds = local.detachedWidgetIds + importedRaw.keys,
     )

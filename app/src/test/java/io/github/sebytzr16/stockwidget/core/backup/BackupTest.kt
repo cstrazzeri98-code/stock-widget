@@ -1,7 +1,10 @@
 package io.github.sebytzr16.stockwidget.core.backup
 
+import io.github.sebytzr16.stockwidget.core.AutoBackupFrequency
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Holding
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.Watchlist
@@ -182,7 +185,9 @@ class BackupTest {
         assertNotEquals(left.getString("salt"), right.getString("salt"))
         assertNotEquals(left.getString("iv"), right.getString("iv"))
         val correct = "exclusive passphrase".toCharArray()
-        assertEquals(bundle(), Backup.decode(first, correct))
+        // Exports drop the device-local auto-backup keys, so the round trip equals the stripped file.
+        val expected = bundle().copy(snapshot = empty.copy(userJson = Backup.stripDeviceLocal(empty.userJson)))
+        assertEquals(expected, Backup.decode(first, correct))
         assertArrayEquals(CharArray(correct.size), correct)
     }
 
@@ -264,6 +269,40 @@ class BackupTest {
             Triple(true, updated.userJson, updated.ledgerJson),
             Triple(false, updated.userJson, updated.ledgerJson),
         ), events)
+    }
+
+    @Test fun mergeKeepsLocalDripChoiceButImportsItForNewHoldings() {
+        fun holding() = Holding(shares = 1.0, avgCost = 10.0)
+        // Locally AAPL exists with DRIP off; the backup chose DRIP on for AAPL and MSFT.
+        val local = snapshot(UserData(holdings = mapOf("AAPL" to holding())))
+        val incomingUser = UserData(
+            holdings = mapOf("AAPL" to holding(), "MSFT" to holding()),
+            dripSymbols = setOf("AAPL", "MSFT"),
+        )
+        val result = Backup.prepare(bundle().copy(snapshot = snapshot(incomingUser)), local, RestoreMode.MERGE)
+        // AAPL keeps the local (off) choice; MSFT, being new, brings its DRIP setting in.
+        assertEquals(setOf("MSFT"), result.user.dripSymbols)
+    }
+
+    @Test fun mergedDripChoiceIsNotReenabledFromTheBackupOnReload() {
+        fun holding() = Holding(shares = 1.0, avgCost = 10.0)
+        // Locally AAPL is off; the backup chose DRIP on for the same holding, so the merge keeps none.
+        val local = snapshot(UserData(holdings = mapOf("AAPL" to holding())))
+        val incomingUser = UserData(holdings = mapOf("AAPL" to holding()), dripSymbols = setOf("AAPL"))
+        val result = Backup.prepare(bundle().copy(snapshot = snapshot(incomingUser)), local, RestoreMode.MERGE)
+        assertTrue(result.user.dripSymbols.isEmpty())
+        // The persisted snapshot must agree, or a restart would re-enable AAPL's reinvestment.
+        assertTrue(Codec.decodeUser(result.snapshot.userJson).dripSymbols.isEmpty())
+    }
+
+    @Test fun unknownSourceRowIsKeptRawInsteadOfFailingTheRestore() {
+        val row = """{"id":"future","symbol":"AAPL","type":"BUY","tradeTime":1,"quantity":"1","unitPrice":"10",""" +
+            """"currency":"USD","fees":"0","source":"FUTURE","status":"CONFIRMED"}"""
+        val ledger = """{"version":1,"transactions":[$row],"plans":[],"occurrences":[]}"""
+        val source = bundle().copy(snapshot = BackupSnapshot(Codec.encodeUser(UserData()), ledger))
+        val result = Backup.prepare(source, empty, RestoreMode.REPLACE)
+        assertEquals(1, result.preview.counts.unknownLedgerRows)
+        assertEquals(row, result.ledger.rawRows.transactions.single().json)
     }
 
     @Test fun widgetMergeKeepsLocalBindingAndPreservesCollidingImportDetached() {
@@ -369,6 +408,28 @@ class BackupTest {
         assertEquals(0, none.preview.keptLocalWidgets)
     }
 
+    @Test fun restoreKeepsLocalPrivacySettings() {
+        val local = Settings(appLockEnabled = true, hideAppContent = false)
+        val imported = Settings(appLockEnabled = false, hideAppContent = true)
+        val current = snapshot(UserData(settings = local))
+        val source = bundle().copy(snapshot = snapshot(UserData(settings = imported)))
+        for (mode in RestoreMode.entries) {
+            val restored = Backup.prepare(source, current, mode)
+            assertEquals(local, restored.user.settings)
+            assertEquals(local, Codec.decodeUser(restored.snapshot.userJson).settings)
+        }
+    }
+
+    @Test fun restoreUsesImportedPrivacyWhenLocalSettingsWereUnavailable() {
+        val imported = Settings(appLockEnabled = true, hideAppContent = true)
+        val source = bundle().copy(snapshot = snapshot(UserData(settings = imported)))
+        for (mode in RestoreMode.entries) {
+            val restored = Backup.prepare(source, empty, mode, localPrivacyAvailable = false)
+            assertEquals(imported, restored.user.settings)
+            assertEquals(imported, Codec.decodeUser(restored.snapshot.userJson).settings)
+        }
+    }
+
     @Test fun remapNeverDetachesALiveFutureVersionConfig() {
         val future = """{"v":99,"k":"FUTURE"}"""
         val user = UserData(widgetConfigsRaw = mapOf(7 to future))
@@ -379,6 +440,42 @@ class BackupTest {
 
     @Test fun restoreSizeIsCappedAtEightMebibytes() {
         assertEquals(8 * 1024 * 1024, Backup.MAX_BYTES)
+    }
+
+    @Test fun exportStripsTheDeviceLocalBackupFolder() {
+        val user = UserData(settings = Settings(
+            autoBackup = AutoBackupFrequency.DAILY,
+            autoBackupFolder = "content://tree/primary%3ABackups",
+            autoBackupLastAt = 1_700_000_000_000L,
+            autoBackupLastOk = true,
+            autoBackupLastName = "stock-widget-backup-20261203.json",
+        ))
+        val exported = Backup.decode(Backup.encode(bundle().copy(snapshot = BackupSnapshot(Codec.encodeUser(user), empty.ledgerJson))))
+        val settings = JSONObject(exported.snapshot.userJson).getJSONObject("settings")
+        for (key in listOf("autoBackup", "autoBackupFolder", "autoBackupLastAt", "autoBackupLastOk", "autoBackupLastName")) {
+            assertFalse(key in settings.keys().asSequence().toSet())
+        }
+    }
+
+    @Test fun restoreKeepsThisDevicesAutoBackupConfig() {
+        val imported = bundle().copy(snapshot = snapshot(UserData(settings = Settings(
+            autoBackup = AutoBackupFrequency.WEEKLY,
+            autoBackupFolder = "content://other-device/tree",
+            autoBackupLastName = "stock-widget-backup-20260101.json",
+        ))))
+        val local = snapshot(UserData(settings = Settings(
+            autoBackupFolder = "content://this-device/tree",
+            autoBackupLastAt = 42L,
+            autoBackupLastOk = true,
+            autoBackupLastName = "stock-widget-backup-20261203.json",
+        )))
+        val result = Backup.prepare(imported, local, RestoreMode.REPLACE)
+        assertEquals(AutoBackupFrequency.OFF, result.user.settings.autoBackup)
+        assertEquals("content://this-device/tree", result.user.settings.autoBackupFolder)
+        assertEquals(42L, result.user.settings.autoBackupLastAt)
+        assertEquals("stock-widget-backup-20261203.json", result.user.settings.autoBackupLastName)
+        // The written file must agree with the in-memory state, not resurrect the other folder.
+        assertEquals("content://this-device/tree", Codec.decodeUser(result.snapshot.userJson).settings.autoBackupFolder)
     }
 
     @Test fun passphraseLengthCountsCodePointsFromACharArrayWithoutTrimming() {

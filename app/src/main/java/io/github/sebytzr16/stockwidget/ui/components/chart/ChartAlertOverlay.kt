@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.chart.AlertTagLayout
 import io.github.sebytzr16.stockwidget.core.chart.ChartAlertLevel
 import kotlin.math.abs
 
@@ -42,6 +43,11 @@ internal fun chartAlertKindResource(kind: AlertKind): Int = when (kind) {
     AlertKind.EARNINGS -> R.string.alert_kind_earnings
     AlertKind.DIVIDEND -> R.string.alert_kind_dividend
     AlertKind.LADDER -> R.string.alert_kind_ladder
+    // The kinds below are never drawn on the price scale; only ABOVE/BELOW/LADDER reach here.
+    AlertKind.VOLUME_SPIKE -> R.string.alert_kind_volume_spike
+    AlertKind.PORTFOLIO_ABOVE -> R.string.alert_kind_portfolio_above
+    AlertKind.PORTFOLIO_BELOW -> R.string.alert_kind_portfolio_below
+    AlertKind.PORTFOLIO_MOVE -> R.string.alert_kind_portfolio_move
 }
 
 internal class ChartAlertMark(
@@ -60,6 +66,8 @@ internal fun DrawScope.drawChartAlerts(
     left: Float,
     right: Float,
     dash: PathEffect,
+    /** Whether the tags sit over the plot at its left instead of in the right-hand gutter. */
+    inside: Boolean = false,
 ) {
     val corner = CornerRadius(3.dp.toPx())
     for (index in marks.indices) {
@@ -72,8 +80,11 @@ internal fun DrawScope.drawChartAlerts(
         )
         if (tag != null) {
             val box = tag.rect
+            // A tag shifted off its line is tied back to it: from the scale's edge to a gutter
+            // tag, or down its own right edge for an inline tag at the plot's left.
             if (abs(box.center.y - mark.y) > 1f) {
-                drawLine(mark.color, Offset(right, mark.y), Offset(box.left, box.center.y))
+                val (lineX, tagX) = AlertTagLayout.connector(inside, right, box.left, box.right)
+                drawLine(mark.color, Offset(lineX, mark.y), Offset(tagX, box.center.y))
             }
             drawRoundRect(tag.color, box.topLeft, Size(box.width, box.height), corner)
             drawText(tag.text, color = tag.textColor, topLeft = Offset(box.left + 3.dp.toPx(), box.top + 1.dp.toPx()))

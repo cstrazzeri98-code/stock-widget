@@ -44,7 +44,9 @@ import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.Quote
@@ -147,6 +149,11 @@ fun AlertSheet(
     onSave: (PriceAlert) -> Unit,
     onDismiss: () -> Unit,
     onDelete: (() -> Unit)? = null,
+    // The kinds this sheet offers. The detail screen shows per-symbol alerts; the portfolio
+    // screen passes only the whole-portfolio kinds, with a synthetic quote for the total.
+    kinds: List<AlertKind> = AlertKind.entries.filterNot { it.isPortfolio },
+    // Hides the portfolio total in the sheet header when the user has hidden balances.
+    privacyMask: Boolean = false,
 ) {
     val key = initial?.id
     var confirmDelete by rememberSaveable(key) { mutableStateOf(false) }
@@ -156,18 +163,25 @@ fun AlertSheet(
     val decimals = Fmt.priceDecimals(q.price, q.priceHint)
     fun defaultPriceText(factor: Double) = if (priceKnown) Fmt.plain(rounded(q.price * factor, decimals)) else ""
     val initialKind = initial?.kind
-    var kind by rememberSaveable(key) { mutableStateOf(initialKind ?: AlertKind.ABOVE) }
+    // The portfolio kinds reuse the price/move fields: "above 1000" is a value threshold and
+    // "moves ±5%" is the same daily-move rule, just measured on the whole portfolio.
+    fun initialValue(vararg matches: AlertKind): String? =
+        initial?.takeIf { it.kind in matches }?.let { Fmt.plain(it.value) }
+    var kind by rememberSaveable(key) { mutableStateOf(initialKind ?: kinds.first()) }
     var above by rememberSaveable(key) {
-        mutableStateOf(if (initialKind == AlertKind.ABOVE) Fmt.plain(initial!!.value) else defaultPriceText(1.05))
+        mutableStateOf(initialValue(AlertKind.ABOVE, AlertKind.PORTFOLIO_ABOVE) ?: defaultPriceText(1.05))
     }
     var below by rememberSaveable(key) {
-        mutableStateOf(if (initialKind == AlertKind.BELOW) Fmt.plain(initial!!.value) else defaultPriceText(0.95))
+        mutableStateOf(initialValue(AlertKind.BELOW, AlertKind.PORTFOLIO_BELOW) ?: defaultPriceText(0.95))
     }
     var move by rememberSaveable(key) {
-        mutableStateOf(if (initialKind == AlertKind.MOVE) Fmt.plain(initial!!.value) else Fmt.plain(5.0))
+        mutableStateOf(initialValue(AlertKind.MOVE, AlertKind.PORTFOLIO_MOVE) ?: Fmt.plain(5.0))
     }
     var periodMove by rememberSaveable(key) {
         mutableStateOf(if (initialKind == AlertKind.PCT_PERIOD) Fmt.plain(initial!!.value) else Fmt.plain(5.0))
+    }
+    var volumeText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.VOLUME_SPIKE) ?: Fmt.plain(VOLUME_SPIKE_DEFAULT))
     }
     var periodDaysText by rememberSaveable(key) {
         mutableStateOf(if (initialKind == AlertKind.PCT_PERIOD) initial!!.periodDays.toString() else "5")
@@ -209,14 +223,16 @@ fun AlertSheet(
     val kindAvailable = available(kind)
 
     val text = when (kind) {
-        AlertKind.ABOVE -> above
-        AlertKind.BELOW -> below
-        AlertKind.MOVE -> move
+        AlertKind.ABOVE, AlertKind.PORTFOLIO_ABOVE -> above
+        AlertKind.BELOW, AlertKind.PORTFOLIO_BELOW -> below
+        AlertKind.MOVE, AlertKind.PORTFOLIO_MOVE -> move
         AlertKind.PCT_PERIOD -> periodMove
+        AlertKind.VOLUME_SPIKE -> volumeText
         AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBeforeText
         else -> ""
     }
     val value = Fmt.parse(text)
+    val volumeValue = Fmt.parse(volumeText)
     val periodDays = periodDaysText.toIntOrNull()
     val daysBefore = daysBeforeText.toIntOrNull()
     val ladderFrom = Fmt.parse(ladderFromText)
@@ -242,24 +258,37 @@ fun AlertSheet(
     // Without a cached price there is nothing to compare against; only the value itself is checked.
     val error = when {
         !kindAvailable -> null
-        kind == AlertKind.ABOVE -> when {
+        // Portfolio value thresholds have no live price to compare against here, so only the
+        // value itself is validated; the same field checks apply as for a price alert.
+        kind == AlertKind.ABOVE || kind == AlertKind.PORTFOLIO_ABOVE -> when {
             text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
-            priceKnown && value <= q.price && !unchangedThreshold ->
+            !kind.isPortfolio && priceKnown && value <= q.price && !unchangedThreshold ->
                 stringResource(R.string.alert_error_above, q.displaySymbol)
             else -> null
         }
-        kind == AlertKind.BELOW -> when {
+        kind == AlertKind.BELOW || kind == AlertKind.PORTFOLIO_BELOW -> when {
             text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
-            priceKnown && value >= q.price && !unchangedThreshold ->
+            !kind.isPortfolio && priceKnown && value >= q.price && !unchangedThreshold ->
                 stringResource(R.string.alert_error_below, q.displaySymbol)
             else -> null
         }
-        kind == AlertKind.MOVE -> when {
+        kind == AlertKind.MOVE || kind == AlertKind.PORTFOLIO_MOVE -> when {
             text.isBlank() -> null
             value == null || value <= 0.0 -> stringResource(R.string.alert_error_number)
             value > 100.0 -> stringResource(R.string.alert_error_move)
+            else -> null
+        }
+        kind == AlertKind.VOLUME_SPIKE -> when {
+            volumeText.isBlank() -> null
+            volumeValue == null -> stringResource(R.string.alert_error_number)
+            volumeValue < VOLUME_SPIKE_MIN || volumeValue > VOLUME_SPIKE_MAX ->
+                stringResource(
+                    R.string.alert_error_volume_ratio,
+                    Fmt.plain(VOLUME_SPIKE_MIN),
+                    Fmt.plain(VOLUME_SPIKE_MAX),
+                )
             else -> null
         }
         kind == AlertKind.PCT_PERIOD -> when {
@@ -278,9 +307,10 @@ fun AlertSheet(
         else -> null
     }
     val valid = kindAvailable && when (kind) {
-        AlertKind.ABOVE -> value != null && value > 0.0 && (!priceKnown || value > q.price || unchangedThreshold)
-        AlertKind.BELOW -> value != null && value > 0.0 && (!priceKnown || value < q.price || unchangedThreshold)
-        AlertKind.MOVE -> value != null && value > 0.0 && value <= 100.0
+        AlertKind.ABOVE, AlertKind.PORTFOLIO_ABOVE -> value != null && value > 0.0 && (kind.isPortfolio || !priceKnown || value > q.price || unchangedThreshold)
+        AlertKind.BELOW, AlertKind.PORTFOLIO_BELOW -> value != null && value > 0.0 && (kind.isPortfolio || !priceKnown || value < q.price || unchangedThreshold)
+        AlertKind.MOVE, AlertKind.PORTFOLIO_MOVE -> value != null && value > 0.0 && value <= 100.0
+        AlertKind.VOLUME_SPIKE -> volumeValue != null && volumeValue in VOLUME_SPIKE_MIN..VOLUME_SPIKE_MAX
         AlertKind.PCT_PERIOD -> value != null && value > 0.0 && value <= 100.0 && periodDays != null && periodDays in 1..30
         // Availability (a cached date or the alert's own kind) is already in kindAvailable above.
         AlertKind.HIGH_52W, AlertKind.LOW_52W -> true
@@ -291,14 +321,18 @@ fun AlertSheet(
     Sheet(onDismiss) {
         SheetTitle(
             stringResource(if (initial == null) R.string.new_alert else R.string.edit_alert),
-            if (priceKnown) {
-                stringResource(R.string.alert_now, q.displaySymbol, Fmt.price(q.price, q.currency, q.priceHint))
-            } else {
-                stringResource(R.string.alert_now_unavailable, q.displaySymbol)
+            when {
+                kinds.any { it.isPortfolio } && !priceKnown -> stringResource(R.string.alert_portfolio_no_value)
+                kinds.any { it.isPortfolio } -> stringResource(
+                    R.string.alert_portfolio_now,
+                    Privacy.money(q.price, q.currency, enabled = privacyMask),
+                )
+                priceKnown -> stringResource(R.string.alert_now, q.displaySymbol, Fmt.price(q.price, q.currency, q.priceHint))
+                else -> stringResource(R.string.alert_now_unavailable, q.displaySymbol)
             },
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AlertKind.entries.forEach { option ->
+            kinds.forEach { option ->
                 val availableNow = available(option)
                 val label = alertKindLabel(option)
                 val reason = if (availableNow) null else when (option) {
@@ -320,12 +354,15 @@ fun AlertSheet(
             }
         }
         if (!hasEarnings || !hasDividend) {
-            Text(
-                stringResource(R.string.alert_reminders_unavailable),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            // Only the per-symbol sheet offers reminders; the portfolio sheet does not.
+            if (kinds.any { it == AlertKind.EARNINGS || it == AlertKind.DIVIDEND }) {
+                Text(
+                    stringResource(R.string.alert_reminders_unavailable),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
         when {
             !kindAvailable -> Text(
@@ -398,25 +435,52 @@ fun AlertSheet(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
+            kind == AlertKind.VOLUME_SPIKE -> OutlinedTextField(
+                value = volumeText,
+                onValueChange = { volumeText = it },
+                label = { Text(stringResource(R.string.field_volume_ratio)) },
+                suffix = { Text("×") },
+                isError = error != null,
+                supportingText = { Text(error ?: stringResource(R.string.alert_hint_volume_spike)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
             else -> {
+                // Both the price crossings and the portfolio value thresholds are amounts in the
+                // quote/home currency; the portfolio ones just measure the whole balance.
+                val priceLike = kind == AlertKind.ABOVE || kind == AlertKind.BELOW ||
+                    kind == AlertKind.PORTFOLIO_ABOVE || kind == AlertKind.PORTFOLIO_BELOW
+                val portfolio = kind.isPortfolio
                 OutlinedTextField(
                     value = text,
                     onValueChange = {
                         when (kind) {
-                            AlertKind.ABOVE -> above = it
-                            AlertKind.BELOW -> below = it
-                            AlertKind.MOVE -> move = it
+                            AlertKind.ABOVE, AlertKind.PORTFOLIO_ABOVE -> above = it
+                            AlertKind.BELOW, AlertKind.PORTFOLIO_BELOW -> below = it
+                            AlertKind.MOVE, AlertKind.PORTFOLIO_MOVE -> move = it
                             AlertKind.PCT_PERIOD -> periodMove = it
                             else -> Unit
                         }
                     },
-                    label = { Text(stringResource(if (kind == AlertKind.ABOVE || kind == AlertKind.BELOW) R.string.field_price else R.string.field_move)) },
-                    suffix = { Text(if (kind == AlertKind.ABOVE || kind == AlertKind.BELOW) currencyLabel(q.currency) else "%") },
+                    label = {
+                        Text(
+                            when {
+                                portfolio && priceLike -> stringResource(R.string.field_portfolio_value)
+                                priceLike -> stringResource(R.string.field_price)
+                                else -> stringResource(R.string.field_move)
+                            },
+                        )
+                    },
+                    suffix = { Text(if (priceLike) currencyLabel(q.currency) else "%") },
                     isError = error != null,
                     supportingText = {
                         Text(
                             error ?: when (kind) {
                                 AlertKind.MOVE -> stringResource(R.string.alert_hint_move, q.displaySymbol)
+                                AlertKind.PORTFOLIO_MOVE -> stringResource(R.string.alert_hint_portfolio_move)
+                                AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW ->
+                                    stringResource(R.string.alert_hint_portfolio_value)
                                 AlertKind.PCT_PERIOD -> stringResource(R.string.alert_hint_period, q.displaySymbol)
                                 else -> stringResource(
                                     if (priceKnown) R.string.alert_hint_price else R.string.alert_hint_price_no_quote,
@@ -462,12 +526,25 @@ fun AlertSheet(
                         else -> 0
                     }
                     val ladder = kind == AlertKind.LADDER
+                    // A volume-spike alert stores its ratio in `value`; the other kinds use the
+                    // single text field. The portfolio kinds keep a portfolio placeholder symbol.
+                    val savedValue = when {
+                        ladder -> 0.0
+                        kind == AlertKind.VOLUME_SPIKE -> volumeValue ?: VOLUME_SPIKE_DEFAULT
+                        else -> value ?: 0.0
+                    }
                     // A negative id marks a brand-new alert; the repository assigns a real id.
                     val saved = (
-                        initial ?: PriceAlert(id = NEW_ALERT_ID, symbol = q.symbol, kind = kind, value = 0.0)
+                        initial ?: PriceAlert(
+                            id = NEW_ALERT_ID,
+                            symbol = if (kind.isPortfolio) PORTFOLIO_SYMBOL else q.symbol,
+                            kind = kind,
+                            value = 0.0,
+                        )
                         ).copy(
                         kind = kind,
-                        value = if (ladder) 0.0 else value ?: 0.0,
+                        symbol = if (kind.isPortfolio) PORTFOLIO_SYMBOL else q.symbol,
+                        value = savedValue,
                         periodDays = days,
                         fireOnce = fireOnce,
                         ladderFrom = if (ladder) ladderFrom else null,
@@ -498,8 +575,13 @@ fun AlertSheet(
     }
 }
 
+/** The default volume-spike ratio and the editable range, shared by the sheet and engine tests. */
+internal const val VOLUME_SPIKE_DEFAULT = 2.0
+internal const val VOLUME_SPIKE_MIN = 1.5
+internal const val VOLUME_SPIKE_MAX = 10.0
+
 @Composable
-private fun alertKindLabel(kind: AlertKind): String = stringResource(
+internal fun alertKindLabel(kind: AlertKind): String = stringResource(
     when (kind) {
         AlertKind.ABOVE -> R.string.alert_kind_above
         AlertKind.BELOW -> R.string.alert_kind_below
@@ -510,6 +592,10 @@ private fun alertKindLabel(kind: AlertKind): String = stringResource(
         AlertKind.EARNINGS -> R.string.alert_kind_earnings
         AlertKind.DIVIDEND -> R.string.alert_kind_dividend
         AlertKind.LADDER -> R.string.alert_kind_ladder
+        AlertKind.VOLUME_SPIKE -> R.string.alert_kind_volume_spike
+        AlertKind.PORTFOLIO_ABOVE -> R.string.alert_kind_portfolio_above
+        AlertKind.PORTFOLIO_BELOW -> R.string.alert_kind_portfolio_below
+        AlertKind.PORTFOLIO_MOVE -> R.string.alert_kind_portfolio_move
     }
 )
 

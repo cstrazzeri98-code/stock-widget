@@ -7,6 +7,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -57,18 +58,23 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
@@ -118,6 +124,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onPortfolio: () -> Unit,
     onHeatmap: () -> Unit,
+    onConverter: () -> Unit,
 ) {
     val ui by vm.home.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -178,7 +185,7 @@ fun HomeScreen(
                         if (vm.user.collectAsStateWithLifecycle().value.watchlists.isEmpty()) {
                             ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
                         } else {
-                            WatchlistSelector(vm, ui.rows.size) {
+                            WatchlistSelector(vm, ui.rows.size, onConverter = onConverter) {
                                 ListActions(ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
                             }
                         }
@@ -271,25 +278,31 @@ private fun SearchButton(onClick: () -> Unit) {
 
 /**
  * The fixed index cards above the list: exactly the user's chosen indices, in their order, always
- * the same on any day. They scroll sideways by hand but never move on their own.
+ * the same on any day. Each card takes about 45% of the screen, so the row holds more than fits
+ * and can be swiped sideways by hand; it never moves on its own.
  */
 @Composable
 private fun IndicesStrip(chips: List<IndexChip>, onOpen: (String) -> Unit) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        // The vertical padding is inside the fixed height, so add it back or the cards are
-        // measured at 40dp and the sparkline clips. The old padding sat outside the 48dp height.
-        modifier = Modifier.fillMaxWidth().height(TickerHeight + 8.dp),
-    ) {
-        items(chips, key = { it.symbol }) { chip ->
-            IndexCard(chip, onClick = { onOpen(chip.symbol) })
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // A definite width per card, about 45% of the screen: more than two cards fit, so the row
+        // always overflows and a sideways swipe reaches every remaining index.
+        val cardWidth = maxWidth * 0.45f
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // The vertical padding is inside the fixed height, so add it back or the cards are
+            // measured at 40dp and the sparkline clips. The old padding sat outside the 48dp height.
+            modifier = Modifier.fillMaxWidth().height(TickerHeight + 8.dp),
+        ) {
+            items(chips, key = { it.symbol }) { chip ->
+                IndexCard(chip, onClick = { onOpen(chip.symbol) }, modifier = Modifier.width(cardWidth))
+            }
         }
     }
 }
 
 @Composable
-private fun IndexCard(c: IndexChip, onClick: () -> Unit) {
+private fun IndexCard(c: IndexChip, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
     // Tinted like the stock cards: green when the index is up today, red when down, neutral
     // while the quote is still missing.
@@ -301,14 +314,14 @@ private fun IndexCard(c: IndexChip, onClick: () -> Unit) {
             c.up -> palette.upTint
             else -> palette.downTint
         },
-        modifier = Modifier.fillMaxHeight(),
+        modifier = modifier.fillMaxHeight(),
     ) {
-        Column(Modifier.widthIn(min = 140.dp).fillMaxHeight().padding(horizontal = 10.dp, vertical = 5.dp)) {
-            Text(if (c.holidayHint) c.name + " · " + stringResource(R.string.holiday_calendar_missing) else c.name, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 180.dp), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        Column(Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 10.dp, vertical = 5.dp)) {
+            Text(c.name, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(c.value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Spacer(Modifier.width(6.dp))
+                Text(c.value, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.width(4.dp))
                 Text(
                     c.change,
                     style = MaterialTheme.typography.labelSmall,
@@ -316,12 +329,13 @@ private fun IndexCard(c: IndexChip, onClick: () -> Unit) {
                     color = if (c.hasPrice) trendColor(c.up) else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                 )
-                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.width(6.dp))
                 // No intraday series yet: leave the slot empty instead of drawing a flat line.
+                // The line fills the rest of the card, so its last point sits at the right edge.
                 if (c.spark.size >= 2) {
-                    Sparkline(c.spark, c.up, Modifier.padding(start = 8.dp).size(44.dp, 18.dp))
+                    Sparkline(c.spark, c.up, Modifier.weight(1f).height(18.dp))
                 } else {
-                    Spacer(Modifier.padding(start = 8.dp).size(44.dp, 18.dp))
+                    Spacer(Modifier.weight(1f).height(18.dp))
                 }
             }
         }
@@ -361,9 +375,10 @@ private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy:
             Row(
                 Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                PortfolioFigure(stringResource(R.string.today), p.day, p.dayUp, Modifier.weight(1f))
-                PortfolioFigure(stringResource(R.string.total_return), p.gain, p.gainUp, Modifier.weight(1f))
+                PortfolioFigure(stringResource(R.string.today), p.day, p.dayPercent, p.dayUp, Modifier.weight(1f))
+                PortfolioFigure(stringResource(R.string.total_return), p.gain, p.gainPercent, p.gainUp, Modifier.weight(1f))
                 Column {
                     Text(stringResource(R.string.portfolio_holdings), style = MaterialTheme.typography.labelSmall, color = text3, maxLines = 1)
                     Text(
@@ -381,13 +396,43 @@ private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy:
     }
 }
 
-/** One labelled figure under the portfolio total: a small caption over the value. */
+/** One labelled figure under the portfolio total: a small caption over the amount and its percent. */
 @Composable
-private fun PortfolioFigure(label: String, value: String, up: Boolean, modifier: Modifier = Modifier) {
+private fun PortfolioFigure(label: String, amount: String, percent: String, up: Boolean, modifier: Modifier = Modifier) {
+    val color = trendColor(up)
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     Column(modifier) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1)
-        Text(value, style = MaterialTheme.typography.bodyMedium, color = trendColor(up), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        BoxWithConstraints {
+            // A seven-digit amount does not fit its column at bodyMedium: shrink it instead of
+            // cutting it off. The percentage keeps a line of its own so it is never truncated.
+            val available = with(density) { maxWidth.roundToPx() }
+            val base = MaterialTheme.typography.bodyMedium
+            val fitted = fitTextStyle(measurer, amount, base, available)
+            Text(amount, style = fitted, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(percent, style = MaterialTheme.typography.labelSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/**
+ * [style] at the largest font size, from [style] down to 10sp, whose one-line [text] fits
+ * [maxWidth] pixels. A text that still does not fit comes back at 10sp and ellipsizes.
+ */
+private fun fitTextStyle(
+    measurer: TextMeasurer,
+    text: String,
+    style: TextStyle,
+    maxWidth: Int,
+): TextStyle {
+    if (maxWidth <= 0) return style
+    for (size in 14 downTo 10) {
+        val candidate = style.copy(fontSize = size.sp)
+        val width = measurer.measure(text, candidate, maxLines = 1).size.width
+        if (width <= maxWidth) return candidate
+    }
+    return style.copy(fontSize = 10.sp)
 }
 
 @Composable
@@ -443,46 +488,58 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
         border = if (selected) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         modifier = modifier.fillMaxWidth(),
     ) {
-        Row(
-            Modifier.heightIn(min = 76.dp).padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Column(Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (row.pinned) {
-                        AppIcon(R.drawable.ic_pin_filled, stringResource(R.string.pinned), Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
-                        Spacer(Modifier.width(4.dp))
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // The price column reserves its width first, the sparkline takes what is left up to
+            // 28%, and the text column keeps a usable share so a wide quote cannot starve it.
+            val sparkWidth = maxWidth * 0.28f
+            // On a narrow window (split screen) the cap can fall under the price column's minimum;
+            // the minimum then wins, because an empty constraint range would pin the column anyway.
+            val priceCap = (maxWidth * 0.34f).coerceAtLeast(96.dp)
+            Row(
+                Modifier.heightIn(min = 76.dp).padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (row.pinned) {
+                            AppIcon(R.drawable.ic_pin_filled, stringResource(R.string.pinned), Modifier.size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        Text(row.display, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(row.display, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // The company name and the holding summary wrap rather than truncate, so a
+                    // long name stays readable in the room the price column leaves.
+                    Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    row.holding?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                    }
+                    row.positionWarning?.let {
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
-                Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(row.source, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                row.holding?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                }
-                row.positionWarning?.let {
-                    Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Sparkline(row.spark, row.up, Modifier.size(112.dp, 44.dp))
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 96.dp)) {
-                Text(row.price, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                if (row.hasPrice) {
-                    Text(row.change, style = MaterialTheme.typography.labelMedium, color = trendColor(row.up), maxLines = 1)
-                }
-                if (row.extLabel != null && row.extChange != null) {
-                    val extColor = trendColor(row.extUp)
-                    Text(
-                        buildAnnotatedString {
-                            append(row.extLabel + " ")
-                            withStyle(SpanStyle(color = extColor, fontWeight = FontWeight.Medium)) { append(row.extChange) }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                // At most 28% for the sparkline leaves the text column room for the name, the
+                // exchange and the holding line.
+                Sparkline(row.spark, row.up, Modifier.width(sparkWidth).height(44.dp))
+                // The price column is capped too, so a wide quote cannot squeeze the text column.
+                Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 96.dp, max = priceCap)) {
+                    Text(row.price, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                    if (row.hasPrice) {
+                        Text(row.change, style = MaterialTheme.typography.labelMedium, color = trendColor(row.up), maxLines = 1)
+                    }
+                    if (row.extLabel != null && row.extChange != null) {
+                        val extColor = trendColor(row.extUp)
+                        Text(
+                            buildAnnotatedString {
+                                append(row.extLabel + " ")
+                                withStyle(SpanStyle(color = extColor, fontWeight = FontWeight.Medium)) { append(row.extChange) }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
         }

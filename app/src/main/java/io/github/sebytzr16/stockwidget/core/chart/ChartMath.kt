@@ -77,8 +77,18 @@ object ChartMath {
      * The window a one-day chart plots, and where each of [bars] sits in it. The bars may be the
      * last session's rather than today's, so the whole day, extended hours included, is shifted
      * onto the day they belong to. Null when the session hours are unknown.
+     *
+     * [endAtLastBar] ends the window on the last bar instead of the scheduled close, so the inline
+     * chart fills its width while the market is still open; the full-screen chart keeps the whole
+     * session so its price axis stays put.
      */
-    fun dayWindow(bars: List<ChartBar>, regular: Session?, pre: Session?, post: Session?): DayWindow? {
+    fun dayWindow(
+        bars: List<ChartBar>,
+        regular: Session?,
+        pre: Session?,
+        post: Session?,
+        endAtLastBar: Boolean = false,
+    ): DayWindow? {
         val hours = regular ?: return null
         val last = bars.lastOrNull()?.time ?: return null
         // Where the bars end decides the day: today's, or an earlier one when its window has
@@ -89,10 +99,11 @@ object ChartMath {
         val regularStart = hours.start + shift
         val points = bars.map { PricePoint(it.time, it.close) }
         if (bars.none { it.extended }) {
-            return DayWindow(positions(points, regularStart, hours.end + shift), regularStart, regularStart, hours.end + shift)
+            val end = if (endAtLastBar) maxOf(last, regularStart + 1) else hours.end + shift
+            return DayWindow(positions(points, regularStart, end), regularStart, regularStart, end)
         }
         val start = firstOpen + shift
-        val end = (post?.end ?: hours.end) + shift
+        val end = if (endAtLastBar) maxOf(last, start + 1) else (post?.end ?: hours.end) + shift
         return DayWindow(positions(points, start, end), regularStart, start, end)
     }
 

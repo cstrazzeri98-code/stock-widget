@@ -200,7 +200,10 @@ fun StockChart(
     // A comparison needs the stock itself plus at least one other symbol.
     val comparing = compare.size >= 2
     val chartAlerts = remember(symbol, alerts) { ChartAlerts(symbol, alerts) }
-    val alertAxis = !comparing && (!chartAlerts.isEmpty || alertActions != null)
+    // The full-screen chart keeps a price-axis gutter for its alert tags; the inline chart draws
+    // them inside the plot, so only the full-screen options button needs room beside it.
+    val axisGutter = navigation != null
+    val alertAxis = axisGutter && !comparing && (!chartAlerts.isEmpty || alertActions != null)
     var selected by remember(bars) { mutableStateOf<Int?>(null) }
     val scrubbed by rememberUpdatedState(onScrub)
     val description = stringResource(R.string.chart_description, displaySymbol(symbol), range.label)
@@ -241,8 +244,10 @@ fun StockChart(
             val overlays = remember(series.points, compare, shown) {
                 if (comparing) ChartMath.alignCompare(series.points, compare, shown) else compare
             }
-            val day = remember(shown, showSession, quote?.pre, quote?.regular, quote?.post) {
-                if (showSession) ChartMath.dayWindow(shown, quote?.regular, quote?.pre, quote?.post) else null
+            val day = remember(shown, showSession, quote?.pre, quote?.regular, quote?.post, navigation) {
+                // The inline chart ends its window on the last bar so an open session fills the
+                // width; the full-screen chart keeps the scheduled session for its axis.
+                if (showSession) ChartMath.dayWindow(shown, quote?.regular, quote?.pre, quote?.post, endAtLastBar = navigation == null) else null
             }
             // Bar centers relative to the first visible index, so panning inside one bar only slides
             // the canvas instead of rebuilding the geometry. A one-day chart keeps its session
@@ -543,7 +548,9 @@ private fun ChartCanvas(
         val padX = with(density) { 16.dp.toPx() }
         val padY = with(density) { plotPaddingTop.toPx() }
         val padRight = with(density) {
-            if (axes || (compare.size < 2 && (style.lastPriceLabel || !alerts.isEmpty))) priceAxisWidth.toPx() else padX
+            // Only the full-screen chart reserves a right price-axis gutter for its alert tags;
+            // the inline chart draws them inside the plot, so its series reaches the right edge.
+            if (axes) priceAxisWidth.toPx() else padX
         }
         val padBottom = with(density) { if (axes) 24.dp.toPx() else padY }
         val volumeLabel = remember(measurer, labelStyle, volumeText) {
@@ -583,6 +590,9 @@ private fun ChartCanvas(
         }
         var preview by remember { mutableStateOf<ChartAlertLevel?>(null) }
         var pendingPrice by remember { mutableStateOf<Double?>(null) }
+        // A pending alert is offered only while its level is still to be crossed, so the prompt
+        // and its dashed preview come from the same validated value and hide together.
+        val pending = pendingPrice?.takeIf { chartAlertKind(it, currentPrice) != null }
         val visibleAlerts = remember(drawing.priceRange, drawing.comparing, drawing.count > 0, alerts) {
             if (drawing.comparing || drawing.count == 0) emptyList() else alerts.visible(drawing.priceRange)
         }
@@ -593,22 +603,34 @@ private fun ChartCanvas(
         // the marks would keep their old y while the price scale under them moved.
         val marks = remember(
             drawing, visibleAlerts, preview, widthPx, style.body, cursorColor, density, measurer,
-            labelStyle, priceHint, tagCache,
+            labelStyle, priceHint, tagCache, axes,
         ) {
             with(density) {
                 buildAlertMarks(
                     drawing, visibleAlerts, preview, widthPx, measurer, labelStyle, priceHint, tagCache,
                     Color(style.body.up), Color(style.body.down), cursorColor, 1.dp.toPx(), 3.dp.toPx(),
+                    inside = !axes,
                 )
             }
         }
-        val axisLabels = remember(drawing, axes, lastPrice, style.lastPriceLabel, measurer, labelStyle, range, currency, priceHint, marks) {
+        // The options button owns the plot's top-right corner; an inline last-price tag that
+        // reaches into it is nudged left by the button's inset, as segment labels already are.
+        val controlsInset = with(density) { labelInsetEnd.toPx() }
+        val axisLabels = remember(
+            drawing, axes, lastPrice, style.lastPriceLabel, measurer, labelStyle, range, currency, priceHint, marks, controlsInset,
+        ) {
             buildAxisLabels(
                 drawing, axes, lastPrice.takeIf { style.lastPriceLabel }, range, currency, priceHint, context, measurer, labelStyle,
+                controlsInset,
             ).filter { label ->
+                // A tag is only suppressed by another tag it actually overlaps in both axes: an
+                // inline alert sits over the plot's left while the last-price tag sits at its
+                // right edge, but in the full-screen gutter both share the same x.
                 label.center != null || marks.none { mark ->
                     val rect = mark.tag?.rect
-                    rect != null && label.y < rect.bottom && label.y + label.text.size.height > rect.top
+                    rect != null &&
+                        label.x < rect.right && label.x + label.text.size.width > rect.left &&
+                        label.y < rect.bottom && label.y + label.text.size.height > rect.top
                 }
             }
         }
@@ -686,7 +708,21 @@ private fun ChartCanvas(
                 axisLabels = axisLabels,
                 tagText = tagText,
             )
-            drawChartAlerts(marks, drawing.plotLeft, drawing.plotRight, dash)
+            // The inline chart hangs its tags at the plot's left, so their leaders never run
+            // across the whole width.
+            drawChartAlerts(marks, drawing.plotLeft, drawing.plotRight, dash, inside = !axes)
+            // A pending alert shows its level while the prompt waits for confirmation. It stays
+            // in the price band, so a vertical pan cannot draw it over the volume bar.
+            val pendingY = pending?.let { drawing.y(it) }?.takeIf { it in drawing.plotTop..drawing.priceBottom }
+            if (pendingY != null) {
+                drawLine(
+                    cursorColor.copy(alpha = 0.7f),
+                    Offset(drawing.plotLeft, pendingY),
+                    Offset(drawing.plotRight, pendingY),
+                    strokeWidth = 1.dp.toPx(),
+                    pathEffect = dash,
+                )
+            }
         }
         if (alertActions != null && !drawing.comparing && drawing.count > 0) {
             val currentMarks by rememberUpdatedState(marks)
@@ -739,12 +775,16 @@ private fun ChartCanvas(
                         )
                     },
             )
-            val price = pendingPrice
+            val price = pending
             val kind = price?.let { chartAlertKind(it, currentPrice) }
             if (price != null && kind != null) {
                 val tag = Fmt.price(price, currency, priceHint)
+                // The prompt sits above the time axis instead of over the options button at the
+                // plot's top right, so the two never overlap.
                 Row(
-                    Modifier.align(Alignment.TopCenter).background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
+                    Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = 30.dp)
+                        .background(MaterialTheme.colorScheme.surface, MaterialTheme.shapes.small)
                         .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -1110,9 +1150,12 @@ private fun buildAlertMarks(
     muted: Color,
     gap: Float,
     padding: Float,
+    /** Whether tags sit over the plot; the full-screen chart puts them in its right gutter. */
+    inside: Boolean = false,
 ): List<ChartAlertMark> {
-    val left = drawing.plotRight + gap * 2
-    val maxTextWidth = (width - left - padding * 2).toInt()
+    val left = if (inside) drawing.plotLeft + gap * 2 else drawing.plotRight + gap * 2
+    val available = if (inside) drawing.plotRight - drawing.plotLeft - gap * 4 else width - left
+    val maxTextWidth = (available - padding * 2).toInt()
     if (maxTextWidth < 1) return emptyList()
     // Every tag is one line of the same style, so one probe gives the height every tag needs.
     // Whether a tag fits is then decided before any of its text is measured.
@@ -1176,6 +1219,8 @@ private fun buildAxisLabels(
     context: Context,
     measurer: TextMeasurer,
     style: TextStyle,
+    /** Room kept clear at the plot's right edge for the options button, for an inline last-price tag. */
+    endInset: Float = 0f,
 ): List<AxisLabel> = buildList {
     if (drawing.count == 0) return@buildList
     fun measure(text: String) = measurer.measure(AnnotatedString(text), style)
@@ -1210,7 +1255,13 @@ private fun buildAxisLabels(
     }
     if (lastY != null) {
         val label = measure(Fmt.price(lastPrice, currency, priceHint))
-        add(AxisLabel(label, priceX, lastY - label.size.height / 2f, tag = true))
+        // The full-screen chart puts the tag in its axis gutter; the inline chart lays it over the
+        // end of the series so no empty space is reserved on the right. A tag that would reach
+        // into the options button at the plot's top-right is nudged left to clear it.
+        val top = lastY - label.size.height / 2f
+        val clear = if (!axes && endInset > 0f && top < endInset) endInset else 0f
+        val x = if (axes) priceX else (drawing.plotRight - label.size.width - 3f - clear).coerceAtLeast(drawing.plotLeft)
+        add(AxisLabel(label, x, top, tag = true))
     }
 }
 

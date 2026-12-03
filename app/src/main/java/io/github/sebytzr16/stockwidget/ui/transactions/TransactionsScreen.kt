@@ -1033,6 +1033,7 @@ private fun sourceLabel(source: TransactionSource): String = stringResource(
         TransactionSource.ESTIMATED -> R.string.transaction_source_estimated
         TransactionSource.IMPORTED -> R.string.transaction_source_imported
         TransactionSource.MIGRATED -> R.string.transaction_source_migrated
+        TransactionSource.DRIP -> R.string.transaction_source_drip
     },
 )
 

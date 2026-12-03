@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -122,6 +123,27 @@ class FmtTest {
         for (bad in listOf("", " ", ".", "-3", "abc", "1.2.3,4,5", "1e5", "12a")) {
             assertEquals(bad, null, Fmt.parse(bad, us))
         }
+    }
+
+    @Test
+    fun parsesLocalesWhoseDecimalSeparatorIsNeitherDotNorComma() {
+        // Arabic uses U+066B (٫) as the decimal separator; input typed with it must still parse.
+        val arabic = Locale.forLanguageTag("ar-EG")
+        val separator = java.text.DecimalFormatSymbols.getInstance(arabic).decimalSeparator
+        assertTrue("ar-EG should use a non-ASCII decimal separator", separator != '.' && separator != ',')
+        assertEquals(1.5, Fmt.parse("1${separator}5", arabic)!!, 1e-9)
+    }
+
+    @Test
+    fun rejectsMalformedGroupingInsteadOfConcatenatingIt() {
+        // "1..2" used to be flattened to 12 and "1.2.3" to 123, silently turning bad input into a
+        // plausible number. A lone separator is a decimal point, not a thousands group.
+        for (bad in listOf("1..2", "1.2.3", "1,,2", "1,2,3", ".5.5", "1.", "1,2.3,4", "12,34.5")) {
+            assertEquals(bad, null, Fmt.parse(bad, us))
+        }
+        // Still accepts real grouping and either decimal separator.
+        assertEquals(1234.5, Fmt.parse("1,234.5", us)!!, 1e-9)
+        assertEquals(1234.5, Fmt.parse("1.234,5", Locale.GERMANY)!!, 1e-9)
     }
 
     @Test
