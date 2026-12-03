@@ -216,6 +216,8 @@ object Codec {
         put("v", 4)
         put("quotes", JSONObject().apply { m.quotes.forEach { (s, q) -> put(s, encodeQuote(q)) } })
         put("fx", JSONObject().apply { m.fx.forEach { (k, r) -> if (r.isFinite()) put(k, r) } })
+        // Per-pair fetch times; a file without this key predates them and decodes with none.
+        put("fxAt", JSONObject().apply { m.fxAt.forEach { (k, t) -> if (t > 0L) put(k, t) } })
         put("ok", m.lastSuccess)
         put("try", m.lastAttempt)
         putOpt("err", m.lastError)
@@ -244,6 +246,7 @@ object Codec {
             }
         }.toMap()
         val fx = o.optJSONObject("fx").entries { k, v -> (v as? Number)?.toDouble()?.let { k to it } }.toMap()
+        val fxAt = o.optJSONObject("fxAt").entries { k, v -> (v as? Number)?.toLong()?.takeIf { it > 0L }?.let { k to it } }.toMap()
         val movers = o.optJSONObject("movers").entries { _, v ->
             val snap = v as? JSONObject ?: return@entries null
             try {
@@ -277,6 +280,7 @@ object Codec {
         return MarketData(
             quotes = quotes,
             fx = fx,
+            fxAt = fxAt,
             lastSuccess = o.optLong("ok", 0L),
             lastAttempt = o.optLong("try", 0L),
             lastError = if (o.isNull("err")) null else o.optString("err"),
@@ -385,6 +389,11 @@ object Codec {
         .put("privacyMask", s.privacyMask)
         .put("chartStyle", encodeChartStyle(s.chartStyle))
         .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
+        .put("autoBackup", s.autoBackup.name)
+        .put("autoBackupFolder", s.autoBackupFolder)
+        .put("autoBackupLastAt", s.autoBackupLastAt)
+        .put("autoBackupLastOk", s.autoBackupLastOk)
+        .put("autoBackupLastName", s.autoBackupLastName)
 
     private fun decodeSettings(o: JSONObject?): Settings {
         if (o == null) return Settings()
@@ -428,6 +437,11 @@ object Codec {
                     }
                 }
             } ?: d.csvMapping,
+            autoBackup = enumOr(o.optString("autoBackup"), d.autoBackup),
+            autoBackupFolder = o.optString("autoBackupFolder", d.autoBackupFolder),
+            autoBackupLastAt = o.optLong("autoBackupLastAt", d.autoBackupLastAt),
+            autoBackupLastOk = o.optBoolean("autoBackupLastOk", d.autoBackupLastOk),
+            autoBackupLastName = o.optString("autoBackupLastName", d.autoBackupLastName),
         )
     }
 

@@ -177,6 +177,9 @@ data class AlertHit(
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
+/** How often an automatic backup is written to the folder the user picked. */
+enum class AutoBackupFrequency { OFF, DAILY, WEEKLY }
+
 /** A widget's own look: follow the app (SYSTEM) or force light, dark or pure black. */
 enum class WidgetTheme { SYSTEM, LIGHT, DARK, BLACK }
 
@@ -212,6 +215,16 @@ data class Settings(
     /** Last CSV column mapping: CsvField name to header name. */
     val csvMapping: Map<String, String> = emptyMap(),
     val chartStyle: ChartStyle = ChartStyle(),
+    /** Automatic backups: off by default, so no new storage is written without consent. */
+    val autoBackup: AutoBackupFrequency = AutoBackupFrequency.OFF,
+    /** Content URI of the folder auto-backups are written to; empty until the user picks one. */
+    val autoBackupFolder: String = "",
+    /** Epoch millis of the last auto-backup attempt; 0 when it never ran. */
+    val autoBackupLastAt: Long = 0L,
+    /** Whether the last auto-backup attempt succeeded. */
+    val autoBackupLastOk: Boolean = false,
+    /** File name of the last successful auto-backup; empty when there is none. */
+    val autoBackupLastName: String = "",
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
@@ -266,6 +279,8 @@ data class MarketData(
     val quotes: Map<String, Quote> = emptyMap(),
     /** Exchange rates keyed like "USDEUR": how many EUR one USD buys. */
     val fx: Map<String, Double> = emptyMap(),
+    /** When each [fx] pair was cached (epoch millis); a key missing here has no known time. */
+    val fxAt: Map<String, Long> = emptyMap(),
     val lastSuccess: Long = 0L,
     val lastAttempt: Long = 0L,
     val lastError: String? = null,

@@ -165,6 +165,14 @@ fun SettingsScreen(
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
                     }
+                    RowDivider()
+                    ValueRow(
+                        stringResource(R.string.converter_title),
+                        stringResource(R.string.converter_settings_hint),
+                        null,
+                        icon = R.drawable.ic_refresh,
+                        onClick = { onOpen(Routes.CONVERTER) },
+                    )
                 }
 
                 Group(stringResource(R.string.group_movers)) {

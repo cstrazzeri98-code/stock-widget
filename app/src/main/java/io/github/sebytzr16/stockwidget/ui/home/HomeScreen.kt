@@ -118,6 +118,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onPortfolio: () -> Unit,
     onHeatmap: () -> Unit,
+    onConverter: () -> Unit,
 ) {
     val ui by vm.home.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -178,7 +179,7 @@ fun HomeScreen(
                         if (vm.user.collectAsStateWithLifecycle().value.watchlists.isEmpty()) {
                             ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
                         } else {
-                            WatchlistSelector(vm, ui.rows.size) {
+                            WatchlistSelector(vm, ui.rows.size, onConverter = onConverter) {
                                 ListActions(ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
                             }
                         }

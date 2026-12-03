@@ -106,6 +106,7 @@ import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.detail.cards.FundamentalsSection
 import io.github.sebytzr16.stockwidget.ui.detail.cards.KeyStatisticsCard
 import io.github.sebytzr16.stockwidget.ui.news.NewsSectionContent
+import io.github.sebytzr16.stockwidget.ui.news.WhyMovingCard
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.transactions.TransactionEditor
 import java.util.Calendar
@@ -222,6 +223,14 @@ fun DetailScreen(
             RangePicker(range, vm::setRange)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // One key-statistics card, then the type-specific fundamentals cards.
+                (news as? NewsLoad.Ready)?.let { ready ->
+                    WhyMovingCard(
+                        quote = d.quote,
+                        news = ready.items,
+                        now = System.currentTimeMillis(),
+                        onOpen = { openLink(context, it) },
+                    )
+                }
                 KeyStatisticsCard(d, fundamentals)
                 FundamentalsSection(d, fundamentals)
                 if (d.canHold && d.quote != null) PositionCard(

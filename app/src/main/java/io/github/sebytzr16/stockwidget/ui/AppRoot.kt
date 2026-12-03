@@ -61,6 +61,7 @@ import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.BacktestScreen
 import io.github.sebytzr16.stockwidget.ui.tools.CalendarScreen
 import io.github.sebytzr16.stockwidget.ui.tools.CompareScreen
+import io.github.sebytzr16.stockwidget.ui.tools.ConverterScreen
 import io.github.sebytzr16.stockwidget.ui.tools.DiversificationScreen
 import io.github.sebytzr16.stockwidget.ui.tools.GlossaryScreen
 import io.github.sebytzr16.stockwidget.ui.tools.HeatmapScreen
@@ -91,6 +92,7 @@ object Routes {
     const val DIVERSIFICATION = "tools/diversification"
     const val COMPARE = "tools/compare"
     const val GLOSSARY = "glossary"
+    const val CONVERTER = "tools/converter"
 
     fun detail(symbol: String) = DETAIL + symbol
     fun symbolOf(route: String): String? = if (route.startsWith(DETAIL)) route.removePrefix(DETAIL) else null
@@ -198,6 +200,7 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                     onSettings = { push(Routes.SETTINGS) },
                     onPortfolio = { push(Routes.PORTFOLIO) },
                     onHeatmap = { push(Routes.HEATMAP) },
+                    onConverter = { push(Routes.CONVERTER) },
                 )
                 Routes.SEARCH -> SearchScreen(vm, onBack = ::pop, onOpen = ::open)
                 Routes.FEED -> FeedScreen(vm, onBack = ::pop)
@@ -227,6 +230,7 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                 Routes.DIVERSIFICATION -> DiversificationScreen(vm, onBack = ::pop)
                 Routes.COMPARE -> CompareScreen(vm, onBack = ::pop)
                 Routes.GLOSSARY -> GlossaryScreen(onBack = ::pop)
+                Routes.CONVERTER -> ConverterScreen(vm, onBack = ::pop)
                 Routes.HEATMAP -> HeatmapScreen(vm, onOpen = ::open, onBack = ::pop)
                 else -> {
                     val transactionsSymbol = Routes.transactionsSymbolOf(route)

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import io.github.sebytzr16.stockwidget.data.Repository
 import io.github.sebytzr16.stockwidget.system.Notifier
+import io.github.sebytzr16.stockwidget.work.AutoBackupWorker
 import io.github.sebytzr16.stockwidget.work.RefreshWorker
 import io.github.sebytzr16.stockwidget.work.RecurringWorker
 
@@ -15,6 +16,7 @@ class StockApp : Application() {
         super.onCreate()
         Notifier.createChannel(this)
         RefreshWorker.schedule(this, repository.settings.refreshMinutes)
+        AutoBackupWorker.schedule(this, repository.settings.autoBackup)
         RecurringWorker.schedule(this)
     }
 }

@@ -58,6 +58,7 @@ class CodecTest {
             )
         ),
         fx = mapOf("USDEUR" to 0.92),
+        fxAt = mapOf("USDEUR" to 99L),
         lastSuccess = 100L,
         lastAttempt = 101L,
         lastError = null,
@@ -97,6 +98,16 @@ class CodecTest {
     @Test
     fun marketRoundTrip() = assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))
 
+    /** Per-pair FX times are new: a market.json written before them must still load, with none. */
+    @Test
+    fun marketFileWithoutFxTimesLoadsWithNoRateTimes() {
+        val legacy = Codec.decodeMarket("""{"v":4,"quotes":{},"fx":{"USDEUR":0.92},"ok":5}""")
+        assertEquals(mapOf("USDEUR" to 0.92), legacy.fx)
+        assertTrue(legacy.fxAt.isEmpty())
+        val encoded = Codec.encodeMarket(MarketData(fx = mapOf("USDEUR" to 0.92), fxAt = mapOf("USDEUR" to 99L)))
+        assertEquals(mapOf("USDEUR" to 99L), Codec.decodeMarket(encoded).fxAt)
+    }
+
     @Test
     fun legacyZerosDecodeAsUnknownAndMalformedQuotesAreSkipped() {
         val fixture = javaClass.getResource("/market-1.1.2.json")!!.readText()
@@ -133,6 +144,33 @@ class CodecTest {
         val settings = Settings(indices = listOf("GC=F", "BTC-USD", "^FTSE"))
         val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings)))
         assertEquals(settings, decoded.settings)
+    }
+
+    @Test
+    fun autoBackupSettingsRoundTrip() {
+        val settings = Settings(
+            autoBackup = AutoBackupFrequency.WEEKLY,
+            autoBackupFolder = "content://com.android.externalstorage.documents/tree/primary%3ABackups",
+            autoBackupLastAt = 1_700_000_000_000L,
+            autoBackupLastOk = true,
+            autoBackupLastName = "stock-widget-backup-20261203.json",
+        )
+        val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings)))
+        assertEquals(settings.autoBackup, decoded.settings.autoBackup)
+        assertEquals(settings.autoBackupFolder, decoded.settings.autoBackupFolder)
+        assertEquals(settings.autoBackupLastAt, decoded.settings.autoBackupLastAt)
+        assertEquals(settings.autoBackupLastOk, decoded.settings.autoBackupLastOk)
+        assertEquals(settings.autoBackupLastName, decoded.settings.autoBackupLastName)
+    }
+
+    /** Files written before auto-backup existed must still load with the feature off. */
+    @Test
+    fun settingsWithoutAutoBackupDecodeAsOff() {
+        val decoded = Codec.decodeUser("""{"v":1,"settings":{"theme":"DARK","home":"EUR"}}""")
+        assertEquals(AutoBackupFrequency.OFF, decoded.settings.autoBackup)
+        assertEquals("", decoded.settings.autoBackupFolder)
+        assertEquals(0L, decoded.settings.autoBackupLastAt)
+        assertFalse(decoded.settings.autoBackupLastOk)
     }
 
     /** The old picker had no cap, so a legacy file can list more indices than the strip shows. */

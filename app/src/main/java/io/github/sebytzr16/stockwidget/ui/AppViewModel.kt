@@ -203,7 +203,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            NewsLoad.Failed
+            // A failed refresh must not blank the screen while yesterday's headlines are cached.
+            repo.cachedNews(symbol).takeIf { it.isNotEmpty() }?.let { NewsLoad.Ready(it) } ?: NewsLoad.Failed
         }
         emit(DetailLoad(symbol, load))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)

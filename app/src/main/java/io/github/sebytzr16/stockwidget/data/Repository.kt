@@ -772,6 +772,7 @@ class Repository internal constructor(
         val before = settings
         val after = update(EFFECT_WIDGETS) { it.copy(settings = transform(it.settings)) }.settings
         if (before.refreshMinutes != after.refreshMinutes) platform.scheduleRefresh(after.refreshMinutes)
+        if (before.autoBackup != after.autoBackup) platform.scheduleAutoBackup(after.autoBackup)
         if (before.homeCurrency != after.homeCurrency || before.indices != after.indices) {
             scope.launch { refresh(force = true) }
         }
@@ -782,6 +783,19 @@ class Repository internal constructor(
             if (after.moversEnabled) scope.launch { refreshMovers() }
         }
     }
+
+    /**
+     * Records the outcome of an auto-backup run so Settings can show when it last ran and
+     * whether it worked. [fileName] is kept only on success.
+     */
+    fun recordAutoBackup(succeeded: Boolean, fileName: String?, at: Long = System.currentTimeMillis()) =
+        update(EFFECT_NONE) { cur ->
+            cur.copy(settings = cur.settings.copy(
+                autoBackupLastAt = at,
+                autoBackupLastOk = succeeded,
+                autoBackupLastName = if (succeeded && fileName != null) fileName else cur.settings.autoBackupLastName,
+            ))
+        }
 
     // ---- Network ----------------------------------------------------------------------
 
@@ -915,6 +929,7 @@ class Repository internal constructor(
         val refresh = RefreshResult.from(fetched.map { it.second })
 
         val fx = before.fx.toMutableMap()
+        val fxAt = before.fxAt.toMutableMap()
         val home = u.settings.homeCurrency
         val pairs = Portfolio.neededCurrencies(u.holdings, quotes, home)
         if (pairs.isNotEmpty() && fresh.isNotEmpty()) {
@@ -925,7 +940,9 @@ class Repository internal constructor(
             }
             for ((currency, result) in rates) {
                 if (result is ProviderResult.Success && result.value.hasPrice) {
-                    fx[currency + home] = result.value.price
+                    val key = currency + home
+                    fx[key] = result.value.price
+                    fxAt[key] = now
                 }
             }
         }
@@ -934,6 +951,7 @@ class Repository internal constructor(
         val updated = MarketData(
             quotes = quotes.filterKeys { it in keep },
             fx = fx,
+            fxAt = fxAt,
             lastSuccess = if (only == null && fresh.isNotEmpty()) now else before.lastSuccess,
             lastAttempt = if (only == null) now else before.lastAttempt,
             lastError = refresh.marketError(before.lastError, targeted = only != null),
@@ -1121,6 +1139,13 @@ class Repository internal constructor(
         newsCache[cacheKey] = now to news
         return news.take(limit)
     }
+
+    /**
+     * The headlines already cached for [symbol], whatever their age. Unlike [news] this never
+     * fetches, so the "why is it moving" card can keep showing a day's headlines after a refresh
+     * failed; the ordinary news load refreshes the cache underneath it.
+     */
+    fun cachedNews(symbol: String): List<NewsItem> = newsCache[symbol]?.second.orEmpty()
 
     /**
      * News for the personal feed: one fetch per symbol, merged and deduplicated, newest first.

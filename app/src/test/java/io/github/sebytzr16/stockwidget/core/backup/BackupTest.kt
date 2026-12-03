@@ -1,7 +1,9 @@
 package io.github.sebytzr16.stockwidget.core.backup
 
+import io.github.sebytzr16.stockwidget.core.AutoBackupFrequency
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
 import io.github.sebytzr16.stockwidget.core.Watchlist
@@ -182,7 +184,9 @@ class BackupTest {
         assertNotEquals(left.getString("salt"), right.getString("salt"))
         assertNotEquals(left.getString("iv"), right.getString("iv"))
         val correct = "exclusive passphrase".toCharArray()
-        assertEquals(bundle(), Backup.decode(first, correct))
+        // Exports drop the device-local auto-backup keys, so the round trip equals the stripped file.
+        val expected = bundle().copy(snapshot = empty.copy(userJson = Backup.stripDeviceLocal(empty.userJson)))
+        assertEquals(expected, Backup.decode(first, correct))
         assertArrayEquals(CharArray(correct.size), correct)
     }
 
@@ -379,6 +383,42 @@ class BackupTest {
 
     @Test fun restoreSizeIsCappedAtEightMebibytes() {
         assertEquals(8 * 1024 * 1024, Backup.MAX_BYTES)
+    }
+
+    @Test fun exportStripsTheDeviceLocalBackupFolder() {
+        val user = UserData(settings = Settings(
+            autoBackup = AutoBackupFrequency.DAILY,
+            autoBackupFolder = "content://tree/primary%3ABackups",
+            autoBackupLastAt = 1_700_000_000_000L,
+            autoBackupLastOk = true,
+            autoBackupLastName = "stock-widget-backup-20261203.json",
+        ))
+        val exported = Backup.decode(Backup.encode(bundle().copy(snapshot = BackupSnapshot(Codec.encodeUser(user), empty.ledgerJson))))
+        val settings = JSONObject(exported.snapshot.userJson).getJSONObject("settings")
+        for (key in listOf("autoBackup", "autoBackupFolder", "autoBackupLastAt", "autoBackupLastOk", "autoBackupLastName")) {
+            assertFalse(key in settings.keys().asSequence().toSet())
+        }
+    }
+
+    @Test fun restoreKeepsThisDevicesAutoBackupConfig() {
+        val imported = bundle().copy(snapshot = snapshot(UserData(settings = Settings(
+            autoBackup = AutoBackupFrequency.WEEKLY,
+            autoBackupFolder = "content://other-device/tree",
+            autoBackupLastName = "stock-widget-backup-20260101.json",
+        ))))
+        val local = snapshot(UserData(settings = Settings(
+            autoBackupFolder = "content://this-device/tree",
+            autoBackupLastAt = 42L,
+            autoBackupLastOk = true,
+            autoBackupLastName = "stock-widget-backup-20261203.json",
+        )))
+        val result = Backup.prepare(imported, local, RestoreMode.REPLACE)
+        assertEquals(AutoBackupFrequency.OFF, result.user.settings.autoBackup)
+        assertEquals("content://this-device/tree", result.user.settings.autoBackupFolder)
+        assertEquals(42L, result.user.settings.autoBackupLastAt)
+        assertEquals("stock-widget-backup-20261203.json", result.user.settings.autoBackupLastName)
+        // The written file must agree with the in-memory state, not resurrect the other folder.
+        assertEquals("content://this-device/tree", Codec.decodeUser(result.snapshot.userJson).settings.autoBackupFolder)
     }
 
     @Test fun passphraseLengthCountsCodePointsFromACharArrayWithoutTrimming() {

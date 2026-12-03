@@ -41,7 +41,12 @@ import io.github.sebytzr16.stockwidget.ui.components.AppIcon
  * menu to switch lists, create one, rename it or delete it. No extra screen or navigation.
  */
 @Composable
-fun WatchlistSelector(vm: AppViewModel, count: Int = 0, trailing: @Composable RowScope.() -> Unit = {}) {
+fun WatchlistSelector(
+    vm: AppViewModel,
+    count: Int = 0,
+    onConverter: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
     val user by vm.user.collectAsStateWithLifecycle()
     val lists = user.watchlists
     if (lists.isEmpty()) return
@@ -101,6 +106,16 @@ fun WatchlistSelector(vm: AppViewModel, count: Int = 0, trailing: @Composable Ro
                         deleting = true
                     },
                 )
+                onConverter?.let { open ->
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.converter_title)) },
+                        onClick = {
+                            menuOpen = false
+                            open()
+                        },
+                    )
+                }
             }
         }
         IconButton(onClick = { creating = true }) {

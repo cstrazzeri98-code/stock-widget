@@ -984,6 +984,38 @@
     <string name="backup_partial_export">Export failed. A partial backup file may remain in the selected location. Delete it there if present.</string>
     <string name="backup_io_error">Could not access the backup or app data.</string>
     <string name="backup_changed">App data changed after the preview. Select a restore mode to preview it again.</string>
+    <string name="backup_auto_title">Scheduled auto-backup</string>
+    <string name="backup_auto_off">Off</string>
+    <string name="backup_auto_daily">Daily</string>
+    <string name="backup_auto_weekly">Weekly</string>
+    <string name="backup_auto_unencrypted">Auto-backups are not encrypted.</string>
+    <string name="backup_auto_folder">Backup folder</string>
+    <string name="backup_auto_folder_none">No folder chosen</string>
+    <string name="backup_auto_choose">Choose folder</string>
+    <string name="backup_auto_folder_denied">Could not get write access to that folder. Your previous folder is kept.</string>
+    <string name="backup_auto_never">No automatic backup yet.</string>
+    <string name="backup_auto_last_ok">Last backup: %1$s</string>
+    <string name="backup_auto_last_failed">Last backup failed: %1$s</string>
+    <string name="backup_auto_now">Back up now</string>
+
+    <!-- Currency converter -->
+    <string name="converter_title">Currency converter</string>
+    <string name="converter_settings_hint">Convert amounts using the cached exchange rates</string>
+    <string name="converter_amount">Amount</string>
+    <string name="converter_amount_invalid">Enter a single number with one decimal separator.</string>
+    <string name="converter_swap">Swap currencies</string>
+    <string name="converter_result">Converted amount</string>
+    <string name="converter_rate">1 %2$s = %1$s %3$s</string>
+    <string name="converter_no_rate">No exchange rate for this pair yet.</string>
+    <string name="converter_rate_asof">Rate updated %1$s</string>
+    <string name="converter_rate_unknown">Rate time unknown.</string>
+    <string name="converter_currency">Choose currency</string>
+    <string name="converter_no_currencies">No exchange rates cached yet. Refresh to load them.</string>
+    <string name="converter_footnote">Rates come from the last market refresh and are indicative only.</string>
+
+    <!-- Why is it moving -->
+    <string name="why_moving_title">Why is it moving?</string>
+    <string name="why_moving_hint">Recent headlines that may explain today\'s move.</string>
 
     <!-- Fundamentals (detail cards) -->
     <string name="fund_loading">Loading fundamentals…</string>

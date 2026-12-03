@@ -68,9 +68,32 @@ internal object Backup {
     // Each restore holds several parsed trees of this size, so keep it small enough for a phone heap.
     const val MAX_BYTES = 8 * 1024 * 1024
 
+    /** Settings keys that name a folder on this device; they must never travel in a backup. */
+    private val DEVICE_LOCAL_SETTINGS = listOf(
+        "autoBackup", "autoBackupFolder", "autoBackupLastAt", "autoBackupLastOk", "autoBackupLastName",
+    )
+
+    /**
+     * Removes the device-local auto-backup settings from a user JSON object, leaving every other
+     * key untouched. A file that still has them (an older export) is handled by [prepare], which
+     * keeps the current device's values instead of importing them.
+     */
+    internal fun stripDeviceLocal(userJson: String): String {
+        val root = try {
+            JSONObject(userJson)
+        } catch (_: JSONException) {
+            return userJson
+        }
+        val settings = root.optJSONObject("settings") ?: return userJson
+        for (key in DEVICE_LOCAL_SETTINGS) settings.remove(key)
+        return root.toString()
+    }
+
     fun encode(bundle: BackupBundle, passphrase: CharArray? = null): ByteArray {
         try {
-            val (date, appVersion, snapshot) = bundle
+            val (date, appVersion, original) = bundle
+            // The picked folder and the last-run history are this device's, not the file's.
+            val snapshot = BackupSnapshot(stripDeviceLocal(original.userJson), original.ledgerJson)
             validateSize(snapshot)
             val user = parse(snapshot.userJson)
             parseUser(user.root.json)
@@ -181,7 +204,19 @@ internal object Backup {
             invalid()
         }
         if (holdings.values.any { !it.shares.isFinite() || !it.avgCost.isFinite() }) invalid()
-        val user = bound.copy(holdings = holdings)
+        // Auto-backup names a folder granted on one device; a restore keeps this device's setting
+        // instead of importing a URI that cannot be written here, in memory and in the file alike.
+        val localAutoBackup = localUser.settings
+        val user = bound.copy(
+            holdings = holdings,
+            settings = bound.settings.copy(
+                autoBackup = localAutoBackup.autoBackup,
+                autoBackupFolder = localAutoBackup.autoBackupFolder,
+                autoBackupLastAt = localAutoBackup.autoBackupLastAt,
+                autoBackupLastOk = localAutoBackup.autoBackupLastOk,
+                autoBackupLastName = localAutoBackup.autoBackupLastName,
+            ),
+        )
         val storedUser = if (merging) localJson else incomingJson
         if (merging) {
             incomingJson.keys().forEach { if (!storedUser.has(it)) storedUser.put(it, incomingJson.get(it)) }
