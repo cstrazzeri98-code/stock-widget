@@ -241,6 +241,7 @@ fun PortfolioScreen(
                     onPlans = onPlans,
                     onNavigate = onNavigate,
                     onBackup = onBackup,
+                    onShareSnapshot = rememberPortfolioShare(summary, mask) { vm.message(R.string.share_snapshot_empty) },
                 )
             }
             item(key = "allocation") {
@@ -383,6 +384,7 @@ private fun PortfolioActions(
     onPlans: () -> Unit,
     onNavigate: (String) -> Unit,
     onBackup: () -> Unit,
+    onShareSnapshot: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Surface(
@@ -472,6 +474,10 @@ private fun PortfolioActions(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.backup_title)) },
                         onClick = { pick(onBackup) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share_snapshot)) },
+                        onClick = { pick(onShareSnapshot) },
                     )
                 }
             }

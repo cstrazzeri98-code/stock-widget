@@ -33,6 +33,7 @@ import kotlin.math.roundToInt
 
 internal fun WidgetPreset.previewHeight(): Int = when (kind) {
     ConfigWidgetKind.SINGLE -> if (minWidthDp < 150) 52 else 82
+    ConfigWidgetKind.TILE -> 52
     ConfigWidgetKind.STRIP -> 64
     ConfigWidgetKind.TWO -> 150
     ConfigWidgetKind.CHART, ConfigWidgetKind.PORTFOLIO -> 128
@@ -85,7 +86,7 @@ private fun previewInput(config: WidgetConfig, user: UserData, market: MarketDat
     when (val source = config.source) {
         is WidgetSource.Symbols -> if (source.symbols.isEmpty()) {
             val count = when (config.kind) {
-                ConfigWidgetKind.SINGLE, ConfigWidgetKind.CHART -> 1
+                ConfigWidgetKind.SINGLE, ConfigWidgetKind.CHART, ConfigWidgetKind.TILE -> 1
                 ConfigWidgetKind.STRIP -> 3
                 else -> 2
             }

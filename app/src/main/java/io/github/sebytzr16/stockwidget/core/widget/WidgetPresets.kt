@@ -53,11 +53,12 @@ object WidgetPresets {
         preset("strip.default", R.string.widget_name_strip, WidgetKind.STRIP, 250, 40, quote),
         preset("portfolio.default", R.string.widget_name_portfolio, WidgetKind.PORTFOLIO, 180, 110, portfolio),
         preset("chart.default", R.string.widget_name_chart, WidgetKind.CHART, 250, 110, block + timestamp + WidgetField.CHANGE_ABS),
+        preset("tile.default", R.string.widget_name_tile, WidgetKind.TILE, 110, 40, quote),
     )
 
     // The sizes must match res/xml/widget_*_info.xml: the launcher creates the kind's provider at
     // its declared size and the editor cannot resize a placed widget, so a preset cannot be smaller.
-    // A real 2×1 quote tile needs its own provider (and info XML), which is deferred.
+    // The 2×1 quote tile has its own provider and info XML (widget_tile_info.xml) at that size.
     val ALL: List<WidgetPreset> = defaults + listOf(
         preset("single.compact", R.string.widget_preset_compact, WidgetKind.SINGLE, 180, 40, quote, compact = true),
         preset("single.minimal", R.string.widget_preset_minimal, WidgetKind.SINGLE, 180, 40, setOf(WidgetField.PRICE)),
