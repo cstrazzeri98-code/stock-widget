@@ -508,6 +508,9 @@
     <string name="tx_source_estimated">Estimated</string>
     <string name="tx_source_imported">Imported</string>
     <string name="tx_source_migrated">Migrated</string>
+    <string name="tx_source_drip">DRIP</string>
+    <string name="reinvest_dividends">Reinvest dividends</string>
+    <string name="reinvest_dividends_hint">A recorded dividend also buys the shares its cash would buy at the pay-date close.</string>
 
     <!-- App-icon shortcuts -->
     <string name="shortcut_search">Search</string>
@@ -617,6 +620,7 @@
     <string name="transaction_source_estimated">Estimated</string>
     <string name="transaction_source_imported">Imported</string>
     <string name="transaction_source_migrated">Migrated</string>
+    <string name="transaction_source_drip">DRIP</string>
     <string name="transaction_detail_trade">%1$s @ %2$s</string>
     <string name="transaction_detail_split">Split %1$s:1</string>
     <string name="transaction_detail_correction">Reversal entry</string>
@@ -855,7 +859,12 @@
     <string name="calendar_dividend_row">%1$s · %2$s</string>
     <string name="calendar_plan_row">Plan · %1$s · %2$s</string>
     <string name="calendar_provisional">Provisional — the plan\'s schedule, not executed</string>
-    <string name="calendar_disclaimer">Dividend dates and amounts are estimates from past payments, not announced events. Plan dates are the planned schedule and may change.</string>
+    <string name="calendar_disclaimer">Dates and amounts come from past payments. Rows marked Announced use the provider\'s ex-dividend date, but their amount is still an estimate. Plan dates are the planned schedule and may change.</string>
+    <string name="calendar_yield_on_cost">Yield on cost</string>
+    <string name="yield_on_cost">Yield on cost</string>
+    <string name="calendar_yield_on_cost_value">Yield on cost %1$s</string>
+    <string name="calendar_announced">Announced date · amount estimated</string>
+    <string name="calendar_estimated_short">Estimated</string>
 
     <!-- Diversification -->
     <string name="div_empty">Add holdings with prices to see your mix.</string>
@@ -995,6 +1004,14 @@
     <string name="fund_company">Company</string>
     <string name="fund_financials">Financials</string>
     <string name="fund_dividends">Dividends</string>
+    <string name="fund_dividend_growth">Dividend growth</string>
+    <string name="fund_dividend_growth_years">Payments from %1$d to %2$d</string>
+    <string name="fund_dividend_cagr">5-year CAGR</string>
+    <string name="fund_dividend_streak">Years of increases</string>
+    <string name="fund_dividend_cuts">Cuts in 10 years</string>
+    <string name="fund_ex_dividend_cagr">How fast the yearly dividend per share grew over the last five years.</string>
+    <string name="fund_ex_dividend_streak">Consecutive completed years in which the dividend per share rose.</string>
+    <string name="fund_ex_dividend_cuts">Completed years in the last ten in which the dividend per share fell.</string>
     <string name="fund_analysts">Analysts</string>
     <string name="fund_ownership">Ownership &amp; insiders</string>
     <string name="fund_etf">Fund facts</string>

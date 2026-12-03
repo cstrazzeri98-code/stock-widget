@@ -4,6 +4,9 @@ import android.content.Context
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.chart.CandleInterval
+import io.github.sebytzr16.stockwidget.core.displaySymbol
+import io.github.sebytzr16.stockwidget.core.exchangeZone
+import io.github.sebytzr16.stockwidget.core.dividends.Drip
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.FileStore
 import io.github.sebytzr16.stockwidget.core.Codec
@@ -419,16 +422,50 @@ class Repository internal constructor(
 
     // ---- Transactions -------------------------------------------------------------------
 
+    /**
+     * Records a new transaction. A dividend for a DRIP-enabled symbol first loads the pay-date
+     * close (a best-effort network read), then saves the dividend and its linked buy together.
+     */
+    suspend fun addTransaction(draft: TransactionDraft): TransactionSave {
+        if (draft.errors().isNotEmpty()) return TransactionSave(TransactionSaveResult.INVALID_VALUES)
+        val row = draft.toTransaction()
+        val dripBuy = if (draft.type == TransactionType.DIVIDEND && draft.symbol in _user.value.dripSymbols) {
+            dripBuyFor(row)
+        } else null
+        return saveAddedTransaction(row, dripBuy)
+    }
+
+    /**
+     * The linked DRIP buy for a freshly recorded dividend, priced at the close on its pay date.
+     * The pay-date history is loaded on a best-effort basis: when it cannot be fetched, or no
+     * usable close is found, no buy is created rather than inventing shares at a wrong price.
+     */
+    private suspend fun dripBuyFor(dividend: Transaction): Transaction? {
+        val points = try {
+            (provider.history(dividend.symbol, ChartRange.Y1) as? ProviderResult.Success)?.value?.points
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val close = Drip.closeOn(points, dividend.tradeTime, exchangeZone(_market.value.quotes[dividend.symbol]))
+            ?: return null
+        // The chart close is in the quote's (possibly minor) currency; the dividend may be in the
+        // major unit, so tell buyFor which unit it is converting from.
+        val quoteCurrency = _market.value.quotes[dividend.symbol]?.currency?.ifBlank { dividend.currency }
+            ?: dividend.currency
+        return Drip.buyFor(dividend, close, quoteCurrency)
+    }
+
     @Synchronized
-    fun addTransaction(draft: TransactionDraft): TransactionSave {
+    private fun saveAddedTransaction(row: Transaction, dripBuy: Transaction?): TransactionSave {
         val current = when (val access = ledgerForEdit()) {
             is LedgerAccess.Ready -> access.ledger
             LedgerAccess.ReadOnly -> return TransactionSave(TransactionSaveResult.LEDGER_READ_ONLY)
             LedgerAccess.Unavailable -> return TransactionSave(TransactionSaveResult.LEDGER_UNAVAILABLE)
         }
-        if (draft.errors().isNotEmpty()) return TransactionSave(TransactionSaveResult.INVALID_VALUES)
-        val row = draft.toTransaction()
-        return saveEditedLedger(current.copy(transactions = current.transactions + row), row.id)
+        val updated = current.copy(transactions = current.transactions + row + listOfNotNull(dripBuy))
+        return saveEditedLedger(updated, row.id)
     }
 
     @Synchronized
@@ -715,6 +752,11 @@ class Repository internal constructor(
 
     fun setNote(symbol: String, note: String) = update(EFFECT_NONE) { cur ->
         cur.copy(notes = if (note.isBlank()) cur.notes - symbol else cur.notes + (symbol to note.trim()))
+    }
+
+    /** Turns automatic dividend reinvestment on or off for one symbol. */
+    fun setDrip(symbol: String, enabled: Boolean) = update(EFFECT_NONE) { cur ->
+        cur.copy(dripSymbols = if (enabled) cur.dripSymbols + symbol else cur.dripSymbols - symbol)
     }
 
     /**
