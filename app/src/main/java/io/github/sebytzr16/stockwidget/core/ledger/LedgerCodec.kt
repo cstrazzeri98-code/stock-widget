@@ -102,6 +102,7 @@ object LedgerCodec {
         .putOpt("note", t.note)
         .putOpt("reversedId", t.reversedId)
         .putOpt("hasInconsistency", true.takeIf { t.hasInconsistency })
+        .putOpt("brokerRef", t.brokerRef)
 
     private fun decodeTransaction(o: JSONObject): Transaction {
         val transaction = Transaction(
@@ -120,6 +121,7 @@ object LedgerCodec {
             note = o.optionalString("note"),
             reversedId = o.optionalString("reversedId"),
             hasInconsistency = o.optBoolean("hasInconsistency"),
+            brokerRef = o.optionalString("brokerRef"),
         )
         require(transaction.fees.signum() >= 0)
         require(transaction.fxRate == null || transaction.fxRate.signum() > 0)

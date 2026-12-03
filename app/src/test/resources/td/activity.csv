@@ -1,0 +1,5 @@
+Trade Date,Settle Date,Description,Symbol,Action,Quantity,Price,Commission,Net Amount,Security Type,Currency
+29-Sep-2026,1-Oct-2026,BUY 100 XEQT,XEQT,Buy,1E+2,33.5,-9.99,-3359.99,ETF,CAD
+2-Oct-2026,4-Oct-2026,BUY 10 AAPL,AAPL,Buy,10,185,-9.99,-1859.99,Stock,USD
+15-Oct-2026,15-Oct-2026,DIVIDEND XEQT,XEQT,Dividend,,,0.00,12.34,ETF,CAD
+20-Oct-2026,22-Oct-2026,SELL 25 XEQT,XEQT,Sell,25,36,-9.99,890.01,ETF,CAD

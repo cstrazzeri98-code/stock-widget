@@ -15,6 +15,7 @@ data class TransactionDraft(
     val fees: BigDecimal = BigDecimal.ZERO,
     val fxRate: BigDecimal? = null,
     val note: String? = null,
+    val brokerRef: String? = null,
 )
 
 enum class TransactionDraftError {
@@ -96,6 +97,7 @@ fun TransactionDraft.toTransaction(
     status = status,
     occurrenceId = occurrenceId,
     note = note,
+    brokerRef = brokerRef,
 )
 
 /** The position after saving [draft], or null while the draft is invalid. */

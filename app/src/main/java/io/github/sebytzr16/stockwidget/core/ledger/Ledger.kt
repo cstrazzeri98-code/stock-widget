@@ -29,6 +29,8 @@ data class Transaction(
     val note: String? = null,
     val reversedId: String? = null,
     val hasInconsistency: Boolean = false,
+    /** The broker's execution/transaction id, so a reimport keeps identical fills apart. */
+    val brokerRef: String? = null,
 )
 
 sealed interface Cadence {

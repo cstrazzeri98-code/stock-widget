@@ -664,6 +664,11 @@
     <string name="csv_source_generic">Generic file</string>
     <string name="csv_source_stock_widget">Stock Widget</string>
     <string name="csv_source_wealthsimple">Wealthsimple</string>
+    <string name="csv_source_questrade">Questrade</string>
+    <string name="csv_source_interactive_brokers">Interactive Brokers</string>
+    <string name="csv_source_td_direct_investing">TD Direct Investing</string>
+    <string name="csv_source_rbc_direct_investing">RBC Direct Investing</string>
+    <string name="csv_source_yahoo_portfolio">Yahoo Finance portfolio</string>
     <string name="csv_type_needed">This file has no type column. Pick the type to import every row as.</string>
     <string name="csv_issue_cost">Invalid total cost</string>
     <string name="csv_issue_ignored">Cash transfer or deposit, skipped</string>

@@ -228,9 +228,12 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                     }
                     val suggested = CsvMappingRules.suggest(table.headers)
                     val stored = CsvMappingRules.fromStored(user.settings.csvMapping, table.headers)
-                    val mapping = CsvMapping(suggested.columns + stored.columns)
-                    // Recognise a known product by its headers so the preview can name it.
+                    // Recognise a known product by its headers so the preview can name it and the
+                    // preset's known columns can fix a generic keyword guess ("Gross Amount" is not
+                    // a quantity). A later manual remap in the dialog overrides these.
                     val profile = CsvProfiles.detect(table.headers)
+                    // Generic guesses, then the preset's defaults, then the user's saved overrides.
+                    val mapping = profile.mapping(suggested, stored)
                     importSession = withContext(Dispatchers.Default) {
                         session(currentLedger, table, mapping, profile)
                     }
@@ -438,7 +441,12 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
             },
             onConfirm = { reconcileLines ->
                 val chosen = current.plan.selection(reconcileLines)
-                vm.updateSettings { it.copy(csvMapping = current.mapping.stored(current.table.headers)) }
+                // Persist only the user's own remaps, not the preset defaults: those are re-applied
+                // from the detected profile and would otherwise override a later file's preset.
+                val preset = current.profile.withColumns(CsvMappingRules.suggest(current.table.headers))
+                vm.updateSettings {
+                    it.copy(csvMapping = current.mapping.overrides(preset).stored(current.table.headers))
+                }
                 vm.importTransactions(chosen.transactions, chosen.reconcileEstimateIds)
                 importSession = null
             },
@@ -986,6 +994,11 @@ private fun csvSourceLabel(source: CsvSource): String = stringResource(
         CsvSource.GENERIC -> R.string.csv_source_generic
         CsvSource.STOCK_WIDGET -> R.string.csv_source_stock_widget
         CsvSource.WEALTHSIMPLE_HOLDINGS, CsvSource.WEALTHSIMPLE_ACTIVITY -> R.string.csv_source_wealthsimple
+        CsvSource.QUESTRADE -> R.string.csv_source_questrade
+        CsvSource.INTERACTIVE_BROKERS -> R.string.csv_source_interactive_brokers
+        CsvSource.TD_DIRECT_INVESTING -> R.string.csv_source_td_direct_investing
+        CsvSource.RBC_DIRECT_INVESTING -> R.string.csv_source_rbc_direct_investing
+        CsvSource.YAHOO_PORTFOLIO -> R.string.csv_source_yahoo_portfolio
     },
 )
 
