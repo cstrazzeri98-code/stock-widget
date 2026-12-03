@@ -18,6 +18,8 @@ data class PortfolioSummary(
     val series: List<Double>,
     /** False when a price or exchange rate was missing and some holdings were left out. */
     val complete: Boolean,
+    /** The positions whose price and rate were available and so are part of the totals. */
+    val countedHoldingCount: Int = 0,
 ) {
     val dayChangePercent: Double?
         get() = dayChange?.let { if (value - it > 0.0) it / (value - it) * 100.0 else null }
@@ -80,7 +82,7 @@ object Portfolio {
             parts += Triple(h, q, r)
         }
         if (parts.isEmpty()) return null
-        return PortfolioSummary(home, value, day.takeIf { complete }, cost, intraday(parts), complete)
+        return PortfolioSummary(home, value, day.takeIf { complete }, cost, intraday(parts), complete, parts.size)
     }
 
     /** Each holding's intraday prices on a shared 5-minute grid, carried forward and summed. */

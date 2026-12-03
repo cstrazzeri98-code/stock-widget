@@ -8,7 +8,6 @@ import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Holding
-import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.MarketHours
@@ -19,6 +18,7 @@ import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.Quote
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
@@ -39,6 +39,8 @@ data class StockRow(
     val display: String,
     val name: String,
     val subtitle: String,
+    /** Where the quote comes from and its exchange, e.g. "Yahoo · NASDAQ"; shown under the ticker. */
+    val source: String,
     val pinned: Boolean,
     val hasPrice: Boolean,
     val price: String,
@@ -89,13 +91,17 @@ data class MoversUi(
 data class PortfolioUi(
     val currency: String,
     val total: String,
+    /** Today's change as an amount and a percent, e.g. "+$151.06 (+1.22%)". */
     val day: String,
     val dayUp: Boolean,
+    /** All-time gain as an amount and a percent. */
     val gain: String,
     val gainUp: Boolean,
     val series: List<Double>,
     val partial: Boolean,
     val warning: String?,
+    /** Open positions counted in the totals. */
+    val holdings: Int = 0,
 )
 
 data class HomeUi(
@@ -103,8 +109,6 @@ data class HomeUi(
     /** The list in its saved order (pinned first), for edit mode. */
     val editRows: List<EditItem> = emptyList(),
     val indices: List<IndexChip> = emptyList(),
-    val tickerEnabled: Boolean = true,
-    val tickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     val portfolio: PortfolioUi? = null,
     val portfolioWarning: String? = null,
     val status: String? = null,
@@ -185,6 +189,8 @@ data class DetailUi(
     val unitLabel: String,
     val alerts: List<AlertUi>,
     val note: String,
+    /** Where the quote comes from and its exchange, e.g. "Yahoo · NASDAQ". */
+    val source: String,
     /** True when the exchange only models weekends, so the status may be shown as open on holidays. */
     val holidayHint: Boolean = false,
 )
@@ -220,7 +226,7 @@ object Ui {
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
         // One chip per chosen index, even before its quote arrives: dropping it would make the
         // row appear or disappear and shift the whole list.
-        val indices = settings.indices.map { s ->
+        val indices = settings.indices.take(Settings.MAX_INDICES).map { s ->
             val q = m.quotes[s]?.takeIf { it.hasPrice }
             IndexChip(
                 symbol = s,
@@ -247,6 +253,9 @@ object Ui {
                 series = it.series,
                 partial = !it.complete,
                 warning = portfolioWarning,
+                // Count the positions that made it into the summary, so the figure matches the
+                // totals that exclude unpriced holdings.
+                holdings = it.countedHoldingCount,
             )
         }
         val primary = primaryQuote(u.items, m)
@@ -276,8 +285,6 @@ object Ui {
             rows = rows,
             editRows = editRows,
             indices = indices,
-            tickerEnabled = settings.indexTickerEnabled,
-            tickerSpeed = settings.indexTickerSpeed,
             portfolio = portfolio,
             portfolioWarning = portfolioWarning,
             status = primary?.let { q -> status?.let { statusText(context, q, it.phase, it.until, now, withExchange = true) } },
@@ -319,7 +326,6 @@ object Ui {
             display = displaySymbol(symbol),
             subtitle = listOfNotNull(
                 name,
-                q?.exchange?.takeIf { it.isNotBlank() },
                 q?.currency?.takeIf { it.isNotBlank() }?.let { if (it == "GBp") "GBX" else it },
             ).joinToString(" · "),
             inList = u.activeWatchlist().symbols.contains(symbol),
@@ -367,8 +373,19 @@ object Ui {
                 )
             },
             note = u.notes[symbol].orEmpty(),
+            source = sourceLabel(context, q),
             holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
         )
+    }
+
+    /**
+     * The line under a symbol's ticker: the data source and the exchange, e.g. "Yahoo · NASDAQ".
+     * Before a quote arrives only the source is known, so the line stays "Yahoo".
+     */
+    private fun sourceLabel(context: Context, q: Quote?): String {
+        val exchange = q?.exchange?.takeIf { it.isNotBlank() }
+        return if (exchange == null) context.getString(R.string.data_source_yahoo)
+        else context.getString(R.string.data_source_yahoo_exchange, exchange)
     }
 
     /** The list label for an alert kind, with its price or percentage when relevant. */
@@ -409,12 +426,13 @@ object Ui {
     ): StockRow {
         val has = q != null && q.hasPrice
         val ext = if (has && extHours) ext(context, q!!, now, true, detailed = false) else null
-        val subtitle = listOfNotNull(item.name.takeIf { it.isNotBlank() }, q?.exchange?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        val subtitle = item.name.takeIf { it.isNotBlank() }.orEmpty()
         return StockRow(
             symbol = item.symbol,
             display = displaySymbol(item.symbol),
             name = item.name,
             subtitle = subtitle,
+            source = sourceLabel(context, q),
             pinned = item.pinned,
             hasPrice = has,
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,

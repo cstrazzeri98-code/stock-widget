@@ -283,10 +283,28 @@
     <string name="heatmap_scope_active">This list</string>
     <string name="heatmap_scope_all">All lists</string>
     <string name="heatmap_scope_indices">Indices</string>
+    <string name="heatmap_scope_sectors">Sectors</string>
     <string name="heatmap_empty">No symbols with prices to show yet.</string>
     <string name="heatmap_hint">Cells are equal-sized and coloured by today\'s move. A dash means no cached price.</string>
     <string name="heatmap_tile_description">%1$s, %2$s today</string>
     <string name="heatmap_more">More</string>
+
+    <!-- Sector heatmap (SPDR sector ETFs) -->
+    <string name="sector_technology">Technology</string>
+    <string name="sector_financials">Financials</string>
+    <string name="sector_health_care">Health care</string>
+    <string name="sector_consumer_discretionary">Consumer discretionary</string>
+    <string name="sector_consumer_staples">Consumer staples</string>
+    <string name="sector_energy">Energy</string>
+    <string name="sector_industrials">Industrials</string>
+    <string name="sector_utilities">Utilities</string>
+    <string name="sector_real_estate">Real estate</string>
+    <string name="sector_communication_services">Communication services</string>
+    <string name="sector_materials">Materials</string>
+
+    <!-- Price source -->
+    <string name="data_source_yahoo">Yahoo</string>
+    <string name="data_source_yahoo_exchange">Yahoo · %1$s</string>
 
     <!-- Share -->
     <string name="share">Share</string>
@@ -339,15 +357,17 @@
     <string name="home_currency_hint">Portfolio totals are converted to it</string>
     <string name="indices">Indices</string>
     <string name="indices_hidden">Hidden</string>
-    <string name="indices_dialog_hint">Shown above your list. Pick as many as you like, then use the arrows to order them.</string>
-    <string name="indices_shown">Shown</string>
+    <string name="indices_dialog_hint">Shown above your list, always in this order. Drag to reorder and long-press to remove.</string>
     <string name="indices_more">More indices</string>
-    <string name="index_ticker">Scrolling index ticker</string>
-    <string name="index_ticker_hint">Slowly scrolls the indices above your list</string>
-    <string name="ticker_speed">Ticker speed</string>
-    <string name="ticker_speed_slow">Slow</string>
-    <string name="ticker_speed_normal">Normal</string>
-    <string name="ticker_speed_fast">Fast</string>
+    <string name="default_indices">Default indices</string>
+    <string name="default_indices_hint">The index cards above your list. Up to %1$d.</string>
+    <string name="indices_search_hint">Add a symbol, e.g. GC=F or BTC-USD</string>
+    <string name="indices_count">%1$d of %2$d</string>
+    <string name="indices_full">Remove one first to add another.</string>
+    <string name="indices_symbol_invalid">No quote for that symbol. Check the ticker.</string>
+    <string name="indices_symbol_failed">Couldn\'t check that symbol. Check your connection and try again.</string>
+    <string name="remove_symbol">Remove %1$s</string>
+    <string name="drag_to_reorder">Drag to reorder %1$s</string>
     <string name="holiday_calendar_missing">Holiday calendar not covered</string>
     <string name="extended_hours">Pre- and after-hours prices</string>
     <string name="extended_hours_hint">Shown in the app, for markets that report them</string>

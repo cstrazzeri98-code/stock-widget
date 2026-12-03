@@ -58,12 +58,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.BuildConfig
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Currencies
-import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MoverCategory
 import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
+import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
@@ -75,6 +75,7 @@ import io.github.sebytzr16.stockwidget.ui.components.Segmented
 import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
 import io.github.sebytzr16.stockwidget.ui.components.ValueRow
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import kotlinx.coroutines.CancellationException
 import java.util.Currency
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -155,31 +156,11 @@ fun SettingsScreen(
                     )
                     RowDivider()
                     ValueRow(
-                        stringResource(R.string.indices),
+                        stringResource(R.string.default_indices),
+                        stringResource(R.string.default_indices_hint, Settings.MAX_INDICES),
                         s.indices.joinToString(", ") { Indices.short(it) ?: it.removePrefix("^") }.ifEmpty { stringResource(R.string.indices_hidden) },
-                        null,
                         onClick = { dialog = "indices" },
                     )
-                    RowDivider()
-                    SwitchRow(stringResource(R.string.index_ticker), stringResource(R.string.index_ticker_hint), s.indexTickerEnabled) { on ->
-                        update { it.copy(indexTickerEnabled = on) }
-                    }
-                    if (s.indexTickerEnabled) {
-                        RowDivider()
-                        Column(Modifier.padding(16.dp)) {
-                            Text(stringResource(R.string.ticker_speed), style = MaterialTheme.typography.bodyLarge)
-                            Segmented(
-                                options = listOf(
-                                    IndexTickerSpeed.SLOW to stringResource(R.string.ticker_speed_slow),
-                                    IndexTickerSpeed.NORMAL to stringResource(R.string.ticker_speed_normal),
-                                    IndexTickerSpeed.FAST to stringResource(R.string.ticker_speed_fast),
-                                ),
-                                selected = s.indexTickerSpeed,
-                                onSelect = { speed -> update { it.copy(indexTickerSpeed = speed) } },
-                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                            )
-                        }
-                    }
                     RowDivider()
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
@@ -287,7 +268,9 @@ fun SettingsScreen(
         )
         "indices" -> IndexPickerDialog(
             current = s.indices,
-            onSave = { list -> update { it.copy(indices = list) }; dialog = null },
+            nameFor = { symbol -> Indices.POPULAR.firstOrNull { it.symbol == symbol }?.name ?: displaySymbol(symbol) },
+            lookup = { symbol -> validateIndexSymbol(vm, symbol) },
+            onSave = { list -> update { it.copy(indices = list.take(Settings.MAX_INDICES)) }; dialog = null },
             onDismiss = { dialog = null },
         )
         "moversCategories" -> MoversCategoriesDialog(
@@ -398,6 +381,20 @@ private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
 
 private fun open(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+/**
+ * Confirms a typed symbol through a quote lookup: a priced quote means the symbol exists, so the
+ * card can show it. Network and parse failures are distinguished so the dialog can say which.
+ */
+private suspend fun validateIndexSymbol(vm: AppViewModel, symbol: String): IndexLookupResult = try {
+    val quote = vm.data.lookupQuote(symbol)
+    if (quote != null && quote.hasPrice) IndexLookupResult.Valid(quote.name.ifBlank { displaySymbol(symbol) })
+    else IndexLookupResult.Invalid
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    IndexLookupResult.Failed
 }
 
 private fun openNotificationSettings(context: Context) {

@@ -376,8 +376,6 @@ object Codec {
         .put("home", s.homeCurrency)
         .put("sort", s.sort.name)
         .put("indices", JSONArray().apply { s.indices.forEach { put(it) } })
-        .put("ticker", s.indexTickerEnabled)
-        .put("tickerSpeed", s.indexTickerSpeed.name)
         .put("movers", s.moversEnabled)
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
@@ -400,9 +398,8 @@ object Codec {
             homeCurrency = o.optString("home", d.homeCurrency),
             sort = enumOr(o.optString("sort"), d.sort),
             indices = if (indices == null) d.indices
-            else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } },
-            indexTickerEnabled = o.optBoolean("ticker", d.indexTickerEnabled),
-            indexTickerSpeed = enumOr(o.optString("tickerSpeed"), d.indexTickerSpeed),
+            else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } }
+                .take(Settings.MAX_INDICES),
             moversEnabled = o.optBoolean("movers", d.moversEnabled),
             moversRegion = enumOr(o.optString("moversRegion"), d.moversRegion),
             moversCategories = when {

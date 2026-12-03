@@ -181,7 +181,7 @@ enum class WidgetTheme { SYSTEM, LIGHT, DARK, BLACK }
 
 enum class SortMode { CUSTOM, NAME, CHANGE, PRICE, VALUE }
 
-/** How fast the home index ticker scrolls, in device-independent pixels per second. */
+/** How fast the market-movers strip scrolls, in device-independent pixels per second. */
 enum class IndexTickerSpeed(val dpPerSecond: Float) {
     SLOW(12f),
     NORMAL(24f),
@@ -200,10 +200,8 @@ data class Settings(
     /** Currency portfolio totals are shown in; empty until first launch picks the device's. */
     val homeCurrency: String = "",
     val sort: SortMode = SortMode.CUSTOM,
+    /** The fixed index cards above the list, in the user's order; see [Settings.DEFAULT_INDICES]. */
     val indices: List<String> = DEFAULT_INDICES,
-    /** Slowly scrolls the index row above the watchlist. */
-    val indexTickerEnabled: Boolean = true,
-    val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     /** The home-screen movers strip; on by default, all provider categories shown. */
     val moversEnabled: Boolean = true,
     val moversRegion: MoverRegion = MoverRegion.US,
@@ -215,6 +213,9 @@ data class Settings(
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
+
+        /** Most indices the home strip can show; the picker refuses more. */
+        const val MAX_INDICES = 8
 
         /**
          * Categories shown in this order by default. Trending comes last because Yahoo's

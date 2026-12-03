@@ -84,6 +84,16 @@ class PortfolioAndAlertsTest {
     }
 
     @Test
+    fun unpricedAndUnratedHoldingsAreCountedOutOfTheSummary() {
+        // AAPL (home currency) and ASML.AS (inverse EUR rate) count; VOD.L has no GBP rate and
+        // NOPRICE has no quote, and both are left out of the totals, so neither is counted.
+        val partial = holdings + ("NOPRICE" to Holding(5.0, 10.0))
+        val s = Portfolio.summarize(partial, quotes, mapOf("EURUSD" to 1.0852), "USD")!!
+        assertEquals(2, s.countedHoldingCount)
+        assertFalse(s.complete)
+    }
+
+    @Test
     fun moveAlertsFireAtMostOncePerDay() {
         val alert = PriceAlert(4, "ASML.AS", AlertKind.MOVE, 1.0)
         val result = AlertEngine.evaluate(listOf(alert), quotes, now = now)
