@@ -169,6 +169,7 @@ data class Settings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val pureBlack: Boolean = false,
     val dynamicColor: Boolean = false,
+    /** Background refresh: 0 = live, 5 = five-minute chain, otherwise a periodic interval. */
     val refreshMinutes: Int = 30,
     val onlyWhenOpen: Boolean = true,
     val extendedHours: Boolean = true,

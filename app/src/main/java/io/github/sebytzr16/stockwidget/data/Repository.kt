@@ -732,10 +732,11 @@ class Repository internal constructor(
      * Fetches fresh quotes. A non-forced refresh is skipped when the last attempt was under a
      * minute ago, which collapses the app, widgets and WorkManager asking at the same time.
      * [only] limits the fetch to a few symbols (e.g. one just added).
+     * [silent] keeps the pull-to-refresh indicator quiet for the Live screen loop.
      */
-    suspend fun refresh(force: Boolean, only: Set<String>? = null): RefreshResult {
+    suspend fun refresh(force: Boolean, only: Set<String>? = null, silent: Boolean = false): RefreshResult {
         // Show the spinner while this call waits for another refresh, not only once it starts.
-        val showProgress = only == null
+        val showProgress = only == null && !silent
         if (showProgress) {
             refreshingCount.incrementAndGet()
             _refreshing.value = true
@@ -745,6 +746,47 @@ class Repository internal constructor(
         } finally {
             if (showProgress && refreshingCount.decrementAndGet() == 0) _refreshing.value = false
         }
+    }
+
+    /**
+     * A cheap refresh of the quotes on screen for the Live screen loop: exactly [symbols], no
+     * FX rates and no second chart, since nothing visible needs them. It goes through the same
+     * lock as [refresh] but sets no attempt timestamp, so it never moves the normal
+     * [MIN_REFRESH_GAP] forward and the background chain keeps its own cadence.
+     */
+    suspend fun refreshVisible(symbols: Set<String>): RefreshResult {
+        if (symbols.isEmpty()) return RefreshResult(0, 0, skipped = true)
+        return refreshMutex.withLock { fetchVisibleQuotes(symbols) }
+    }
+
+    private suspend fun fetchVisibleQuotes(symbols: Set<String>): RefreshResult {
+        val before = _market.value
+        val u = _user.value
+        val names = u.items.associate { it.symbol to it.name }
+        val gate = Semaphore(MAX_PARALLEL)
+        val fetched = coroutineScope {
+            symbols.map { s ->
+                async { gate.withPermit { s to provider.quote(s, names[s], before.quotes[s]) } }
+            }.awaitAll()
+        }
+        val quotes = before.quotes.toMutableMap()
+        val fresh = LinkedHashMap<String, Quote>()
+        for ((symbol, result) in fetched) {
+            if (result is ProviderResult.Success) {
+                quotes[symbol] = result.value
+                fresh[symbol] = result.value
+            }
+        }
+        val refresh = RefreshResult.from(fetched.map { it.second })
+        if (fresh.isEmpty()) return refresh
+        _market.update { current ->
+            current.copy(quotes = current.quotes + fresh, lastError = refresh.marketError(current.lastError, targeted = true))
+        }
+        scope.launch(ioDispatcher) { synchronized(saveLock) { store.saveMarket(_market.value) } }
+        updateWidgets()
+        checkAlerts(fresh, u)
+        checkDateReminders()
+        return refresh
     }
 
     private suspend fun fetchQuotes(force: Boolean, only: Set<String>?): RefreshResult {

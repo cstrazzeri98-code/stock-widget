@@ -5,6 +5,7 @@ import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
+import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.MarketHours
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.eventCalendarDate
@@ -69,7 +70,7 @@ object AlertEngine {
     internal fun hasFreshTrade(q: Quote, now: Long, refreshMinutes: Int): Boolean {
         val phase = MarketHours.status(q, now).phase
         val maxAge = if (phase == MarketPhase.OPEN || phase == MarketPhase.ALWAYS) {
-            refreshMinutes * 60_000L
+            RefreshSchedule.freshnessMinutes(refreshMinutes) * 60_000L
         } else {
             4 * DAY_MS
         }

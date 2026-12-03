@@ -11,11 +11,13 @@ import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.NewsItem
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.RangeSeries
+import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.StorageNoticeKind
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.activeWatchItems
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.displaySymbol
@@ -142,10 +144,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selectionRefresh = symbol to viewModelScope.launch { repo.refresh(force = false, only = setOf(symbol)) }
         }
         if (_selection.value?.symbol != symbol) _selection.value = ChartRequest(symbol)
+        detailSymbol = symbol
     }
 
     fun setRange(range: ChartRange) {
         _selection.value = _selection.value?.copy(range = range)
+    }
+
+    /** The home list is on screen; its quotes are part of the Live loop's visible set. */
+    fun setHomeVisible(visible: Boolean) {
+        homeVisible = visible
+    }
+
+    /** The detail screen was closed; stop live-refreshing its symbol unless home still shows it. */
+    fun clearDetail(symbol: String) {
+        if (detailSymbol == symbol) detailSymbol = null
+    }
+
+    /** The quotes on screen right now, read fresh each tick so list edits are picked up. */
+    private fun visibleSymbols(): Set<String> {
+        val listed = if (homeVisible) repo.user.value.activeWatchItems().map { it.symbol } else emptyList()
+        return (listed + listOfNotNull(detailSymbol)).toSet()
     }
 
     val detail: StateFlow<DetailUi?> = combine(selected, repo.user, repo.market, ticker) { s, u, m, now ->
@@ -194,6 +213,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _feed = MutableStateFlow(FeedUi())
     val feed: StateFlow<FeedUi> = _feed.asStateFlow()
     private var feedJob: Job? = null
+
+    /** The Live screen loop, running only while the app is in the foreground. */
+    private var foreground = false
+    private var liveJob: Job? = null
+
+    /** What the Live loop may refresh: the active list while home is shown, plus the open detail. */
+    private var homeVisible = false
+    private var detailSymbol: String? = null
 
     /**
      * Loads the feed once when its screen opens, or again on pull to refresh. A forced refresh
@@ -341,6 +368,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
+            repo.user.map { it.settings.refreshMinutes }.distinctUntilChanged().collect { minutes ->
+                syncLiveRefresh(minutes)
+            }
+        }
+        viewModelScope.launch {
             var shown = 0
             repo.storageNotices.collect { notices ->
                 for (notice in notices.drop(shown)) {
@@ -372,11 +404,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onForeground() {
+        foreground = true
+        syncLiveRefresh(repo.settings.refreshMinutes)
         viewModelScope.launch { repo.runRecurringCheck() }
         viewModelScope.launch {
             repo.refresh(force = false)
             repo.refreshMovers()
         }
+    }
+
+    /** Leaves the Live loop for the background chain; called when the app is no longer visible. */
+    fun onBackground() {
+        foreground = false
+        stopLiveRefresh()
+    }
+
+    /** Starts or stops the Live loop as the setting and foreground state change. */
+    private fun syncLiveRefresh(minutes: Int) {
+        if (foreground && RefreshSchedule.mode(minutes) == RefreshSchedule.Mode.LIVE) {
+            startLiveRefresh()
+        } else {
+            stopLiveRefresh()
+        }
+    }
+
+    /**
+     * Refreshes only the quotes on screen every [RefreshSchedule.LIVE_INTERVAL_MS] while the app
+     * is open: the active watchlist and the open detail. Full refreshes, FX and the movers stay
+     * on the normal cadence, which the background five-minute chain drives once the app is gone.
+     */
+    private fun startLiveRefresh() {
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            while (true) {
+                delay(RefreshSchedule.LIVE_INTERVAL_MS)
+                if (!repo.shouldRefreshInBackground(System.currentTimeMillis())) continue
+                val symbols = visibleSymbols()
+                if (symbols.isNotEmpty()) repo.refreshVisible(symbols)
+            }
+        }
+    }
+
+    private fun stopLiveRefresh() {
+        liveJob?.cancel()
+        liveJob = null
     }
 
     fun isTracked(symbol: String): Boolean = repo.isTracked(symbol)

@@ -8,7 +8,7 @@ fun quoteDataStatus(quote: Quote?, now: Long, refreshMinutes: Int): DataStatus {
     val phase = MarketHours.status(quote, now).phase
     val open = phase == MarketPhase.OPEN || phase == MarketPhase.ALWAYS
     // The latest close can legitimately predate the current date by a long weekend.
-    val staleAfter = if (open) refreshMinutes * 60_000L else 4 * 86_400_000L
+    val staleAfter = if (open) RefreshSchedule.freshnessMinutes(refreshMinutes) * 60_000L else 4 * 86_400_000L
     val fetchAge = now - quote.fetchedAt
     val marketAge = now - quote.marketTime
     if (quote.fetchedAt <= 0L || fetchAge > staleAfter ||

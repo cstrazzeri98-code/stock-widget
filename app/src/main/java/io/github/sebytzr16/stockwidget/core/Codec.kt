@@ -379,7 +379,7 @@ object Codec {
             theme = enumOr(o.optString("theme"), d.theme),
             pureBlack = o.optBoolean("black", d.pureBlack),
             dynamicColor = o.optBoolean("dynamic", d.dynamicColor),
-            refreshMinutes = o.optInt("every", d.refreshMinutes).coerceIn(15, 240),
+            refreshMinutes = RefreshSchedule.decode(o.optInt("every", d.refreshMinutes)),
             onlyWhenOpen = o.optBoolean("open", d.onlyWhenOpen),
             extendedHours = o.optBoolean("ext", d.extendedHours),
             alertsEnabled = o.optBoolean("alerts", d.alertsEnabled),

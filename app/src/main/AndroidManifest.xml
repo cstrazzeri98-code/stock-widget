@@ -27,6 +27,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- stockwidget://symbol/<ticker> opens that stock's detail screen. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="symbol"
+                    android:scheme="stockwidget" />
+            </intent-filter>
         </activity>
 
         <!-- Picks the stocks a widget shows, when it's placed or reconfigured. -->
