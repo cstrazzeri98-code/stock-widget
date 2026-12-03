@@ -30,7 +30,7 @@ object WidgetRenderer {
         val options = manager.getAppWidgetOptions(id)
         val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 250
         val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: when (kind) {
-            WidgetKind.SINGLE, WidgetKind.STRIP -> 64
+            WidgetKind.SINGLE, WidgetKind.STRIP, WidgetKind.TILE -> 64
             WidgetKind.LIST -> 180
             else -> 110
         }
@@ -76,6 +76,7 @@ object WidgetRenderer {
                 model.portfolioSummary -> portfolio()
                 kind == WidgetKind.STRIP -> strip()
                 kind == WidgetKind.CHART -> chart()
+                kind == WidgetKind.TILE -> tile()
                 else -> blocks()
             }
             style.background(views, width, height, kind)
@@ -150,6 +151,15 @@ object WidgetRenderer {
                 if (!preview) cell.setOnClickPendingIntent(R.id.cell, openSymbol(context, row.symbol))
                 views.addView(R.id.content, cell)
             }
+            return views
+        }
+
+        fun tile(): RemoteViews {
+            val views = RemoteViews(context.packageName, R.layout.widget_tile)
+            val row = model.rows.firstOrNull() ?: return empty(views)
+            showContent(views)
+            quoteHeader(views, row, fields, style, 13f, 20f, autoSizePrice = true, secondarySymbol = true)
+            if (!preview) views.setOnClickPendingIntent(android.R.id.background, openSymbol(context, row.symbol))
             return views
         }
 

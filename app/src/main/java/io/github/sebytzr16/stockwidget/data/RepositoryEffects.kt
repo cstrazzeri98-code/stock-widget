@@ -17,6 +17,9 @@ internal interface RepositoryEffects {
     fun scheduleRefresh(minutes: Int)
     fun notifyAlert(hit: AlertHit)
 
+    /** Notify with balances hidden when the user's privacy mask is on. */
+    fun notifyAlert(hit: AlertHit, redact: Boolean) = notifyAlert(hit)
+
     /** Ids of the widgets currently placed on a launcher (AppWidgetManager). */
     fun liveWidgetIds(): Set<Int> = emptySet()
 }
@@ -26,6 +29,7 @@ internal class AndroidRepositoryEffects(private val app: Context) : RepositoryEf
     override fun updateShortcuts(user: UserData) = Shortcuts.update(app, user)
     override fun scheduleRefresh(minutes: Int) = RefreshWorker.schedule(app, minutes)
     override fun notifyAlert(hit: AlertHit) = Notifier.alert(app, hit)
+    override fun notifyAlert(hit: AlertHit, redact: Boolean) = Notifier.alert(app, hit, redact)
     override fun liveWidgetIds(): Set<Int> = try {
         val manager = AppWidgetManager.getInstance(app)
         WidgetKind.entries.flatMapTo(HashSet()) { manager.getAppWidgetIds(ComponentName(app, it.provider)).asList() }

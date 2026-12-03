@@ -47,6 +47,26 @@ class AlertTagLayoutTest {
     }
 
     @Test
+    fun anInlineTagsLeaderDropsFromItsOwnRightEdge() {
+        // An inline tag hangs at the plot's left over its line, so a tag pushed off its line is
+        // tied back by a short vertical line at the tag's right edge, never across the plot.
+        val (lineX, tagX) = AlertTagLayout.connector(
+            inside = true, scaleRight = 600f, tagLeft = 18f, tagRight = 88f,
+        )
+        assertEquals(88f, lineX, 0f)
+        assertEquals(88f, tagX, 0f)
+    }
+
+    @Test
+    fun aGutterTagIsReachedFromTheScaleEdgeToItsLeftSide() {
+        val (lineX, tagX) = AlertTagLayout.connector(
+            inside = false, scaleRight = 600f, tagLeft = 606f, tagRight = 676f,
+        )
+        assertEquals(600f, lineX, 0f)
+        assertEquals(606f, tagX, 0f)
+    }
+
+    @Test
     fun aDenseLadderKeepsOneTagButASpreadLadderTagsEachLine() {
         val dense = mutableListOf<AlertTagLayout.Box>()
         val first = AlertTagLayout.tagTop(

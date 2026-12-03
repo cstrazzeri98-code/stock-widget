@@ -245,6 +245,15 @@ class CodecTest {
     }
 
     @Test
+    fun dripSymbolsRoundTripAndAreOptionalInOlderFiles() {
+        val withDrip = UserData(dripSymbols = setOf("KO", "MSFT"))
+        assertEquals(withDrip, Codec.decodeUser(Codec.encodeUser(withDrip)))
+        // A file written before DRIP existed has no "drip" key and loads with none enabled.
+        val legacy = Codec.decodeUser("""{"v":1,"items":[{"s":"AAPL","n":"Apple"}]}""")
+        assertTrue(legacy.dripSymbols.isEmpty())
+    }
+
+    @Test
     fun brokenFilesFallBackToEmpty() {
         val dir = Files.createTempDirectory("store").toFile()
         File(dir, "user.json").writeText("{not json")

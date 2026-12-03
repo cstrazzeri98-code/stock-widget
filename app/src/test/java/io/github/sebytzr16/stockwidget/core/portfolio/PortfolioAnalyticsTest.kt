@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.core.portfolio
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -254,5 +255,17 @@ class PortfolioAnalyticsTest {
         assertTrue(history.partial)
         assertNull(history.points.single().marketValue)
         assertFalse(history.points.single().complete)
+    }
+
+    @Test
+    fun dripBuyDoesNotCountAsANewContribution() {
+        val transactions = listOf(
+            buy("1", "AAPL", "10", "100", "USD"),
+            buy("2", "AAPL", "0.5", "100", "USD").copy(source = TransactionSource.DRIP),
+        )
+        val summary = PortfolioAnalytics.summary(transactions, emptyMap(), emptyMap(), "USD")
+
+        // The manual $1000 is the only external contribution; the DRIP buy came from a dividend.
+        assertEquals(0, summary.netContributions!!.compareTo(BigDecimal("1000")))
     }
 }

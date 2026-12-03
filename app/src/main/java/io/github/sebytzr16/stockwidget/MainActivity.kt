@@ -107,6 +107,7 @@ class MainActivity : AppLockActivity() {
         intent == null -> null
         intent.action == ACTION_OPEN -> intent.getStringExtra(EXTRA_SYMBOL)?.takeIf { it.isNotBlank() }?.let(Routes::detail)
         intent.action == ACTION_SEARCH -> Routes.SEARCH
+        intent.action == ACTION_PORTFOLIO -> Routes.PORTFOLIO
         intent.action == Intent.ACTION_VIEW -> deepLinkSymbol(intent)?.let(Routes::detail)
         else -> null
     }
@@ -122,6 +123,7 @@ class MainActivity : AppLockActivity() {
     companion object {
         const val ACTION_OPEN = "io.github.sebytzr16.stockwidget.OPEN"
         const val ACTION_SEARCH = "io.github.sebytzr16.stockwidget.SEARCH"
+        const val ACTION_PORTFOLIO = "io.github.sebytzr16.stockwidget.PORTFOLIO"
         private const val EXTRA_SYMBOL = "symbol"
         private const val PENDING_ROUTES = "pending_routes"
 
@@ -142,6 +144,12 @@ class MainActivity : AppLockActivity() {
         fun searchIntent(context: Context): Intent =
             Intent(context, MainActivity::class.java)
                 .setAction(ACTION_SEARCH)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
+        /** Opens the portfolio screen, e.g. from a portfolio-value alert notification. */
+        fun openPortfolioIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .setAction(ACTION_PORTFOLIO)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     }
 }
