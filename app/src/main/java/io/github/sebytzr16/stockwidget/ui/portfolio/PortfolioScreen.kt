@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -34,11 +36,14 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -72,9 +77,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Privacy
+import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
@@ -93,8 +102,10 @@ import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.CardTitle
+import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
+import io.github.sebytzr16.stockwidget.ui.detail.AlertSheet
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
 import java.math.BigDecimal
@@ -168,6 +179,19 @@ fun PortfolioScreen(
     val background = MaterialTheme.colorScheme.background
     var holdingSheet by remember { mutableStateOf<HoldingSheetState?>(null) }
     var deleteTarget by remember { mutableStateOf<HoldingAnalytics?>(null) }
+    // A portfolio alert sheet: `adding` for a new one, `editing` for an existing alert.
+    var alertAdding by remember { mutableStateOf(false) }
+    var alertEditing by remember { mutableStateOf<PriceAlert?>(null) }
+    val portfolioAlerts = remember(user.alerts) { user.alerts.filter { it.kind.isPortfolio } }
+    // A synthetic quote carrying the current total, so the sheet can show it and validate.
+    val portfolioValue = summary.marketValue?.toDouble()
+    val portfolioQuote = Quote(
+        symbol = PORTFOLIO_SYMBOL,
+        price = portfolioValue ?: 0.0,
+        currency = home,
+        marketTime = System.currentTimeMillis(),
+        fetchedAt = System.currentTimeMillis(),
+    )
 
     Scaffold(
         containerColor = background,
@@ -198,6 +222,18 @@ fun PortfolioScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "summary") { SummaryCard(summary, mask, ledgerUnavailable) }
+            item(key = "alerts") {
+                PortfolioAlertsCard(
+                    alerts = portfolioAlerts,
+                    home = home,
+                    enabled = user.settings.alertsEnabled,
+                    canAdd = !ledgerUnavailable,
+                    onAdd = { alertAdding = true },
+                    onEdit = { alertEditing = it },
+                    onToggle = { id, on -> vm.setAlertEnabled(id, on) },
+                    onDelete = { vm.deleteAlert(it.id) },
+                )
+            }
             item(key = "actions") {
                 PortfolioActions(
                     inboxCount = inboxCount,
@@ -205,6 +241,7 @@ fun PortfolioScreen(
                     onPlans = onPlans,
                     onNavigate = onNavigate,
                     onBackup = onBackup,
+                    onShareSnapshot = rememberPortfolioShare(summary, mask) { vm.message(R.string.share_snapshot_empty) },
                 )
             }
             item(key = "allocation") {
@@ -281,6 +318,8 @@ fun PortfolioScreen(
             when (sheet) {
                 is HoldingSheetState.Actions -> HoldingActionsSheet(
                     holding = sheet.holding,
+                    dripEnabled = sheet.holding.symbol in user.dripSymbols,
+                    onDrip = { vm.setDrip(sheet.holding.symbol, it) },
                     onEdit = { holdingSheet = HoldingSheetState.Edit(sheet.holding) },
                     onDelete = {
                         deleteTarget = sheet.holding
@@ -318,6 +357,23 @@ fun PortfolioScreen(
             },
         )
     }
+    if (alertAdding || alertEditing != null) {
+        val editing = alertEditing
+        AlertSheet(
+            q = portfolioQuote,
+            initial = editing,
+            // Portfolio alerts run after each refresh; they need no chart line.
+            kinds = listOf(AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE),
+            privacyMask = mask,
+            onSave = {
+                vm.saveAlert(it)
+                alertAdding = false
+                alertEditing = null
+            },
+            onDismiss = { alertAdding = false; alertEditing = null },
+            onDelete = editing?.let { alert -> { vm.deleteAlert(alert.id); alertEditing = null } },
+        )
+    }
 }
 
 /** The portfolio hub: one compact overflow menu keeps every ledger and analytics entry point. */
@@ -328,23 +384,51 @@ private fun PortfolioActions(
     onPlans: () -> Unit,
     onNavigate: (String) -> Unit,
     onBackup: () -> Unit,
+    onShareSnapshot: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
-    SectionCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.group_portfolio_tools), style = MaterialTheme.typography.titleSmall)
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        // The whole row opens the menu, and the "Open" button makes that obvious.
+        Row(
+            Modifier.fillMaxWidth()
+                .clickable { expanded = true }
+                .heightIn(min = 64.dp)
+                .padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.group_portfolio_tools),
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                // Purchases waiting for review stay visible without opening the menu.
                 if (inboxCount > 0) {
+                    Spacer(Modifier.width(8.dp))
                     Text(
                         stringResource(R.string.recurring_review_count, inboxCount),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
             Box {
-                IconButton(onClick = { expanded = true }) {
-                    AppIcon(R.drawable.ic_more_vert, stringResource(R.string.portfolio_tools_menu))
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    Text(stringResource(R.string.portfolio_tools_open), style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.width(4.dp))
+                    AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(20.dp))
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                     fun pick(action: () -> Unit) {
@@ -391,122 +475,240 @@ private fun PortfolioActions(
                         text = { Text(stringResource(R.string.backup_title)) },
                         onClick = { pick(onBackup) },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share_snapshot)) },
+                        onClick = { pick(onShareSnapshot) },
+                    )
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SummaryCard(summary: PortfolioAnalyticsSummary, mask: Boolean, unavailable: Boolean) {
-    SectionCard {
-        if (unavailable) {
-            CardTitle(stringResource(R.string.portfolio_value))
-            Text(
-                stringResource(R.string.portfolio_ledger_unavailable),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // The hero card keeps only the market value and today's move.
+        SectionCard {
+            if (unavailable) {
+                CardTitle(stringResource(R.string.portfolio_value))
                 Text(
-                    stringResource(R.string.portfolio_value),
-                    style = MaterialTheme.typography.labelMedium,
+                    stringResource(R.string.portfolio_ledger_unavailable),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.portfolio_value),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            Privacy.money(summary.marketValue?.toDouble(), summary.currency, enabled = mask),
+                            style = MaterialTheme.typography.headlineLarge,
+                            maxLines = 1,
+                        )
+                    }
+                    Text(summary.currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                val dayUp = (summary.dailyChange?.signum() ?: 0) >= 0
                 Text(
-                    Privacy.money(summary.marketValue?.toDouble(), summary.currency, enabled = mask),
-                    style = MaterialTheme.typography.headlineLarge,
-                    maxLines = 1,
+                    stringResource(R.string.portfolio_day_change) + " " +
+                        Privacy.money(summary.dailyChange?.toDouble(), summary.currency, signed = true, enabled = mask),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (summary.dailyChange == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(dayUp),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
-            }
-            Text(summary.currency, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        val dayUp = (summary.dailyChange?.signum() ?: 0) >= 0
-        Text(
-            stringResource(R.string.portfolio_day_change) + " " +
-                Privacy.money(summary.dailyChange?.toDouble(), summary.currency, signed = true, enabled = mask),
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (summary.dailyChange == null) MaterialTheme.colorScheme.onSurfaceVariant else trendColor(dayUp),
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        val totalReturn = PortfolioAnalytics.totalReturn(summary)
-        if (totalReturn != null) {
-            FlowRow(
-                Modifier.padding(top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Metric(stringResource(R.string.total_return), Privacy.money(totalReturn.toDouble(), summary.currency, signed = true, enabled = mask), trendColor(totalReturn.signum() >= 0))
-                Metric(
-                    stringResource(R.string.portfolio_invested),
-                    Privacy.money(summary.invested?.toDouble(), summary.currency, enabled = mask),
-                    termId = "cost_basis",
-                )
+                if (!summary.complete) {
+                    if (summary.missingPrices.isNotEmpty()) {
+                        Text(stringResource(R.string.portfolio_partial_prices), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                    }
+                    if (summary.missingFx.isNotEmpty() || !summary.contributionsComplete) {
+                        Text(stringResource(R.string.portfolio_partial_fx), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                    }
+                }
+                if (summary.containsEstimates) {
+                    Text(stringResource(R.string.portfolio_partial_estimates), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
+                if (summary.hasInconsistencies) {
+                    Text(stringResource(R.string.portfolio_partial_inconsistent), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
+                if (!summary.dailyChangeComplete) {
+                    Text(stringResource(R.string.portfolio_partial_day_change), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+                }
             }
         }
-        if (!summary.complete) {
-            if (summary.missingPrices.isNotEmpty()) {
-                Text(stringResource(R.string.portfolio_partial_prices), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+        if (!unavailable) {
+            val totalReturn = PortfolioAnalytics.totalReturn(summary)
+            val upColor = trendColor(true)
+            val downColor = trendColor(false)
+            fun gainColor(value: BigDecimal?): Color? = value?.let { if (it.signum() >= 0) upColor else downColor }
+            val labelTotal = stringResource(R.string.total_return)
+            val labelCost = stringResource(R.string.portfolio_invested)
+            val labelNet = stringResource(R.string.portfolio_net_contributions)
+            val labelRealized = stringResource(R.string.portfolio_realized)
+            val labelUnrealized = stringResource(R.string.portfolio_unrealized)
+            val labelDividends = stringResource(R.string.portfolio_dividends)
+            val labelFees = stringResource(R.string.portfolio_fees)
+            val stats = buildList {
+                // Both cards always render: a missing figure shows its own dash instead of
+                // removing the card and shifting the grid.
+                add(SummaryStat(labelTotal, Privacy.money(totalReturn?.toDouble(), summary.currency, signed = true, enabled = mask), gainColor(totalReturn)))
+                add(SummaryStat(labelCost, Privacy.money(summary.invested?.toDouble(), summary.currency, enabled = mask), termId = "cost_basis"))
+                add(SummaryStat(labelNet, Privacy.money(summary.netContributions?.toDouble(), summary.currency, enabled = mask), termId = "net_contributions"))
+                add(SummaryStat(labelRealized, Privacy.money(summary.realizedGain?.toDouble(), summary.currency, signed = true, enabled = mask), gainColor(summary.realizedGain), "realized_gain"))
+                add(SummaryStat(labelUnrealized, Privacy.money(summary.unrealizedGain?.toDouble(), summary.currency, signed = true, enabled = mask), gainColor(summary.unrealizedGain), "unrealized_gain"))
+                add(SummaryStat(labelDividends, Privacy.money(summary.dividends?.toDouble(), summary.currency, enabled = mask)))
+                add(SummaryStat(labelFees, Privacy.money(summary.fees?.toDouble(), summary.currency, enabled = mask)))
             }
-            if (summary.missingFx.isNotEmpty() || !summary.contributionsComplete) {
-                Text(stringResource(R.string.portfolio_partial_fx), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+            // Each figure gets its own card, two equal columns per row with equal heights.
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                stats.chunked(2).forEach { row ->
+                    Row(
+                        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        row.forEach { stat -> SummaryStatCard(stat, Modifier.weight(1f).fillMaxHeight()) }
+                        if (row.size < 2) Spacer(Modifier.weight(1f).fillMaxHeight())
+                    }
+                }
             }
-        }
-        if (summary.containsEstimates) {
-            Text(stringResource(R.string.portfolio_partial_estimates), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-        }
-        if (summary.hasInconsistencies) {
-            Text(stringResource(R.string.portfolio_partial_inconsistent), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-        }
-        if (!summary.dailyChangeComplete) {
-            Text(stringResource(R.string.portfolio_partial_day_change), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
-        }
-        FlowRow(
-            Modifier.padding(top = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Metric(
-                stringResource(R.string.portfolio_net_contributions),
-                Privacy.money(summary.netContributions?.toDouble(), summary.currency, enabled = mask),
-                termId = "net_contributions",
-            )
-            Metric(
-                stringResource(R.string.portfolio_realized),
-                Privacy.money(summary.realizedGain?.toDouble(), summary.currency, signed = true, enabled = mask),
-                summary.realizedGain?.let { trendColor(it.signum() >= 0) } ?: MaterialTheme.colorScheme.onSurface,
-                termId = "realized_gain",
-            )
-            Metric(
-                stringResource(R.string.portfolio_unrealized),
-                Privacy.money(summary.unrealizedGain?.toDouble(), summary.currency, signed = true, enabled = mask),
-                summary.unrealizedGain?.let { trendColor(it.signum() >= 0) } ?: MaterialTheme.colorScheme.onSurface,
-                termId = "unrealized_gain",
-            )
-            Metric(stringResource(R.string.portfolio_dividends), Privacy.money(summary.dividends?.toDouble(), summary.currency, enabled = mask))
-            Metric(stringResource(R.string.portfolio_fees), Privacy.money(summary.fees?.toDouble(), summary.currency, enabled = mask))
-        }
         }
     }
 }
 
+private data class SummaryStat(
+    val label: String,
+    val value: String,
+    val color: Color? = null,
+    val termId: String? = null,
+)
+
 @Composable
-private fun Metric(
-    label: String,
-    value: String,
-    color: Color = MaterialTheme.colorScheme.onSurface,
-    termId: String? = null,
-) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (termId != null) InfoTerm(termId)
+private fun SummaryStatCard(stat: SummaryStat, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = modifier,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+            // Every card gives its header the same height, so a row with an info button is not
+            // taller than one without; the button's width is reserved before the label is laid out.
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    stat.label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+                    if (stat.termId != null) InfoTerm(stat.termId, Modifier.size(36.dp))
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                stat.value,
+                style = MaterialTheme.typography.bodyLarge,
+                color = stat.color ?: MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.heightIn(min = 24.dp),
+            )
         }
-        Text(value, style = MaterialTheme.typography.bodyLarge, color = color, maxLines = 1)
     }
+}
+
+/** Portfolio-wide value and daily-move alerts, each with its own switch and delete action. */
+@Composable
+private fun PortfolioAlertsCard(
+    alerts: List<PriceAlert>,
+    home: String,
+    enabled: Boolean,
+    canAdd: Boolean,
+    onAdd: () -> Unit,
+    onEdit: (PriceAlert) -> Unit,
+    onToggle: (Long, Boolean) -> Unit,
+    onDelete: (PriceAlert) -> Unit,
+) {
+    val text3 = LocalPalette.current.text3
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_alerts)) {
+            if (canAdd) {
+                TextButton(onClick = onAdd) {
+                    AppIcon(R.drawable.ic_add, null, Modifier.size(18.dp), tint = LocalContentColor.current)
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.add))
+                }
+            }
+        }
+        if (!enabled) {
+            Text(
+                stringResource(R.string.alerts_off_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = text3,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        if (alerts.isEmpty()) {
+            Text(
+                stringResource(R.string.portfolio_alerts_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        alerts.forEach { a ->
+            RowDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { onEdit(a) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(portfolioAlertTitle(a, home), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        portfolioAlertStatus(a),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { onDelete(a) }) {
+                    AppIcon(R.drawable.ic_trash, stringResource(R.string.delete_alert), Modifier.size(20.dp), tint = text3)
+                }
+                Switch(checked = a.enabled, onCheckedChange = { onToggle(a.id, it) })
+            }
+        }
+    }
+}
+
+/** The list label for a portfolio alert, using the home currency for value thresholds. */
+@Composable
+private fun portfolioAlertTitle(a: PriceAlert, home: String): String = when (a.kind) {
+    AlertKind.PORTFOLIO_ABOVE -> stringResource(R.string.alert_portfolio_above_label, Fmt.money(a.value, home))
+    AlertKind.PORTFOLIO_BELOW -> stringResource(R.string.alert_portfolio_below_label, Fmt.money(a.value, home))
+    else -> stringResource(R.string.alert_portfolio_move_label, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+}
+
+/**
+ * The live state of a portfolio alert: a fired crossing waits to re-arm, and a daily move that
+ * already fired today is not "armed" again until the next session.
+ */
+@Composable
+private fun portfolioAlertStatus(a: PriceAlert): String = when {
+    !a.enabled -> stringResource(R.string.alert_off)
+    a.kind == AlertKind.PORTFOLIO_MOVE ->
+        if (a.lastFiredDay != null && a.lastFiredDay == java.time.LocalDate.now().toString()) {
+            stringResource(R.string.portfolio_alert_fired_today)
+        } else {
+            stringResource(R.string.alert_armed_daily)
+        }
+    a.armed -> stringResource(R.string.alert_armed_crossing)
+    else -> stringResource(R.string.alert_fired_rearm_short)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -948,6 +1150,8 @@ private fun HoldingRow(
 @Composable
 private fun HoldingActionsSheet(
     holding: HoldingAnalytics,
+    dripEnabled: Boolean,
+    onDrip: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTransactions: () -> Unit,
@@ -960,6 +1164,18 @@ private fun HoldingActionsSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
         )
+        // Dividend reinvestment: a recorded dividend also buys the shares its cash would buy.
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.reinvest_dividends), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.reinvest_dividends_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.Switch(checked = dripEnabled, onCheckedChange = onDrip)
+        }
         SheetAction(stringResource(R.string.edit_position), onClick = onEdit)
         SheetAction(stringResource(R.string.delete_position), color = MaterialTheme.colorScheme.error, onClick = onDelete)
         SheetAction(stringResource(R.string.transactions), onClick = onTransactions)
@@ -1154,4 +1370,5 @@ private fun transactionSourceLabel(source: TransactionSource): Int = when (sourc
     TransactionSource.ESTIMATED -> R.string.tx_source_estimated
     TransactionSource.IMPORTED -> R.string.tx_source_imported
     TransactionSource.MIGRATED -> R.string.tx_source_migrated
+    TransactionSource.DRIP -> R.string.tx_source_drip
 }

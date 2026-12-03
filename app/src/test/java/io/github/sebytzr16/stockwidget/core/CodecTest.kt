@@ -68,6 +68,32 @@ class CodecTest {
     fun userRoundTrip() = assertEquals(user, Codec.decodeUser(Codec.encodeUser(user)))
 
     @Test
+    fun privacySettingsPersistIndependently() {
+        val dir = Files.createTempDirectory("privacy-settings").toFile()
+        try {
+            val store = FileStore(dir)
+            for (locked in listOf(false, true)) {
+                for (hidden in listOf(false, true)) {
+                    val updated = user.copy(settings = user.settings.copy(appLockEnabled = locked, hideAppContent = hidden))
+                    assertTrue(store.saveUser(updated).isEmpty())
+                    assertEquals(updated, FileStore(dir).loadUser())
+                }
+            }
+        } finally {
+            File(dir, "user.json").delete()
+            dir.delete()
+        }
+    }
+
+    @Test
+    fun olderSettingsHaveAppLockAndScreenPrivacyOff() {
+        val settings = Codec.decodeUser("""{"v":1,"settings":{"privacyMask":true}}""").settings
+        assertTrue(settings.privacyMask)
+        assertFalse(settings.appLockEnabled)
+        assertFalse(settings.hideAppContent)
+    }
+
+    @Test
     fun userFileBeforeChartStylesKeepsSettingsAndWatchlist() {
         val legacy = Codec.decodeUser(
             """{"v":1,"items":[{"s":"AAPL","n":"Apple"}],"settings":{"theme":"DARK","home":"EUR"}}""",
@@ -254,6 +280,15 @@ class CodecTest {
         // A missing interval keeps the default; an unknown one snaps to a choice in the UI.
         assertEquals(30, every("""{"settings":{}}"""))
         assertEquals(15, every("""{"settings":{"every":20}}"""))
+    }
+
+    @Test
+    fun dripSymbolsRoundTripAndAreOptionalInOlderFiles() {
+        val withDrip = UserData(dripSymbols = setOf("KO", "MSFT"))
+        assertEquals(withDrip, Codec.decodeUser(Codec.encodeUser(withDrip)))
+        // A file written before DRIP existed has no "drip" key and loads with none enabled.
+        val legacy = Codec.decodeUser("""{"v":1,"items":[{"s":"AAPL","n":"Apple"}]}""")
+        assertTrue(legacy.dripSymbols.isEmpty())
     }
 
     @Test

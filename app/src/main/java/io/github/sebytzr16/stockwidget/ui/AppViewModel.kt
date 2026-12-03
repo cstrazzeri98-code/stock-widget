@@ -575,6 +575,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.setNote(symbol, note)
     }
 
+    /** Turns automatic dividend reinvestment on or off for a holding. */
+    fun setDrip(symbol: String, enabled: Boolean) {
+        repo.setDrip(symbol, enabled)
+    }
+
     fun updateSettings(transform: (Settings) -> Settings) = repo.updateSettings(transform)
 
     // ---- Portfolio ----------------------------------------------------------------------

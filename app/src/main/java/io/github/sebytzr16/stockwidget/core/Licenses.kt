@@ -33,6 +33,10 @@ object Licenses {
         LicenseEntry("Jetpack Compose UI", "androidx.compose.ui:ui", APACHE_2, APACHE_URL),
         LicenseEntry("Material 3", "androidx.compose.material3:material3", APACHE_2, APACHE_URL),
         LicenseEntry("AndroidX WorkManager", "androidx.work:work-runtime-ktx", APACHE_2, APACHE_URL),
+        LicenseEntry("AndroidX AppCompat", "androidx.appcompat:appcompat", APACHE_2, APACHE_URL),
+        LicenseEntry("AndroidX Biometric", "androidx.biometric:biometric", APACHE_2, APACHE_URL),
+        LicenseEntry("AndroidX Fragment", "androidx.fragment:fragment-ktx", APACHE_2, APACHE_URL),
+        LicenseEntry("AndroidX Lifecycle Process", "androidx.lifecycle:lifecycle-process", APACHE_2, APACHE_URL),
         LicenseEntry(
             "Kotlin standard library",
             "org.jetbrains.kotlin:kotlin-stdlib",

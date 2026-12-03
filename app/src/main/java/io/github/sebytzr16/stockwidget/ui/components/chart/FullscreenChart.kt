@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.ui.components.chart
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -276,8 +277,35 @@ private fun TradingChart(
             }
         }
     }
-    Row(modifier.fillMaxWidth()) {
-        Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+    Column(modifier.fillMaxWidth()) {
+        // The controls sit in their own compact row above the plot, so the chart keeps the full
+        // screen width instead of losing a third of it to a side rail.
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 8.dp, end = 8.dp),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { viewport = null; onScrub(null) }, enabled = series != null) {
+                Text(stringResource(R.string.chart_auto))
+            }
+            TextButton(
+                onClick = onToggleScrub,
+                modifier = Modifier.semantics { selected = scrubMode },
+                enabled = series != null,
+            ) {
+                Text(
+                    stringResource(R.string.chart_inspect),
+                    color = if (scrubMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            IconButton(onClick = onStyleOpen) {
+                AppIcon(R.drawable.ic_settings, stringResource(R.string.chart_style))
+            }
+            if (fetchingEarlier) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            }
+        }
+        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             when (chart) {
                 is ChartLoad.Ready -> StockChart(
                     series = chart.series,
@@ -306,27 +334,6 @@ private fun TradingChart(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                 )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            TextButton(onClick = { viewport = null; onScrub(null) }, enabled = series != null) {
-                Text(stringResource(R.string.chart_auto))
-            }
-            TextButton(
-                onClick = onToggleScrub,
-                modifier = Modifier.semantics { selected = scrubMode },
-                enabled = series != null,
-            ) {
-                Text(
-                    stringResource(R.string.chart_inspect),
-                    color = if (scrubMode) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            IconButton(onClick = onStyleOpen) {
-                AppIcon(R.drawable.ic_settings, stringResource(R.string.chart_style))
-            }
-            if (fetchingEarlier) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             }
         }
     }

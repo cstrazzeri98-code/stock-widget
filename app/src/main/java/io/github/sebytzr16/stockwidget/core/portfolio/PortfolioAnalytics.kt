@@ -6,6 +6,7 @@ import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.ledger.LedgerPosition
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionStatus
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
@@ -454,6 +455,9 @@ object PortfolioAnalytics {
         var total = BigDecimal.ZERO
         var complete = true
         for (trade in activeTransactions(transactions)) {
+            // A DRIP buy's cash came from a dividend, not a new contribution, so it must not
+            // inflate net contributions even though its shares and cost basis still count.
+            if (trade.source == TransactionSource.DRIP) continue
             val sign = when (trade.type) {
                 TransactionType.BUY, TransactionType.OPENING_BALANCE -> BigDecimal.ONE
                 TransactionType.SELL -> BigDecimal.ONE.negate()

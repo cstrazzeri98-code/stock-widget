@@ -23,6 +23,9 @@ internal interface RepositoryEffects {
     /** (Re)schedules the scheduled auto-backup, or cancels it when off. */
     fun scheduleAutoBackup(frequency: AutoBackupFrequency) {}
 
+    /** Notify with balances hidden when the user's privacy mask is on. */
+    fun notifyAlert(hit: AlertHit, redact: Boolean) = notifyAlert(hit)
+
     /** Ids of the widgets currently placed on a launcher (AppWidgetManager). */
     fun liveWidgetIds(): Set<Int> = emptySet()
 }
@@ -34,6 +37,7 @@ internal class AndroidRepositoryEffects(private val app: Context) : RepositoryEf
     override fun scheduleAutoBackup(frequency: AutoBackupFrequency) =
         AutoBackupWorker.schedule(app, frequency, ExistingPeriodicWorkPolicy.UPDATE)
     override fun notifyAlert(hit: AlertHit) = Notifier.alert(app, hit)
+    override fun notifyAlert(hit: AlertHit, redact: Boolean) = Notifier.alert(app, hit, redact)
     override fun liveWidgetIds(): Set<Int> = try {
         val manager = AppWidgetManager.getInstance(app)
         WidgetKind.entries.flatMapTo(HashSet()) { manager.getAppWidgetIds(ComponentName(app, it.provider)).asList() }

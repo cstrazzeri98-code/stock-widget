@@ -243,8 +243,14 @@
     <string name="alert_kind_earnings">Earnings</string>
     <string name="alert_kind_dividend">Dividend</string>
     <string name="alert_kind_ladder">Price ladder</string>
+    <string name="alert_kind_volume_spike">Volume spike</string>
+    <string name="alert_kind_portfolio_above">Portfolio above</string>
+    <string name="alert_kind_portfolio_below">Portfolio below</string>
+    <string name="alert_kind_portfolio_move">Portfolio day move</string>
     <string name="field_price">Price</string>
     <string name="field_move">Move from previous close</string>
+    <string name="field_volume_ratio">Volume multiple</string>
+    <string name="field_portfolio_value">Portfolio value</string>
     <string name="field_period_days">Days in the period</string>
     <string name="field_days_before">Days before</string>
     <string name="field_ladder_from">From</string>
@@ -260,6 +266,23 @@
     <string name="alert_hint_reminder">Use 1 to 30 days before the date</string>
     <string name="alert_hint_ladder">%1$d levels. Notifies when %2$s crosses any level, then waits 5 minutes</string>
     <string name="alert_hint_ladder_no_quote">%1$d levels. Notifies when %2$s crosses any level, then waits 5 minutes. Levels are checked once a price is available.</string>
+    <string name="alert_hint_volume_spike">Fires at most once a trading day when today\'s volume reaches this multiple of the average volume</string>
+    <string name="alert_hint_portfolio_value">Fires when the total portfolio value in your home currency crosses this level</string>
+    <string name="alert_hint_portfolio_move">Fires at most once a day when the whole portfolio moves this much from the previous close</string>
+    <string name="alert_error_volume_ratio">Enter a multiple from %1$s to %2$s</string>
+    <string name="alert_portfolio_now">Portfolio is at %1$s now</string>
+    <string name="alert_portfolio_no_value">The portfolio total is not available right now</string>
+    <string name="alert_volume_spike">Volume %1$s× average</string>
+    <string name="alert_portfolio_above">Portfolio above %1$s</string>
+    <string name="alert_portfolio_below">Portfolio below %1$s</string>
+    <string name="alert_portfolio_move">Portfolio moves ±%1$s%% in a day</string>
+    <string name="alert_portfolio_above_label">Portfolio value above %1$s</string>
+    <string name="alert_portfolio_below_label">Portfolio value below %1$s</string>
+    <string name="alert_portfolio_move_label">Portfolio moves ±%1$s%% in a day</string>
+    <string name="portfolio_alerts">Portfolio alerts</string>
+    <string name="portfolio_alerts_empty">No portfolio alerts yet.</string>
+    <string name="portfolio_alert_armed">Armed · checked after each refresh</string>
+    <string name="portfolio_alert_fired_today">Fired today · checks once a day</string>
     <string name="alert_error_ladder" formatted="false">Enter a positive price and step</string>
     <string name="alert_error_ladder_levels" formatted="false">Use %1$d levels or fewer</string>
     <string name="alert_fire_once">Fire once</string>
@@ -319,6 +342,13 @@
     <string name="alert_title_earnings">%1$s earnings on %2$s</string>
     <string name="alert_title_dividend">%1$s dividend on %2$s</string>
     <string name="alert_title_ladder">%1$s crossed %2$s</string>
+    <string name="alert_title_volume_spike">%1$s volume is %2$s× its average</string>
+    <string name="alert_title_portfolio_above">Portfolio reached %1$s</string>
+    <string name="alert_title_portfolio_below">Portfolio fell to %1$s</string>
+    <string name="alert_title_portfolio_up">Portfolio is up %1$s today</string>
+    <string name="alert_title_portfolio_down">Portfolio is down %1$s today</string>
+    <string name="alert_portfolio_text">Value now %1$s</string>
+    <string name="alert_portfolio_text_move">Day change %1$s</string>
     <string name="alert_text">Now %1$s (%2$s today) · %3$s</string>
 
     <!-- Heatmap -->
@@ -357,6 +387,11 @@
     <string name="share_as_text">Share as text</string>
     <string name="copy_text">Copy text</string>
     <string name="share_text">%1$s is at %2$s (%3$s today)</string>
+    <string name="share_snapshot">Share snapshot</string>
+    <string name="share_snapshot_text">My portfolio: %1$s</string>
+    <string name="share_snapshot_hidden">amounts hidden</string>
+    <string name="share_snapshot_empty">No priced holdings to share yet</string>
+    <string name="share_snapshot_failed">Could not share the snapshot</string>
 
     <!-- Messages -->
     <string name="msg_added">Added %1$s</string>
@@ -437,6 +472,15 @@
     <string name="license_hint">MIT, free and open source</string>
     <string name="privacy">Privacy</string>
     <string name="privacy_hint">No accounts, no ads, no tracking</string>
+    <string name="app_lock">App lock</string>
+    <string name="app_lock_hint">Require authentication at startup and after 60 seconds away.</string>
+    <string name="app_locked">App locked</string>
+    <string name="app_lock_unlock">Unlock</string>
+    <string name="app_lock_use_credential">Use screen lock</string>
+    <string name="app_lock_needs_screen_lock">Set a PIN, pattern, or password in Android settings to use App lock.</string>
+    <string name="app_lock_auth_unavailable">Could not open device authentication. Try again.</string>
+    <string name="hide_app_content">Hide app content</string>
+    <string name="hide_app_content_hint">Block screenshots and hide the preview in recent apps.</string>
     <string name="licenses">Open-source licenses</string>
     <string name="licenses_hint">Open-source licenses of the app and its libraries</string>
     <string name="licenses_title">Licenses</string>
@@ -454,6 +498,7 @@
     <string name="privacy_hide">Hide balances</string>
     <string name="group_portfolio_tools">Portfolio tools</string>
     <string name="portfolio_tools_menu">More portfolio tools</string>
+    <string name="portfolio_tools_open">Open</string>
     <string name="portfolio_value">Market value</string>
     <string name="portfolio_day_change">Today</string>
     <string name="portfolio_invested">Cost basis</string>
@@ -508,6 +553,9 @@
     <string name="tx_source_estimated">Estimated</string>
     <string name="tx_source_imported">Imported</string>
     <string name="tx_source_migrated">Migrated</string>
+    <string name="tx_source_drip">DRIP</string>
+    <string name="reinvest_dividends">Reinvest dividends</string>
+    <string name="reinvest_dividends_hint">A recorded dividend also buys the shares its cash would buy at the pay-date close.</string>
 
     <!-- App-icon shortcuts -->
     <string name="shortcut_search">Search</string>
@@ -520,6 +568,7 @@
     <string name="widget_name_strip">Ticker strip</string>
     <string name="widget_name_portfolio">Portfolio</string>
     <string name="widget_name_chart">Chart</string>
+    <string name="widget_name_tile">Quote tile</string>
     <string name="widget_list_title">Stocks</string>
     <string name="widget_list_empty">Open the app to add stocks</string>
     <string name="widget_loading">Loading prices…</string>
@@ -535,6 +584,7 @@
     <string name="widget_strip_description">Up to four stocks in a single row</string>
     <string name="widget_portfolio_description">Your portfolio\'s value and today\'s change</string>
     <string name="widget_chart_description">A large chart of today for one stock</string>
+    <string name="widget_tile_description">A small 2×1 tile with one stock\'s price and today\'s change</string>
 
     <!-- Widget setup -->
     <string name="setup_title_one">Choose a stock</string>
@@ -617,6 +667,7 @@
     <string name="transaction_source_estimated">Estimated</string>
     <string name="transaction_source_imported">Imported</string>
     <string name="transaction_source_migrated">Migrated</string>
+    <string name="transaction_source_drip">DRIP</string>
     <string name="transaction_detail_trade">%1$s @ %2$s</string>
     <string name="transaction_detail_split">Split %1$s:1</string>
     <string name="transaction_detail_correction">Reversal entry</string>
@@ -855,7 +906,12 @@
     <string name="calendar_dividend_row">%1$s · %2$s</string>
     <string name="calendar_plan_row">Plan · %1$s · %2$s</string>
     <string name="calendar_provisional">Provisional — the plan\'s schedule, not executed</string>
-    <string name="calendar_disclaimer">Dividend dates and amounts are estimates from past payments, not announced events. Plan dates are the planned schedule and may change.</string>
+    <string name="calendar_disclaimer">Dates and amounts come from past payments. Rows marked Announced use the provider\'s ex-dividend date, but their amount is still an estimate. Plan dates are the planned schedule and may change.</string>
+    <string name="calendar_yield_on_cost">Yield on cost</string>
+    <string name="yield_on_cost">Yield on cost</string>
+    <string name="calendar_yield_on_cost_value">Yield on cost %1$s</string>
+    <string name="calendar_announced">Announced date · amount estimated</string>
+    <string name="calendar_estimated_short">Estimated</string>
 
     <!-- Diversification -->
     <string name="div_empty">Add holdings with prices to see your mix.</string>
@@ -1027,6 +1083,14 @@
     <string name="fund_company">Company</string>
     <string name="fund_financials">Financials</string>
     <string name="fund_dividends">Dividends</string>
+    <string name="fund_dividend_growth">Dividend growth</string>
+    <string name="fund_dividend_growth_years">Payments from %1$d to %2$d</string>
+    <string name="fund_dividend_cagr">5-year CAGR</string>
+    <string name="fund_dividend_streak">Years of increases</string>
+    <string name="fund_dividend_cuts">Cuts in 10 years</string>
+    <string name="fund_ex_dividend_cagr">How fast the yearly dividend per share grew over the last five years.</string>
+    <string name="fund_ex_dividend_streak">Consecutive completed years in which the dividend per share rose.</string>
+    <string name="fund_ex_dividend_cuts">Completed years in the last ten in which the dividend per share fell.</string>
     <string name="fund_analysts">Analysts</string>
     <string name="fund_ownership">Ownership &amp; insiders</string>
     <string name="fund_etf">Fund facts</string>

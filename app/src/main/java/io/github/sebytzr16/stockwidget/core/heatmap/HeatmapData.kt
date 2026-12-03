@@ -44,7 +44,13 @@ object HeatmapData {
             val quote = m.quotes[symbol]
             HeatmapEntry(
                 symbol = symbol,
-                label = (if (scope == HeatmapScope.SECTORS) sectorLabel(symbol) else null) ?: fallbackLabel(symbol, quote),
+                // The lists show the ticker so a long company name is never cut off; index cells
+                // keep their own short name, including one the quote cached from the provider.
+                label = when (scope) {
+                    HeatmapScope.ACTIVE, HeatmapScope.ALL -> displaySymbol(symbol)
+                    HeatmapScope.INDICES -> fallbackLabel(symbol, quote)
+                    HeatmapScope.SECTORS -> sectorLabel(symbol) ?: fallbackLabel(symbol, quote)
+                },
                 changePercent = quote?.changePercent,
                 // Equal cells: the chart response does not report market cap, so weighting by
                 // it would silently shrink or drop quote-less symbols into untappable tiles.

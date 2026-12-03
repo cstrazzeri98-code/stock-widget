@@ -76,6 +76,10 @@ object Codec {
         if (u.detachedWidgetIds.isNotEmpty()) {
             put("widgetConfigsDetached", JSONArray().apply { u.detachedWidgetIds.forEach { put(it) } })
         }
+        // Additive and optional: a file without "drip" simply has no reinvesting holdings.
+        if (u.dripSymbols.isNotEmpty()) {
+            put("drip", JSONArray().apply { u.dripSymbols.sorted().forEach { put(it) } })
+        }
     }
 
     fun decodeUser(json: String): UserData = decodeUser(JSONObject(json))
@@ -120,19 +124,18 @@ object Codec {
                 ?.takeIf { it.isSnapshotHolding }?.let { s to it }
         }.toMap()
         val alerts = o.optJSONArray("alerts").objects().mapNotNull { a ->
-            val kind = alertKind(a.optString("k"))
-            val known = kind != null
+            // A kind from a newer build or a spec-shaped file is skipped: keeping it as a
+            // disabled ABOVE alert would let it be saved back as a price rule with a new kind.
+            val kind = alertKind(a.optString("k")) ?: return@mapNotNull null
             val s = a.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val value = a.optDouble("v", 0.0)
             val storedDays = a.optInt("n", 0)
             PriceAlert(
                 id = a.optLong("id", 0L),
                 symbol = s,
-                // An unknown kind (a newer build, a downgrade or a spec-shaped file) must never
-                // become a live "above <value>" alert: keep it, but disabled, so it cannot fire.
-                kind = kind ?: AlertKind.ABOVE,
+                kind = kind,
                 value = value,
-                enabled = a.optBoolean("on", true) && known,
+                enabled = a.optBoolean("on", true),
                 lastFiredDay = if (a.isNull("d")) null else a.optString("d"),
                 periodDays = when {
                     storedDays > 0 -> storedDays
@@ -142,7 +145,7 @@ object Codec {
                     else -> 0
                 }.coerceIn(0, 30),
                 // Old files have no "a": a saved alert is armed unless it was switched off.
-                armed = (if (a.has("a")) a.optBoolean("a", false) else a.optBoolean("on", true)) && known,
+                armed = if (a.has("a")) a.optBoolean("a", false) else a.optBoolean("on", true),
                 lastFiredAt = a.optLong("t", 0L),
                 remindedEventDays = a.optJSONArray("eventDays")?.let { days ->
                     (0 until days.length()).mapNotNull { i -> days.optLong(i, 0L).takeIf { it > 0L } }.toSet()
@@ -203,9 +206,13 @@ object Codec {
         // widgets were placed before configs existed) are backfilled instead of lost.
         val legacy = WidgetConfigCodec.migrateLegacy(widgets, widgetThemes)
         val widgetConfigs = legacy.filterKeys { it !in decodedConfigs && it !in rawConfigs } + decodedConfigs
+        val dripSymbols = o.optJSONArray("drip")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+        }.orEmpty()
         return UserData(
             listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
             widgetConfigs, rawConfigs, watchlists, activeWatchlistId, detachedIds.intersect(rawConfigs.keys),
+            dripSymbols,
         )
     }
 
@@ -387,6 +394,8 @@ object Codec {
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
         .put("privacyMask", s.privacyMask)
+        .put("appLockEnabled", s.appLockEnabled)
+        .put("hideAppContent", s.hideAppContent)
         .put("chartStyle", encodeChartStyle(s.chartStyle))
         .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
         .put("autoBackup", s.autoBackup.name)
@@ -426,6 +435,8 @@ object Codec {
                 }.distinct().ifEmpty { d.moversCategories }
             },
             privacyMask = o.optBoolean("privacyMask", d.privacyMask),
+            appLockEnabled = o.optBoolean("appLockEnabled", d.appLockEnabled),
+            hideAppContent = o.optBoolean("hideAppContent", d.hideAppContent),
             chartStyle = decodeChartStyle(o.optJSONObject("chartStyle")),
             csvMapping = o.optJSONObject("csvMapping")?.let { m ->
                 val keys = m.keys()
@@ -483,6 +494,7 @@ object Codec {
         putOpt("h", q.dayHigh)
         putOpt("l", q.dayLow)
         putOpt("vol", q.volume)
+        putOpt("avgVol", q.averageVolume)
         putOpt("yh", q.yearHigh)
         putOpt("yl", q.yearLow)
         put("cur", q.currency)
@@ -526,6 +538,7 @@ object Codec {
             dayHigh = number("h"),
             dayLow = number("l"),
             volume = if (o.isNull("vol")) null else o.getLong("vol").takeUnless { legacy && it == 0L },
+            averageVolume = if (o.isNull("avgVol")) null else o.getLong("avgVol").takeUnless { it <= 0L },
             yearHigh = number("yh"),
             yearLow = number("yl"),
             currency = o.optString("cur"),
@@ -574,6 +587,10 @@ object Codec {
         "NEW_52W_LOW" -> AlertKind.LOW_52W
         "EARNINGS_REMINDER" -> AlertKind.EARNINGS
         "DIVIDEND_REMINDER" -> AlertKind.DIVIDEND
+        "VOLUME_SPIKE" -> AlertKind.VOLUME_SPIKE
+        "PORTFOLIO_VALUE_ABOVE" -> AlertKind.PORTFOLIO_ABOVE
+        "PORTFOLIO_VALUE_BELOW" -> AlertKind.PORTFOLIO_BELOW
+        "PORTFOLIO_DAILY_MOVE" -> AlertKind.PORTFOLIO_MOVE
         else -> enumValues<AlertKind>().firstOrNull { it.name == name }
     }
 

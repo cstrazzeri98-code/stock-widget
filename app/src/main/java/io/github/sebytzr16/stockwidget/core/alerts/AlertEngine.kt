@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.core.alerts
 
 import io.github.sebytzr16.stockwidget.core.AlertHit
 import io.github.sebytzr16.stockwidget.core.AlertKind
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
@@ -62,6 +63,8 @@ object AlertEngine {
         val waiting = LinkedHashSet<Long>()
         val updated = alerts.map { alert ->
             if (!alert.enabled) return@map alert
+            // The portfolio kinds are evaluated as a whole by [evaluatePortfolio].
+            if (alert.kind.isPortfolio) return@map alert
             val quote = quotes[alert.symbol]
             if (quote == null || !hasFreshTrade(quote, now, refreshMinutes)) {
                 // Never fire on a stale price: the user would see an old crossing as news.
@@ -70,7 +73,7 @@ object AlertEngine {
             }
             val outcome = evaluateOne(alert, quote, dailyCloses[alert.symbol].orEmpty(), now)
             if (outcome.hit) {
-                hits += AlertHit(alert, quote, outcome.percent, outcome.level)
+                hits += AlertHit(alert, quote, outcome.percent, outcome.level, volumeRatio = outcome.volumeRatio)
                 // A fire-once alert disables itself once it has triggered.
                 if (alert.fireOnce) outcome.alert.copy(enabled = false, armed = false) else outcome.alert
             } else {
@@ -100,6 +103,7 @@ object AlertEngine {
         val hit: Boolean,
         val percent: Double? = null,
         val level: Double? = null,
+        val volumeRatio: Double? = null,
     )
 
     private fun evaluateOne(alert: PriceAlert, q: Quote, closes: List<PricePoint>, now: Long): Outcome =
@@ -113,7 +117,119 @@ object AlertEngine {
             AlertKind.EARNINGS -> reminder(alert, q.earningsDate, q, now)
             AlertKind.DIVIDEND -> reminder(alert, q.dividendDate, q, now)
             AlertKind.LADDER -> ladder(alert, q.price, q.marketTime, now)
+            AlertKind.VOLUME_SPIKE -> volumeSpike(alert, q, now)
+            // Portfolio kinds need the whole portfolio, not one quote; see [evaluatePortfolio].
+            AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE -> Outcome(alert, false)
         }
+
+    /**
+     * Fires when today's [Quote.volume] is at least `value × [Quote.averageVolume]`, at most
+     * once per exchange-local trading day. Missing volume or average volume never fires, so an
+     * unavailable figure is never treated as a spike.
+     */
+    private fun volumeSpike(alert: PriceAlert, q: Quote, now: Long): Outcome {
+        val volume = q.volume
+        val average = q.averageVolume
+        if (volume == null || average == null || volume <= 0L || average <= 0L) return Outcome(alert, false)
+        if (!alert.value.isFinite() || alert.value <= 0.0) return Outcome(alert, false)
+        val zone = exchangeZone(q)
+        val day = localDay(q)
+        // The volume sample must belong to today's exchange-local session. A stale quote kept
+        // fresh by the closed-market window (e.g. Friday's tape on Sunday) must not fire.
+        if (day != eventCalendarDate(now, zone).toString()) return Outcome(alert, false)
+        if (alert.lastFiredDay == day) return Outcome(alert, false)
+        val ratio = volume.toDouble() / average.toDouble()
+        if (ratio < alert.value) return Outcome(alert, false)
+        return Outcome(alert.copy(lastFiredDay = day, lastFiredAt = now), true, volumeRatio = ratio)
+    }
+
+    /**
+     * Evaluates the whole-portfolio alerts against the current total value and its daily move,
+     * both in the home currency. [value] and [changePercent] are null when unknown, and an
+     * unknown figure never fires. Value crossings re-arm like price crossings ([REARM_MARGIN]);
+     * the daily move fires at most once per market session.
+     */
+    fun evaluatePortfolio(
+        alerts: List<PriceAlert>,
+        value: Double?,
+        changePercent: Double?,
+        currency: String,
+        now: Long = System.currentTimeMillis(),
+        // The market session the move was computed from, so a refresh after midnight with the
+        // same quotes does not look like a new day. Null falls back to the device date.
+        sessionDay: String? = null,
+    ): AlertEvaluation {
+        val hits = ArrayList<AlertHit>()
+        val waiting = LinkedHashSet<Long>()
+        val dayKey = sessionDay
+            ?: eventCalendarDate(now, java.time.ZoneId.systemDefault()).toString()
+        val quote = Quote(
+            symbol = PORTFOLIO_SYMBOL,
+            currency = currency,
+            price = value ?: 0.0,
+            fetchedAt = now,
+            marketTime = now,
+        )
+        val updated = alerts.map { alert ->
+            if (!alert.enabled || !alert.kind.isPortfolio) return@map alert
+            val outcome = when (alert.kind) {
+                AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW -> {
+                    if (value == null || !value.isFinite()) {
+                        waiting += alert.id
+                        return@map alert
+                    }
+                    portfolioCrossing(alert, value, above = alert.kind == AlertKind.PORTFOLIO_ABOVE, now)
+                }
+                AlertKind.PORTFOLIO_MOVE -> {
+                    if (changePercent == null || !changePercent.isFinite()) {
+                        waiting += alert.id
+                        return@map alert
+                    }
+                    portfolioDaily(alert, changePercent, dayKey, now)
+                }
+                else -> Outcome(alert, false)
+            }
+            if (outcome.hit) {
+                hits += AlertHit(alert, quote, outcome.percent, outcome.level, portfolioValue = value)
+                if (alert.fireOnce) outcome.alert.copy(enabled = false, armed = false) else outcome.alert
+            } else {
+                outcome.alert
+            }
+        }
+        return AlertEvaluation(hits, updated, waiting)
+    }
+
+    private fun portfolioCrossing(alert: PriceAlert, value: Double, above: Boolean, now: Long): Outcome {
+        // The first valid sample only seeds the crossing: if the total already sits past the
+        // threshold, no crossing happened yet, so the alert waits for the opposite side.
+        val firstSample = alert.lastSampleAt <= 0L
+        val tracked = alert.copy(lastSampleAt = maxOf(alert.lastSampleAt, now))
+        if (above) {
+            if (tracked.armed && value >= tracked.value) {
+                if (firstSample) return Outcome(tracked.copy(armed = false), false)
+                return Outcome(tracked.copy(armed = false, lastFiredAt = now), true, level = value)
+            }
+            if (!tracked.armed && value <= tracked.value * (1.0 - REARM_MARGIN)) {
+                return Outcome(tracked.copy(armed = true), false)
+            }
+        } else {
+            if (tracked.armed && value <= tracked.value) {
+                if (firstSample) return Outcome(tracked.copy(armed = false), false)
+                return Outcome(tracked.copy(armed = false, lastFiredAt = now), true, level = value)
+            }
+            if (!tracked.armed && value >= tracked.value * (1.0 + REARM_MARGIN)) {
+                return Outcome(tracked.copy(armed = true), false)
+            }
+        }
+        return Outcome(tracked, false)
+    }
+
+    private fun portfolioDaily(alert: PriceAlert, percent: Double, dayKey: String, now: Long): Outcome {
+        if (alert.lastFiredDay == dayKey) return Outcome(alert, false)
+        if (abs(percent) < alert.value) return Outcome(alert, false)
+        return Outcome(alert.copy(lastFiredDay = dayKey, lastFiredAt = now), true, percent)
+    }
+
 
     /**
      * The levels of a [AlertKind.LADDER], ascending. Null when the alert's inputs are missing

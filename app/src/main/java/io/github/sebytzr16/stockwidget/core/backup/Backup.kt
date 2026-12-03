@@ -57,6 +57,7 @@ internal data class BackupRestoreTicket(
     val prepared: RestorePreparation,
     val currentLedgerJson: String,
     val currentUser: UserData,
+    val localPrivacyAvailable: Boolean,
 )
 
 internal object Backup {
@@ -161,6 +162,7 @@ internal object Backup {
     /** Builds the exact candidate state before the user confirms. */
     fun prepare(
         bundle: BackupBundle, current: BackupSnapshot, mode: RestoreMode, liveWidgetIds: Set<Int> = emptySet(),
+        localPrivacyAvailable: Boolean = true,
     ): RestorePreparation {
         val imported = bundle.snapshot
         validateSize(imported)
@@ -207,6 +209,7 @@ internal object Backup {
         // Auto-backup names a folder granted on one device; a restore keeps this device's setting
         // instead of importing a URI that cannot be written here, in memory and in the file alike.
         val localAutoBackup = localUser.settings
+        val privacy = if (localPrivacyAvailable) localUser.settings else incomingUser.settings
         val user = bound.copy(
             holdings = holdings,
             settings = bound.settings.copy(
@@ -215,11 +218,16 @@ internal object Backup {
                 autoBackupLastAt = localAutoBackup.autoBackupLastAt,
                 autoBackupLastOk = localAutoBackup.autoBackupLastOk,
                 autoBackupLastName = localAutoBackup.autoBackupLastName,
+                appLockEnabled = privacy.appLockEnabled,
+                hideAppContent = privacy.hideAppContent,
             ),
         )
         val storedUser = if (merging) localJson else incomingJson
         if (merging) {
             incomingJson.keys().forEach { if (!storedUser.has(it)) storedUser.put(it, incomingJson.get(it)) }
+            // The merged DRIP choice is authoritative. An empty merge omits the key from `known`,
+            // so the copied incoming "drip" must not be allowed to survive and re-enable it.
+            storedUser.remove("drip")
         }
         val known = Codec.encodeUserObject(user)
         storedUser.remove("widgetConfigsDetached")

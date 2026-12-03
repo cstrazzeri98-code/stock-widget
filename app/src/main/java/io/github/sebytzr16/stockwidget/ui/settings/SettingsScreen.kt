@@ -83,6 +83,8 @@ import java.util.Currency
 fun SettingsScreen(
     vm: AppViewModel,
     onBack: () -> Unit,
+    onAppLockChange: (Boolean) -> Unit,
+    onHideAppContentChange: (Boolean) -> Unit,
     onBackup: () -> Unit = {},
     onOpen: (String) -> Unit = {},
     onLicenses: () -> Unit = {},
@@ -228,6 +230,22 @@ fun SettingsScreen(
                             onClick = { openNotificationSettings(context) },
                         )
                     }
+                }
+
+                Group(stringResource(R.string.privacy)) {
+                    SwitchRow(
+                        stringResource(R.string.app_lock),
+                        stringResource(R.string.app_lock_hint),
+                        checked = s.appLockEnabled,
+                        onChange = onAppLockChange,
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        stringResource(R.string.hide_app_content),
+                        stringResource(R.string.hide_app_content_hint),
+                        checked = s.hideAppContent,
+                        onChange = onHideAppContentChange,
+                    )
                 }
 
                 Group(stringResource(R.string.group_portfolio_tools)) {

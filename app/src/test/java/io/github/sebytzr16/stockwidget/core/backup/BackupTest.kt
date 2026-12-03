@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.core.backup
 import io.github.sebytzr16.stockwidget.core.AutoBackupFrequency
 import io.github.sebytzr16.stockwidget.core.Codec
 import io.github.sebytzr16.stockwidget.core.FileStore
+import io.github.sebytzr16.stockwidget.core.Holding
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.UserData
 import io.github.sebytzr16.stockwidget.core.WatchItem
@@ -270,6 +271,40 @@ class BackupTest {
         ), events)
     }
 
+    @Test fun mergeKeepsLocalDripChoiceButImportsItForNewHoldings() {
+        fun holding() = Holding(shares = 1.0, avgCost = 10.0)
+        // Locally AAPL exists with DRIP off; the backup chose DRIP on for AAPL and MSFT.
+        val local = snapshot(UserData(holdings = mapOf("AAPL" to holding())))
+        val incomingUser = UserData(
+            holdings = mapOf("AAPL" to holding(), "MSFT" to holding()),
+            dripSymbols = setOf("AAPL", "MSFT"),
+        )
+        val result = Backup.prepare(bundle().copy(snapshot = snapshot(incomingUser)), local, RestoreMode.MERGE)
+        // AAPL keeps the local (off) choice; MSFT, being new, brings its DRIP setting in.
+        assertEquals(setOf("MSFT"), result.user.dripSymbols)
+    }
+
+    @Test fun mergedDripChoiceIsNotReenabledFromTheBackupOnReload() {
+        fun holding() = Holding(shares = 1.0, avgCost = 10.0)
+        // Locally AAPL is off; the backup chose DRIP on for the same holding, so the merge keeps none.
+        val local = snapshot(UserData(holdings = mapOf("AAPL" to holding())))
+        val incomingUser = UserData(holdings = mapOf("AAPL" to holding()), dripSymbols = setOf("AAPL"))
+        val result = Backup.prepare(bundle().copy(snapshot = snapshot(incomingUser)), local, RestoreMode.MERGE)
+        assertTrue(result.user.dripSymbols.isEmpty())
+        // The persisted snapshot must agree, or a restart would re-enable AAPL's reinvestment.
+        assertTrue(Codec.decodeUser(result.snapshot.userJson).dripSymbols.isEmpty())
+    }
+
+    @Test fun unknownSourceRowIsKeptRawInsteadOfFailingTheRestore() {
+        val row = """{"id":"future","symbol":"AAPL","type":"BUY","tradeTime":1,"quantity":"1","unitPrice":"10",""" +
+            """"currency":"USD","fees":"0","source":"FUTURE","status":"CONFIRMED"}"""
+        val ledger = """{"version":1,"transactions":[$row],"plans":[],"occurrences":[]}"""
+        val source = bundle().copy(snapshot = BackupSnapshot(Codec.encodeUser(UserData()), ledger))
+        val result = Backup.prepare(source, empty, RestoreMode.REPLACE)
+        assertEquals(1, result.preview.counts.unknownLedgerRows)
+        assertEquals(row, result.ledger.rawRows.transactions.single().json)
+    }
+
     @Test fun widgetMergeKeepsLocalBindingAndPreservesCollidingImportDetached() {
         val local = WidgetConfig.create(10, WidgetKind.SINGLE)
         val imported = WidgetConfig.create(10, WidgetKind.TWO)
@@ -371,6 +406,28 @@ class BackupTest {
         val none = Backup.prepare(source, current, RestoreMode.REPLACE, liveWidgetIds = emptySet())
         assertTrue(none.user.widgetConfigs.isEmpty())
         assertEquals(0, none.preview.keptLocalWidgets)
+    }
+
+    @Test fun restoreKeepsLocalPrivacySettings() {
+        val local = Settings(appLockEnabled = true, hideAppContent = false)
+        val imported = Settings(appLockEnabled = false, hideAppContent = true)
+        val current = snapshot(UserData(settings = local))
+        val source = bundle().copy(snapshot = snapshot(UserData(settings = imported)))
+        for (mode in RestoreMode.entries) {
+            val restored = Backup.prepare(source, current, mode)
+            assertEquals(local, restored.user.settings)
+            assertEquals(local, Codec.decodeUser(restored.snapshot.userJson).settings)
+        }
+    }
+
+    @Test fun restoreUsesImportedPrivacyWhenLocalSettingsWereUnavailable() {
+        val imported = Settings(appLockEnabled = true, hideAppContent = true)
+        val source = bundle().copy(snapshot = snapshot(UserData(settings = imported)))
+        for (mode in RestoreMode.entries) {
+            val restored = Backup.prepare(source, empty, mode, localPrivacyAvailable = false)
+            assertEquals(imported, restored.user.settings)
+            assertEquals(imported, Codec.decodeUser(restored.snapshot.userJson).settings)
+        }
     }
 
     @Test fun remapNeverDetachesALiveFutureVersionConfig() {
