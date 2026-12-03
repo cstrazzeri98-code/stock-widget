@@ -34,11 +34,13 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -72,9 +74,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Privacy
+import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
@@ -93,8 +99,10 @@ import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.CardTitle
+import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
+import io.github.sebytzr16.stockwidget.ui.detail.AlertSheet
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
 import java.math.BigDecimal
@@ -168,6 +176,19 @@ fun PortfolioScreen(
     val background = MaterialTheme.colorScheme.background
     var holdingSheet by remember { mutableStateOf<HoldingSheetState?>(null) }
     var deleteTarget by remember { mutableStateOf<HoldingAnalytics?>(null) }
+    // A portfolio alert sheet: `adding` for a new one, `editing` for an existing alert.
+    var alertAdding by remember { mutableStateOf(false) }
+    var alertEditing by remember { mutableStateOf<PriceAlert?>(null) }
+    val portfolioAlerts = remember(user.alerts) { user.alerts.filter { it.kind.isPortfolio } }
+    // A synthetic quote carrying the current total, so the sheet can show it and validate.
+    val portfolioValue = summary.marketValue?.toDouble()
+    val portfolioQuote = Quote(
+        symbol = PORTFOLIO_SYMBOL,
+        price = portfolioValue ?: 0.0,
+        currency = home,
+        marketTime = System.currentTimeMillis(),
+        fetchedAt = System.currentTimeMillis(),
+    )
 
     Scaffold(
         containerColor = background,
@@ -198,6 +219,18 @@ fun PortfolioScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "summary") { SummaryCard(summary, mask, ledgerUnavailable) }
+            item(key = "alerts") {
+                PortfolioAlertsCard(
+                    alerts = portfolioAlerts,
+                    home = home,
+                    enabled = user.settings.alertsEnabled,
+                    canAdd = !ledgerUnavailable,
+                    onAdd = { alertAdding = true },
+                    onEdit = { alertEditing = it },
+                    onToggle = { id, on -> vm.setAlertEnabled(id, on) },
+                    onDelete = { vm.deleteAlert(it.id) },
+                )
+            }
             item(key = "actions") {
                 PortfolioActions(
                     inboxCount = inboxCount,
@@ -316,6 +349,23 @@ fun PortfolioScreen(
             dismissButton = {
                 TextButton(onClick = { deleteTarget = null }) { Text(stringResource(R.string.cancel)) }
             },
+        )
+    }
+    if (alertAdding || alertEditing != null) {
+        val editing = alertEditing
+        AlertSheet(
+            q = portfolioQuote,
+            initial = editing,
+            // Portfolio alerts run after each refresh; they need no chart line.
+            kinds = listOf(AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE),
+            privacyMask = mask,
+            onSave = {
+                vm.saveAlert(it)
+                alertAdding = false
+                alertEditing = null
+            },
+            onDismiss = { alertAdding = false; alertEditing = null },
+            onDelete = editing?.let { alert -> { vm.deleteAlert(alert.id); alertEditing = null } },
         )
     }
 }
@@ -507,6 +557,92 @@ private fun Metric(
         }
         Text(value, style = MaterialTheme.typography.bodyLarge, color = color, maxLines = 1)
     }
+}
+
+/** Portfolio-wide value and daily-move alerts, each with its own switch and delete action. */
+@Composable
+private fun PortfolioAlertsCard(
+    alerts: List<PriceAlert>,
+    home: String,
+    enabled: Boolean,
+    canAdd: Boolean,
+    onAdd: () -> Unit,
+    onEdit: (PriceAlert) -> Unit,
+    onToggle: (Long, Boolean) -> Unit,
+    onDelete: (PriceAlert) -> Unit,
+) {
+    val text3 = LocalPalette.current.text3
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_alerts)) {
+            if (canAdd) {
+                TextButton(onClick = onAdd) {
+                    AppIcon(R.drawable.ic_add, null, Modifier.size(18.dp), tint = LocalContentColor.current)
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.add))
+                }
+            }
+        }
+        if (!enabled) {
+            Text(
+                stringResource(R.string.alerts_off_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = text3,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        if (alerts.isEmpty()) {
+            Text(
+                stringResource(R.string.portfolio_alerts_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        alerts.forEach { a ->
+            RowDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { onEdit(a) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(portfolioAlertTitle(a, home), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        portfolioAlertStatus(a),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { onDelete(a) }) {
+                    AppIcon(R.drawable.ic_trash, stringResource(R.string.delete_alert), Modifier.size(20.dp), tint = text3)
+                }
+                Switch(checked = a.enabled, onCheckedChange = { onToggle(a.id, it) })
+            }
+        }
+    }
+}
+
+/** The list label for a portfolio alert, using the home currency for value thresholds. */
+@Composable
+private fun portfolioAlertTitle(a: PriceAlert, home: String): String = when (a.kind) {
+    AlertKind.PORTFOLIO_ABOVE -> stringResource(R.string.alert_portfolio_above_label, Fmt.money(a.value, home))
+    AlertKind.PORTFOLIO_BELOW -> stringResource(R.string.alert_portfolio_below_label, Fmt.money(a.value, home))
+    else -> stringResource(R.string.alert_portfolio_move_label, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+}
+
+/**
+ * The live state of a portfolio alert: a fired crossing waits to re-arm, and a daily move that
+ * already fired today is not "armed" again until the next session.
+ */
+@Composable
+private fun portfolioAlertStatus(a: PriceAlert): String = when {
+    !a.enabled -> stringResource(R.string.alert_off)
+    a.kind == AlertKind.PORTFOLIO_MOVE ->
+        if (a.lastFiredDay != null && a.lastFiredDay == java.time.LocalDate.now().toString()) {
+            stringResource(R.string.portfolio_alert_fired_today)
+        } else {
+            stringResource(R.string.alert_armed_daily)
+        }
+    a.armed -> stringResource(R.string.alert_armed_crossing)
+    else -> stringResource(R.string.alert_fired_rearm_short)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
