@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.data
 import android.content.Context
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
+import io.github.sebytzr16.stockwidget.core.chart.CandleInterval
 import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.FileStore
 import io.github.sebytzr16.stockwidget.core.Codec
@@ -940,6 +941,24 @@ class Repository internal constructor(
         }
         rangeCache[key] = now to series
         return series
+    }
+
+    val supportsCandleHistory: Boolean get() = provider is YahooProvider
+
+    suspend fun candles(symbol: String, size: CandleInterval, range: String): RangeSeries? {
+        val yahoo = provider as? YahooProvider ?: return null
+        val key = "$symbol|candle|${size.name}|$range"
+        val now = System.currentTimeMillis()
+        rangeCache[key]?.let { (time, series) ->
+            if (now - time < 5 * 60_000L) return series
+        }
+        return when (val result = yahoo.candles(symbol, size, range)) {
+            is ProviderResult.Success -> result.value.also { rangeCache[key] = now to it }
+            is ProviderResult.Failure -> when (result.error) {
+                ProviderError.NotFound, ProviderError.Unavailable -> null
+                else -> throw IOException(result.error.message())
+            }
+        }
     }
 
     /** The one-day chart already cached with a quote; other ranges have no offline copy. */

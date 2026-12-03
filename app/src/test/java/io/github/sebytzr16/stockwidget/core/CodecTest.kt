@@ -1,5 +1,8 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.chart.CandleColors
+import io.github.sebytzr16.stockwidget.core.chart.ChartGrid
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.widget.WidgetAppearance
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
@@ -62,6 +65,34 @@ class CodecTest {
 
     @Test
     fun userRoundTrip() = assertEquals(user, Codec.decodeUser(Codec.encodeUser(user)))
+
+    @Test
+    fun userFileBeforeChartStylesKeepsSettingsAndWatchlist() {
+        val legacy = Codec.decodeUser(
+            """{"v":1,"items":[{"s":"AAPL","n":"Apple"}],"settings":{"theme":"DARK","home":"EUR"}}""",
+        )
+        assertEquals(listOf("AAPL"), legacy.items.map { it.symbol })
+        assertEquals(ThemeMode.DARK, legacy.settings.theme)
+        assertEquals("EUR", legacy.settings.homeCurrency)
+        assertEquals(ChartStyle(), legacy.settings.chartStyle)
+    }
+
+    @Test
+    fun customChartStyleRoundTrips() {
+        val style = ChartStyle(
+            body = ChartStyle.HIGH_CONTRAST,
+            border = ChartStyle.MONO,
+            wick = CandleColors(0xFFABCDEF.toInt(), 0xFF555555.toInt()),
+            hollowUp = true,
+            background = 0xFF010203.toInt(),
+            crosshair = 0xFF040506.toInt(),
+            grid = ChartGrid.HORIZONTAL,
+            lastPriceLine = false,
+            lastPriceLabel = false,
+        )
+        val customized = user.copy(settings = user.settings.copy(chartStyle = style))
+        assertEquals(customized, Codec.decodeUser(Codec.encodeUser(customized)))
+    }
 
     @Test
     fun marketRoundTrip() = assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))

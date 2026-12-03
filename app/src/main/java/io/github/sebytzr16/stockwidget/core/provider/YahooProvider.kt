@@ -9,6 +9,8 @@ import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.Series
 import io.github.sebytzr16.stockwidget.core.YahooClient
 import io.github.sebytzr16.stockwidget.core.YahooParser
+import io.github.sebytzr16.stockwidget.core.chart.CandleInterval
+import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.news.NewsDedupe
 import io.github.sebytzr16.stockwidget.core.news.taggedWith
 import kotlinx.coroutines.CancellationException
@@ -16,6 +18,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 import java.io.IOException
+import java.time.DateTimeException
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 class YahooProvider(
     internal val client: YahooClient = YahooClient(),
@@ -64,6 +69,24 @@ class YahooProvider(
         chart.failure()?.let { return@request it }
         val series = withContext(Dispatchers.Default) { YahooParser.toRangeSeries(chart, intraday = intraday) }
             ?: return@request ProviderResult.Failure(ProviderError.Unavailable)
+        ProviderResult.Success(series)
+    }
+
+    suspend fun candles(symbol: String, size: CandleInterval, range: String) = request {
+        val chart = client.chart(symbol, range, size.interval, prePost = false)
+        chart.failure()?.let { return@request it }
+        val series = withContext(Dispatchers.Default) {
+            val parsed = YahooParser.toRangeSeries(chart, minBars = 1) ?: return@withContext null
+            if (size.group == 1) return@withContext parsed
+            val offset = ZoneOffset.ofTotalSeconds(chart.gmtOffsetSec.coerceIn(-64_800, 64_800))
+            val zone = try {
+                chart.exchangeZone?.let { ZoneId.of(it) } ?: offset
+            } catch (_: DateTimeException) {
+                offset
+            }
+            val bars = ChartMath.groupHourlyBars(parsed.bars, size.group, zone)
+            parsed.copy(bars = bars, points = bars.map { PricePoint(it.time, it.close) })
+        } ?: return@request ProviderResult.Failure(ProviderError.Unavailable)
         ProviderResult.Success(series)
     }
 

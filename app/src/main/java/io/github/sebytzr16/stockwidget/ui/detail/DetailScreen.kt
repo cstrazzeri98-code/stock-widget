@@ -73,6 +73,7 @@ import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.chartBars
 import io.github.sebytzr16.stockwidget.core.displaySymbol
@@ -188,6 +189,7 @@ fun DetailScreen(
                 chart = chart,
                 range = range,
                 settings = chartSettings,
+                style = user.settings.chartStyle,
                 onSettings = { chartSettings = it },
                 compare = compare,
                 onScrub = { scrub = it },
@@ -283,7 +285,10 @@ fun DetailScreen(
             // Stacks one window at a time, so the picker never fights the full-screen view.
             onCompare = { fullscreen = false; sheet = "compare" },
             onClearCompare = { vm.clearCompare() },
-            onDismiss = { fullscreen = false },
+            onDismiss = { fullscreen = false; scrub = null },
+            style = user.settings.chartStyle,
+            onStyle = { style -> vm.updateSettings { it.copy(chartStyle = style) } },
+            loadCandles = if (vm.data.supportsCandleHistory) ({ size, period -> vm.data.candles(symbol, size, period) }) else null,
             rangeChips = { RangePicker(range, vm::setRange) },
         )
     }
@@ -392,6 +397,7 @@ private fun ChartSection(
     chart: ChartLoad,
     range: ChartRange,
     settings: ChartSettings,
+    style: ChartStyle,
     onSettings: (ChartSettings) -> Unit,
     compare: List<CompareLine>,
     onScrub: (Long?) -> Unit,
@@ -418,6 +424,7 @@ private fun ChartSection(
                 onCompare = onCompare,
                 onClearCompare = onClearCompare,
                 onFullscreen = onFullscreen,
+                style = style,
             )
             ChartLoad.Loading -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
             ChartLoad.Failed -> Text(stringResource(R.string.chart_failed), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -438,7 +445,8 @@ private fun ChartSection(
         }
         val times = if (window != null) listOf(window.start, (window.start + window.end) / 2, window.end)
         else listOf(points.first().time, points[points.size / 2].time, points.last().time)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        val end = if (style.lastPriceLabel && compare.size < 2) 76.dp else 16.dp
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = end, top = 4.dp, bottom = 4.dp)) {
             times.forEachIndexed { i, t ->
                 if (i > 0) Spacer(Modifier.weight(1f))
                 Text(pointLabel(context, t, range, axis = true), style = MaterialTheme.typography.labelSmall, color = text3)
