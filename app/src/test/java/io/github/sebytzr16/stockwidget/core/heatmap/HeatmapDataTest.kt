@@ -40,4 +40,32 @@ class HeatmapDataTest {
         val entries = HeatmapData.entries(user, market, HeatmapScope.ACTIVE)
         assertEquals(listOf(1.0, 1.0), entries.map { it.weight })
     }
+
+    /** The sector scope always shows the eleven SPDR ETFs, in catalog order, priced or not. */
+    @Test
+    fun sectorsScopeShowsTheElevenSpdrEtfs() {
+        val user = UserData()
+        val market = MarketData(
+            quotes = mapOf("XLK" to Quote("XLK", price = 220.0, previousClose = 200.0)),
+        )
+        val entries = HeatmapData.entries(user, market, HeatmapScope.SECTORS)
+        assertEquals(
+            listOf("XLK", "XLF", "XLV", "XLY", "XLP", "XLE", "XLI", "XLU", "XLRE", "XLC", "XLB"),
+            entries.map { it.symbol },
+        )
+        assertEquals(List(11) { 1.0 }, entries.map { it.weight })
+        // A cached quote gives its move; the rest have none and stay null, never zero.
+        assertEquals(10.0, entries.first { it.symbol == "XLK" }.changePercent!!, 0.0001)
+        assertNull(entries.first { it.symbol == "XLF" }.changePercent)
+    }
+
+    /** A sector label from resources wins, so tiles read "Technology" rather than "XLK". */
+    @Test
+    fun sectorLabelsComeFromTheResolver() {
+        val entries = HeatmapData.entries(UserData(), MarketData(), HeatmapScope.SECTORS) {
+            if (it == "XLK") "Technology" else null
+        }
+        assertEquals("Technology", entries.first { it.symbol == "XLK" }.label)
+        assertEquals("XLF", entries.first { it.symbol == "XLF" }.label)
+    }
 }

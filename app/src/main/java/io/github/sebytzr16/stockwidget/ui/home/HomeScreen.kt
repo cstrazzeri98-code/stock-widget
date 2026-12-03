@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -71,6 +72,7 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Indices
+import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
@@ -80,8 +82,8 @@ import io.github.sebytzr16.stockwidget.ui.IndexChip
 import io.github.sebytzr16.stockwidget.ui.PortfolioUi
 import io.github.sebytzr16.stockwidget.ui.StockRow
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
-import io.github.sebytzr16.stockwidget.ui.components.AutoTicker
 import io.github.sebytzr16.stockwidget.ui.components.Sparkline
+import io.github.sebytzr16.stockwidget.ui.components.TickerHeight
 import io.github.sebytzr16.stockwidget.ui.components.marketDotColor
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
@@ -135,7 +137,7 @@ fun HomeScreen(
         },
         bottomBar = {
             if (!editing) {
-                MoversStrip(ui.movers, ui.moversEnabled, ui.tickerSpeed.dpPerSecond, onOpen, Modifier.navigationBarsPadding())
+                MoversStrip(ui.movers, ui.moversEnabled, onOpen, Modifier.navigationBarsPadding())
             }
         },
     ) { padding ->
@@ -150,14 +152,7 @@ fun HomeScreen(
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                     item(key = "search") { SearchButton(onSearch) }
                     if (ui.indices.isNotEmpty()) item(key = "indices") {
-                        AutoTicker(
-                            items = ui.indices,
-                            key = { it.symbol },
-                            speedDpPerSec = ui.tickerSpeed.dpPerSecond,
-                            enabled = ui.tickerEnabled,
-                            onItemClick = { onOpen(it.symbol) },
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        ) { chip -> IndexCard(chip) }
+                        IndicesStrip(ui.indices, onOpen)
                     }
                     ui.portfolio?.let { p ->
                         item(key = "portfolio") {
@@ -268,12 +263,32 @@ private fun SearchButton(onClick: () -> Unit) {
     }
 }
 
+/**
+ * The fixed index cards above the list: exactly the user's chosen indices, in their order, always
+ * the same on any day. They scroll sideways by hand but never move on their own.
+ */
 @Composable
-private fun IndexCard(c: IndexChip) {
+private fun IndicesStrip(chips: List<IndexChip>, onOpen: (String) -> Unit) {
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // The vertical padding is inside the fixed height, so add it back or the cards are
+        // measured at 40dp and the sparkline clips. The old padding sat outside the 48dp height.
+        modifier = Modifier.fillMaxWidth().height(TickerHeight + 8.dp),
+    ) {
+        items(chips, key = { it.symbol }) { chip ->
+            IndexCard(chip, onClick = { onOpen(chip.symbol) })
+        }
+    }
+}
+
+@Composable
+private fun IndexCard(c: IndexChip, onClick: () -> Unit) {
     val palette = LocalPalette.current
     // Tinted like the stock cards: green when the index is up today, red when down, neutral
     // while the quote is still missing.
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         color = when {
             !c.hasPrice -> MaterialTheme.colorScheme.surfaceContainer
@@ -310,54 +325,62 @@ private fun IndexCard(c: IndexChip) {
 @Composable
 private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy: () -> Unit, onClick: () -> Unit) {
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val today = stringResource(R.string.today)
-    val totalReturn = stringResource(R.string.total_return)
-    val dayColor = trendColor(p.dayUp)
-    val gainColor = trendColor(p.gainUp)
+    val text3 = LocalPalette.current.text3
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.portfolio), style = MaterialTheme.typography.labelMedium, color = secondary, modifier = Modifier.weight(1f))
-            Text(p.currency, style = MaterialTheme.typography.labelSmall, color = secondary)
-            IconButton(onClick = onTogglePrivacy) {
-                AppIcon(
-                    if (privacyMask) R.drawable.ic_eye_off else R.drawable.ic_eye,
-                    stringResource(if (privacyMask) R.string.privacy_show else R.string.privacy_hide),
-                    Modifier.size(18.dp),
-                )
-            }
-        }
-        Row(verticalAlignment = Alignment.Bottom) {
-            Column(Modifier.weight(1f)) {
-                Text(p.total, style = MaterialTheme.typography.headlineLarge, maxLines = 1)
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = secondary)) { append("$today ") }
-                        withStyle(SpanStyle(color = dayColor, fontWeight = FontWeight.Medium)) { append(p.day) }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Text(
-                    buildAnnotatedString {
-                        withStyle(SpanStyle(color = secondary)) { append("$totalReturn ") }
-                        withStyle(SpanStyle(color = gainColor, fontWeight = FontWeight.Medium)) { append(p.gain) }
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (p.partial) {
-                    Text(stringResource(R.string.portfolio_partial), style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3)
+        Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 14.dp)) {
+            // Header and total on one line: the card keeps its height for the figures below.
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(stringResource(R.string.portfolio), style = MaterialTheme.typography.labelMedium, color = secondary)
+                Spacer(Modifier.width(8.dp))
+                Text(p.currency, style = MaterialTheme.typography.labelSmall, color = text3)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onTogglePrivacy, modifier = Modifier.size(36.dp)) {
+                    AppIcon(
+                        if (privacyMask) R.drawable.ic_eye_off else R.drawable.ic_eye,
+                        stringResource(if (privacyMask) R.string.privacy_show else R.string.privacy_hide),
+                        Modifier.size(18.dp),
+                    )
                 }
-                p.warning?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = secondary) }
             }
-            Sparkline(p.series, p.dayUp, Modifier.padding(bottom = 4.dp).size(96.dp, 52.dp))
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(p.total, style = MaterialTheme.typography.headlineLarge, maxLines = 1, modifier = Modifier.weight(1f))
+                Sparkline(p.series, p.dayUp, Modifier.padding(start = 8.dp, bottom = 2.dp).size(96.dp, 48.dp))
+            }
+            // Today's move, all-time gain and the number of holdings in one compact row.
+            Row(
+                Modifier.fillMaxWidth().padding(top = 8.dp, end = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                PortfolioFigure(stringResource(R.string.today), p.day, p.dayUp, Modifier.weight(1f))
+                PortfolioFigure(stringResource(R.string.total_return), p.gain, p.gainUp, Modifier.weight(1f))
+                Column {
+                    Text(stringResource(R.string.portfolio_holdings), style = MaterialTheme.typography.labelSmall, color = text3, maxLines = 1)
+                    Text(
+                        Privacy.masked(privacyMask, p.holdings.toString()),
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (p.partial) {
+                Text(stringResource(R.string.portfolio_partial), style = MaterialTheme.typography.labelSmall, color = text3, modifier = Modifier.padding(top = 4.dp))
+            }
+            p.warning?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = secondary, modifier = Modifier.padding(top = 2.dp)) }
         }
-        }
+    }
+}
+
+/** One labelled figure under the portfolio total: a small caption over the value. */
+@Composable
+private fun PortfolioFigure(label: String, value: String, up: Boolean, modifier: Modifier = Modifier) {
+    Column(modifier) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1)
+        Text(value, style = MaterialTheme.typography.bodyMedium, color = trendColor(up), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -428,6 +451,7 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                     Text(row.display, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(row.source, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 row.holding?.let {
                     Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                 }

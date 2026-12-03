@@ -295,6 +295,7 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrubTime: 
     val q = d.quote
     Column(Modifier.padding(horizontal = 20.dp)) {
         Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(d.source, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (q == null) {
             Text(Fmt.UNAVAILABLE, style = MaterialTheme.typography.displaySmall, modifier = Modifier.padding(top = 6.dp))
             Text(stringResource(R.string.no_data), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

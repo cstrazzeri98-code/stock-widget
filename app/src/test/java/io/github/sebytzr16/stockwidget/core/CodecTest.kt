@@ -94,23 +94,30 @@ class CodecTest {
     @Test
     fun missingTickerSettingsUseDefaults() {
         val decoded = Codec.decodeUser("""{"settings":{"theme":"DARK"}}""")
-        assertTrue(decoded.settings.indexTickerEnabled)
-        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
         assertEquals(Settings.DEFAULT_INDICES, decoded.settings.indices)
     }
 
     @Test
-    fun tickerSettingsRoundTrip() {
-        val settings = Settings(indexTickerEnabled = false, indexTickerSpeed = IndexTickerSpeed.FAST)
+    fun indicesRoundTrip() {
+        val settings = Settings(indices = listOf("GC=F", "BTC-USD", "^FTSE"))
         val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings)))
         assertEquals(settings, decoded.settings)
     }
 
+    /** The old picker had no cap, so a legacy file can list more indices than the strip shows. */
     @Test
-    fun unknownTickerSpeedFallsBackToSlow() {
-        val decoded = Codec.decodeUser("""{"settings":{"ticker":false,"tickerSpeed":"WARP"}}""")
-        assertFalse(decoded.settings.indexTickerEnabled)
-        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
+    fun legacyIndicesOverTheCapAreTrimmedOnDecode() {
+        val many = (1..12).map { "\"^T$it\"" }.joinToString(",")
+        val decoded = Codec.decodeUser("""{"settings":{"indices":[$many]}}""")
+        assertEquals(Settings.MAX_INDICES, decoded.settings.indices.size)
+        assertEquals(Settings.MAX_INDICES, decoded.settings.indices.distinct().size)
+    }
+
+    /** The old scrolling index ticker is gone; its leftover keys must not break decoding. */
+    @Test
+    fun legacyTickerKeysAreIgnored() {
+        val decoded = Codec.decodeUser("""{"settings":{"ticker":false,"tickerSpeed":"WARP","indices":["^GSPC"]}}""")
+        assertEquals(listOf("^GSPC"), decoded.settings.indices)
     }
 
     @Test

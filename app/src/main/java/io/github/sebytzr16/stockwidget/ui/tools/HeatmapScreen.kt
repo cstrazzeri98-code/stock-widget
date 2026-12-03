@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.Sectors
 import io.github.sebytzr16.stockwidget.core.heatmap.HeatColors
 import io.github.sebytzr16.stockwidget.core.heatmap.HeatmapData
 import io.github.sebytzr16.stockwidget.core.heatmap.HeatmapEntry
@@ -60,8 +64,29 @@ import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 fun HeatmapScreen(vm: AppViewModel, onOpen: (String) -> Unit, onBack: () -> Unit) {
     val user by vm.user.collectAsStateWithLifecycle()
     val market by vm.market.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     var scope by rememberSaveable { mutableStateOf(HeatmapScope.ACTIVE) }
-    val entries = remember(user, market, scope) { HeatmapData.entries(user, market, scope) }
+    val sectorLabel: (String) -> String? = remember(context) {
+        { symbol -> Sectors.label(symbol)?.let(context::getString) }
+    }
+    val entries = remember(user, market, scope, sectorLabel) { HeatmapData.entries(user, market, scope, sectorLabel) }
+    // While the SECTORS scope is open, keep the sector ETFs in the tracked set so a full refresh
+    // does not drop their quotes out of the cache and leave the scope as empty tiles.
+    DisposableEffect(scope) {
+        vm.data.setHeatmapSymbols(
+            if (scope == HeatmapScope.SECTORS) Sectors.SYMBOLS.toSet() else emptySet(),
+        )
+        onDispose { vm.data.setHeatmapSymbols(emptySet()) }
+    }
+    // Sector ETFs are not tracked by default; fetch each missing one once per visit. A symbol
+    // that came back is forgotten, so if a later full refresh drops it, one more fetch happens.
+    val requestedSectors = remember { mutableSetOf<String>() }
+    LaunchedEffect(scope, market.quotes) {
+        if (scope != HeatmapScope.SECTORS) return@LaunchedEffect
+        requestedSectors.retainAll { symbol -> symbol !in market.quotes }
+        val missing = Sectors.SYMBOLS.filter { it !in market.quotes && requestedSectors.add(it) }
+        if (missing.isNotEmpty()) vm.data.refresh(force = false, only = missing.toSet())
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -86,6 +111,7 @@ fun HeatmapScreen(vm: AppViewModel, onOpen: (String) -> Unit, onBack: () -> Unit
                     HeatmapScope.ACTIVE to stringResource(R.string.heatmap_scope_active),
                     HeatmapScope.ALL to stringResource(R.string.heatmap_scope_all),
                     HeatmapScope.INDICES to stringResource(R.string.heatmap_scope_indices),
+                    HeatmapScope.SECTORS to stringResource(R.string.heatmap_scope_sectors),
                 ),
                 selected = scope,
                 onSelect = { scope = it },

@@ -71,4 +71,16 @@ class IndicesTest {
         assertFalse(Quote("AAPL", type = "EQUITY").isIndex)
         assertFalse(Quote("BTC-USD", type = "CRYPTOCURRENCY").isIndex)
     }
+
+    @Test
+    fun sectorsAreTheElevenSpdrEtfsInOrder() {
+        assertEquals(
+            listOf("XLK", "XLF", "XLV", "XLY", "XLP", "XLE", "XLI", "XLU", "XLRE", "XLC", "XLB"),
+            Sectors.SYMBOLS,
+        )
+        assertEquals(11, Sectors.ALL.size)
+        assertEquals("xlk", Sectors.info("xlk")?.symbol?.lowercase())
+        assertEquals(null, Sectors.label("AAPL"))
+        assertTrue(Sectors.label("XLK") != null)
+    }
 }

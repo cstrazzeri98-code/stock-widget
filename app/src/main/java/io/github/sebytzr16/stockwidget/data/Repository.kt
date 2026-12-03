@@ -245,6 +245,9 @@ class Repository internal constructor(
     /** Last time a movers fetch was started; throttles foreground retries while offline. */
     private var moversAttemptAt = 0L
 
+    /** Sector ETFs an open heatmap needs; full refreshes keep their quotes while it is open. */
+    private val heatmapSectors = ConcurrentHashMap.newKeySet<String>()
+
     init {
         if (settings.homeCurrency.isBlank()) {
             val home = deviceCurrency()
@@ -708,7 +711,17 @@ class Repository internal constructor(
         (u.items.map { it.symbol } + u.watchlists.flatMap { it.symbols } + u.widgets.values.flatten() +
             u.widgetConfigs.values.flatMap { (it.source as? WidgetSource.Symbols)?.symbols.orEmpty() } +
             u.settings.indices + u.holdings.keys + u.alerts.filter { it.enabled }.map { it.symbol } +
-            moverWidgetSymbols(u, m)).toSet()
+            moverWidgetSymbols(u, m) + heatmapSectors).toSet()
+
+    /**
+     * Sector ETFs to keep tracked while the heatmap's SECTORS scope is on screen, so a full
+     * refresh neither drops their quotes nor leaves the scope as empty tiles. Pass an empty set
+     * when the heatmap closes.
+     */
+    fun setHeatmapSymbols(symbols: Set<String>) {
+        heatmapSectors.clear()
+        heatmapSectors.addAll(symbols)
+    }
 
     /** Quotes a placed movers widget needs for the category it shows, once that list is cached. */
     private fun moverWidgetSymbols(u: UserData, m: MarketData): List<String> =
@@ -1134,6 +1147,19 @@ class Repository internal constructor(
             }
         }
         return (local + remote).distinctBy { it.symbol }
+    }
+
+    /**
+     * Fetches one symbol's quote to confirm it exists and to learn its name. Used when the user
+     * types a symbol that is not tracked yet (e.g. a new default index). A cached, priced quote
+     * for the symbol answers without a request.
+     */
+    suspend fun lookupQuote(symbol: String): Quote? {
+        _market.value.quotes[symbol]?.takeIf { it.hasPrice }?.let { return it }
+        return when (val result = provider.quote(symbol)) {
+            is ProviderResult.Success -> result.value
+            is ProviderResult.Failure -> null
+        }
     }
 
     // ---- Internals --------------------------------------------------------------------

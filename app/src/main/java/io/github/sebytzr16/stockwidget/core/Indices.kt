@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.R
 import java.util.Locale
 
 /** Popular indices: surfaced first in search and offered for the indices strip. */
@@ -56,4 +57,34 @@ object Indices {
                 if (it.symbol == "BTC-USD") "CRYPTOCURRENCY" else "INDEX")
         }
     }
+}
+
+/**
+ * The eleven SPDR sector ETFs the sector heatmap shows, in the usual sector order. Each tracks one
+ * GICS sector, so its price move stands in for the sector's today. [name] is a string resource.
+ */
+object Sectors {
+
+    data class Info(val symbol: String, val name: Int)
+
+    val ALL = listOf(
+        Info("XLK", R.string.sector_technology),
+        Info("XLF", R.string.sector_financials),
+        Info("XLV", R.string.sector_health_care),
+        Info("XLY", R.string.sector_consumer_discretionary),
+        Info("XLP", R.string.sector_consumer_staples),
+        Info("XLE", R.string.sector_energy),
+        Info("XLI", R.string.sector_industrials),
+        Info("XLU", R.string.sector_utilities),
+        Info("XLRE", R.string.sector_real_estate),
+        Info("XLC", R.string.sector_communication_services),
+        Info("XLB", R.string.sector_materials),
+    )
+
+    val SYMBOLS: List<String> = ALL.map { it.symbol }
+
+    fun info(symbol: String): Info? = ALL.firstOrNull { it.symbol == symbol.uppercase(Locale.ROOT) }
+
+    /** The string resource for a sector's name, or null when [symbol] is not a sector ETF. */
+    fun label(symbol: String): Int? = info(symbol)?.name
 }
