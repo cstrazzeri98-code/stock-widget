@@ -148,6 +148,7 @@ object YahooParser {
             symbol = symbol,
             name = name?.takeIf { it.isNotBlank() } ?: chart.longName ?: chart.shortName
                 ?: previous?.name ?: symbol,
+            shortName = chart.shortName ?: previous?.shortName,
             price = price,
             previousClose = chart.previousClose ?: chart.chartPreviousClose
                 ?: cachedSession?.previousClose,

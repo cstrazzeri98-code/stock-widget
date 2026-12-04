@@ -48,9 +48,11 @@ fun WhyMovingCard(
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    if (!MoveExplanation.isLargeMove(quote)) return
+    if (quote == null || !MoveExplanation.isLargeMove(quote)) return
     var clock by remember(now) { mutableLongStateOf(now) }
-    val headlines = MoveExplanation.headlines(news, clock)
+    val headlines = remember(news, clock, quote.symbol, quote.name, quote.shortName, quote.isCrypto) {
+        MoveExplanation.headlines(news, clock, quote)
+    }
     if (headlines.isEmpty()) return
     // Declared after the empty check so the ticker stops as soon as the last headline ages out.
     val lifecycleOwner = LocalLifecycleOwner.current

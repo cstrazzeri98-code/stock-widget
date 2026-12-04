@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
@@ -23,6 +24,7 @@ import io.github.sebytzr16.stockwidget.core.chart.Macd
 import kotlin.math.abs
 
 internal val bollingerColor = Color(0xFF368CAE)
+internal val rsiGuideLevels = listOf(70.0, 30.0)
 private val rsiColor = Color(0xFF9974D1)
 private val macdColor = Color(0xFF368CAE)
 private val signalColor = Color(0xFFE09536)
@@ -55,7 +57,7 @@ internal fun buildRsiPanel(
     val traceTop = minOf(top + labelHeight, (top + bottom) / 2)
     fun y(value: Double) = (bottom - (bottom - traceTop) * value / 100.0).toFloat()
     return ChartOscillatorPanel(
-        top, bottom, floatArrayOf(y(70.0), y(30.0)),
+        top, bottom, rsiGuideLevels.map(::y).toFloatArray(),
         listOfNotNull(pathThrough(xs, values, ::y)?.let { it to rsiColor }),
     )
 }
@@ -93,11 +95,14 @@ internal fun DrawScope.drawOscillator(
     candleWidth: Float,
     grid: Color,
     stroke: Stroke,
+    guideDash: PathEffect? = null,
 ) {
     val guide = grid.copy(alpha = 0.3f)
     val hairline = 1.dp.toPx()
     drawLine(guide, Offset(left, panel.top), Offset(right, panel.top), hairline)
-    for (y in panel.guides) drawLine(guide, Offset(left, y), Offset(right, y), hairline)
+    for (y in panel.guides) {
+        drawLine(guide, Offset(left, y), Offset(right, y), hairline, pathEffect = guideDash)
+    }
     clipRect(left, panel.top, right, panel.bottom) {
         translate(left = panPx) {
             if (panel.histogram.isNotEmpty()) {

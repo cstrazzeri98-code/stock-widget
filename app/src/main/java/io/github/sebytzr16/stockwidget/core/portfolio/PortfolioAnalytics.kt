@@ -10,10 +10,13 @@ import io.github.sebytzr16.stockwidget.core.ledger.LedgerPosition
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionSource
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
+import io.github.sebytzr16.stockwidget.core.ledger.applyLedgerTrade
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.ledger.resolvedLedgerTransactions
+import io.github.sebytzr16.stockwidget.core.tools.SplitEvent
 import java.math.BigDecimal
 import java.math.MathContext
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.ZoneOffset
 
@@ -130,7 +133,8 @@ object PortfolioAnalytics {
         home: String,
         fundamentals: Map<String, Fundamentals> = emptyMap(),
     ): PortfolioAnalyticsSummary {
-        val positions = ledgerPositions(transactions)
+        val trades = transactions.map { it.withMigratedQuoteUnit(quotes[it.symbol]?.currency.orEmpty()) }
+        val positions = ledgerPositions(trades)
         val missingPrices = linkedSetOf<String>()
         val missingFx = linkedSetOf<String>()
         var marketValue: BigDecimal? = null
@@ -169,7 +173,7 @@ object PortfolioAnalytics {
             }
             val quote = quotes[symbol]
             val quoteMajor = quote?.let { Currencies.unit(it.currency).major }.orEmpty()
-            val costCurrency = position.currency.ifBlank { quoteMajor }
+            val costCurrency = position.currency
             val priceMajor = quote?.takeIf { it.hasPrice }?.let { q ->
                 BigDecimal.valueOf(q.price).multiply(factor(q.currency))
             }
@@ -230,7 +234,9 @@ object PortfolioAnalytics {
             }
         } else rows
 
-        val (contributions, contributionsComplete) = netContributions(resolvedLedgerTransactions(transactions), positions, fx, home)
+        val (contributions, contributionsComplete) = netContributions(resolvedLedgerTransactions(trades)) { currency, _ ->
+            rate(fx, currency, home)
+        }
 
         return PortfolioAnalyticsSummary(
             currency = home,
@@ -365,54 +371,65 @@ object PortfolioAnalytics {
         transactions: List<Transaction>,
         closes: Map<String, List<PricePoint>>,
         quotes: Map<String, Quote>,
-        fx: Map<String, Double>,
+        fx: Map<String, List<PricePoint>>,
         home: String,
         from: LocalDate,
         to: LocalDate,
         maxPoints: Int = 120,
         chartCurrency: Map<String, String> = emptyMap(),
+        chartSplits: Map<String, List<SplitEvent>> = emptyMap(),
+        now: Long = System.currentTimeMillis(),
+        provisionalLastBars: Map<String, Long> = emptyMap(),
+        liveFx: Map<String, Double> = emptyMap(),
     ): PortfolioHistory {
         if (from > to) return PortfolioHistory(emptyList(), partial = false)
-        val active = resolvedLedgerTransactions(transactions)
         // Chart bars are in the series' own quote currency (e.g. GBp). The live quote is only a
         // fallback for older callers that do not carry it, so the pence factor cannot be lost.
         fun rawCurrency(symbol: String) = chartCurrency[symbol].orEmpty().ifBlank { quotes[symbol]?.currency.orEmpty() }
-        val byDate = closes.mapValues { (symbol, points) ->
-            val factor = factor(rawCurrency(symbol))
-            points.asSequence()
-                .mapNotNull { point ->
-                    if (!point.price.isFinite() || point.price <= 0.0) return@mapNotNull null
-                    utcDate(point.time) to BigDecimal.valueOf(point.price).multiply(factor)
-                }
-                .sortedBy { it.first }
-                .toList()
+        val active = resolvedLedgerTransactions(transactions).map {
+            it.withMigratedQuoteUnit(quotes[it.symbol]?.currency.orEmpty().ifBlank { rawCurrency(it.symbol) })
         }
-        val positionsBySymbol = ledgerPositions(active)
-        val storedCurrency = positionsBySymbol.mapValues { it.value.currency }
+        val byDate = closes.mapValues { (_, points) -> datedPrices(points) }
+        val fxByDate = fx.mapValues { (_, points) -> datedPrices(points) }
+        val homeMajor = Currencies.unit(home).major
+        val today = utcDate(now)
+        fun rateOn(currency: String, date: LocalDate): BigDecimal? = when (currency) {
+            "" -> null
+            homeMajor -> BigDecimal.ONE
+            else -> priceOn(fxByDate[currency].orEmpty(), date)?.price?.let(BigDecimal::valueOf)
+        }
+        val tradesBySymbol = active.groupBy { it.symbol }
+        val splitsBySymbol = chartSplits.mapValues { (symbol, splits) ->
+            reconcileSplits(splits, tradesBySymbol[symbol].orEmpty())
+        }
+        val splitAdjustmentIds = splitsBySymbol.values.flatten().mapNotNullTo(hashSetOf()) { it.adjustmentId }
+        val unresolvedSplitDates = splitsBySymbol.values.flatten().filterNot { it.matched }.mapTo(hashSetOf()) { it.date }
         val byTradeDate = active.groupBy { utcDate(it.tradeTime) }
         val upto = active.filterTo(mutableListOf()) { utcDate(it.tradeTime) < from }
         var positions = ledgerPositions(upto)
-        var (contributions, contributionsComplete) = netContributions(upto, positions, fx, home, storedCurrency)
+        var (contributions, contributionsComplete) = netContributions(upto, ::rateOn)
         var partial = false
         val points = ArrayList<PortfolioHistoryPoint>()
         var date = from
         while (!date.isAfter(to)) {
             val trades = byTradeDate[date].orEmpty()
-            var obscuredCash = false
+            var obscuredCash = date in unresolvedSplitDates
             if (trades.isNotEmpty()) {
                 upto.addAll(trades)
                 positions = ledgerPositions(upto)
-                val adjustments = trades.filter { it.type == TransactionType.POSITION_ADJUSTMENT }
+                val adjustments = trades.filter {
+                    it.type == TransactionType.POSITION_ADJUSTMENT && it.id !in splitAdjustmentIds
+                }
                 if (adjustments.isNotEmpty() && date > from) {
                     // A manual share edit has no recorded purchase or sale proceeds.
                     val withoutEdits = ledgerPositions(upto.filterNot { it in adjustments })
-                    obscuredCash = adjustments.any { trade ->
+                    obscuredCash = obscuredCash || adjustments.any { trade ->
                         val actual = positions[trade.symbol]?.quantity ?: BigDecimal.ZERO
                         val without = withoutEdits[trade.symbol]?.quantity ?: BigDecimal.ZERO
                         actual.compareTo(without) != 0
                     }
                 }
-                val (flow, known) = netContributions(trades, positions, fx, home, storedCurrency)
+                val (flow, known) = netContributions(trades, ::rateOn)
                 contributions += flow
                 contributionsComplete = contributionsComplete && known
                 obscuredCash = obscuredCash || !known
@@ -424,17 +441,26 @@ object PortfolioAnalytics {
             for ((symbol, position) in positions) {
                 if (position.quantity.signum() <= 0) continue
                 held = true
-                val quote = quotes[symbol]
-                val raw = rawCurrency(symbol)
-                val currency = Currencies.unit(raw).major.ifBlank { position.currency }
-                val price = priceOn(byDate[symbol].orEmpty(), date)
-                    ?: quote?.takeIf { it.hasPrice && date == to }?.let {
-                        BigDecimal.valueOf(it.price).multiply(factor(it.currency))
-                    }
-                val fxRate = if (currency.isBlank()) null else rate(fx, currency, home)
+                val close = priceOn(byDate[symbol].orEmpty(), date)
+                val provisionalAt = provisionalLastBars[symbol]
+                val quote = quotes[symbol]?.takeIf {
+                    it.hasPrice && it.currency.isNotBlank() && date == to &&
+                        it.marketTime in 1L..now && utcDate(it.marketTime) == date &&
+                        (close == null || utcDate(close.time) < date || it.updatesDailyBar(provisionalAt, now))
+                }
+                val raw = quote?.currency ?: rawCurrency(symbol)
+                val currency = Currencies.unit(raw).major
+                val splitBasis = splitBasisOn(splitsBySymbol[symbol].orEmpty(), date)
+                val price = if (splitBasis == null) null else if (quote != null) {
+                    BigDecimal.valueOf(quote.price) * factor(raw)
+                } else close?.let {
+                    BigDecimal.valueOf(it.price).multiply(splitBasis, MC) * factor(raw)
+                }
+                val fxRate = if (date == to && date == today) {
+                    rate(liveFx, currency, homeMajor) ?: rateOn(currency, date)
+                } else rateOn(currency, date)
                 if (price == null) missingPrice = true
-                // A blank chart/quote currency means the bars' unit is unknown: flag the day.
-                if (raw.isBlank() || currency.isBlank() || fxRate == null) missingRate = true
+                if (fxRate == null) missingRate = true
                 if (price != null && fxRate != null) {
                     value = (value ?: BigDecimal.ZERO).add(position.quantity.multiply(price).multiply(fxRate))
                 }
@@ -447,7 +473,7 @@ object PortfolioAnalytics {
             if (!complete) partial = true
             points += PortfolioHistoryPoint(
                 date, value, contributions, complete,
-                if (obscuredCash) null else investmentCash(trades, storedCurrency, fx, home),
+                if (obscuredCash) null else investmentCash(trades, ::rateOn),
             )
             date = date.plusDays(1)
         }
@@ -524,10 +550,7 @@ object PortfolioAnalytics {
 
     private fun netContributions(
         transactions: List<Transaction>,
-        positions: Map<String, LedgerPosition>,
-        fx: Map<String, Double>,
-        home: String,
-        storedCurrency: Map<String, String> = positions.mapValues { it.value.currency },
+        rateOn: (String, LocalDate) -> BigDecimal?,
     ): Pair<BigDecimal, Boolean> {
         var total = BigDecimal.ZERO
         var complete = true
@@ -542,7 +565,7 @@ object PortfolioAnalytics {
             }
             val quantity = trade.quantity ?: continue
             val price = trade.unitPrice ?: continue
-            val amount = cashInHome(quantity * price * sign, trade, storedCurrency, fx, home)
+            val amount = cashInHome(quantity * price * sign, trade, rateOn)
             if (amount == null) {
                 complete = false
                 continue
@@ -554,9 +577,7 @@ object PortfolioAnalytics {
 
     private fun investmentCash(
         trades: List<Transaction>,
-        storedCurrency: Map<String, String>,
-        fx: Map<String, Double>,
-        home: String,
+        rateOn: (String, LocalDate) -> BigDecimal?,
     ): BigDecimal? {
         var total = BigDecimal.ZERO
         val dividends = trades.filter { it.type == TransactionType.DIVIDEND }.associateBy { it.id }
@@ -579,7 +600,7 @@ object PortfolioAnalytics {
                 val dividendRate = dividend?.takeIf {
                     Currencies.unit(it.currency).major == Currencies.unit(trade.currency).major
                 }?.fxRate
-                total += cashInHome(amount, trade, storedCurrency, fx, home, dividendRate) ?: return null
+                total += cashInHome(amount, trade, rateOn, dividendRate) ?: return null
             }
         }
         return total
@@ -588,19 +609,113 @@ object PortfolioAnalytics {
     private fun cashInHome(
         amount: BigDecimal,
         trade: Transaction,
-        storedCurrency: Map<String, String>,
-        fx: Map<String, Double>,
-        home: String,
+        rateOn: (String, LocalDate) -> BigDecimal?,
         linkedFxRate: BigDecimal? = null,
     ): BigDecimal? {
-        val currency = Currencies.unit(trade.currency).major.ifBlank { storedCurrency[trade.symbol].orEmpty() }
+        if (amount.signum() == 0) return BigDecimal.ZERO
+        val currency = Currencies.unit(trade.currency).major
+        if (currency.isBlank()) return null
         val fxRate = trade.fxRate?.takeIf { it.signum() > 0 }
             ?: linkedFxRate?.takeIf { it.signum() > 0 }
-            ?: rate(fx, currency, home) ?: return null
+            ?: rateOn(currency, utcDate(trade.tradeTime)) ?: return null
         return amount * factor(trade.currency) * fxRate
     }
 
-    private fun priceOn(points: List<Pair<LocalDate, BigDecimal>>, date: LocalDate): BigDecimal? {
+    // A blank migrated opening balance retained legacy quote units when no quote was cached.
+    private fun Transaction.withMigratedQuoteUnit(rawCurrency: String): Transaction =
+        if (source == TransactionSource.MIGRATED && type == TransactionType.OPENING_BALANCE &&
+            currency.isBlank() && rawCurrency.isNotBlank()
+        ) {
+            copy(currency = rawCurrency)
+        } else this
+
+    private fun Quote.updatesDailyBar(provisionalAt: Long?, now: Long): Boolean {
+        val session = regular
+        if (provisionalAt == null) return session != null && now in session && marketTime in session
+        if (marketTime < provisionalAt) return false
+        return session == null || (marketTime >= session.start &&
+            (now in session || maxOf(fetchedAt, marketTime) >= session.end))
+    }
+
+    private data class ShareChange(val trade: Transaction, val date: LocalDate, val quantity: BigDecimal)
+
+    private data class HistorySplit(
+        val date: LocalDate,
+        val ratio: BigDecimal,
+        val knownFrom: LocalDate?,
+        val matched: Boolean,
+        val adjustmentId: String? = null,
+    )
+
+    private fun reconcileSplits(events: List<SplitEvent>, trades: List<Transaction>): List<HistorySplit> {
+        val splits = events.filter { it.numerator.signum() > 0 && it.denominator.signum() > 0 }
+            .sortedBy { it.date }
+        if (splits.isEmpty()) return emptyList()
+        val changes = buildList {
+            var position = LedgerPosition()
+            for (trade in trades) {
+                val updated = position.applyLedgerTrade(trade)
+                if (updated.quantity.compareTo(position.quantity) != 0) {
+                    add(ShareChange(trade, utcDate(trade.tradeTime), updated.quantity))
+                }
+                position = updated
+            }
+        }
+        return splits.mapIndexed { index, split ->
+            val ratio = split.numerator.divide(split.denominator, MC)
+            val before = changes.lastOrNull { it.date < split.date }?.quantity ?: BigDecimal.ZERO
+            if (before.signum() == 0) return@mapIndexed HistorySplit(split.date, ratio, split.date, matched = true)
+            val nextSplit = splits.getOrNull(index + 1)?.date
+            val candidates = changes.filter { it.date >= split.date && (nextSplit == null || it.date < nextSplit) }
+            fun isRecordedSplit(change: ShareChange): Boolean =
+                change.trade.type == TransactionType.SPLIT && change.trade.quantity?.let {
+                    val recordedPrecision = it.stripTrailingZeros().scale().coerceAtLeast(1)
+                    split.numerator.divide(split.denominator, recordedPrecision, RoundingMode.HALF_UP)
+                        .compareTo(it) == 0
+                } == true
+            // A dated split row establishes the basis even alongside ordinary trades that day.
+            // A delayed row can only do so if the share count has not changed in the meantime.
+            val matching = candidates.firstOrNull { it.date == split.date && isRecordedSplit(it) }
+                ?: candidates.firstOrNull()?.takeIf {
+                    isRecordedSplit(it) || (it.trade.type == TransactionType.POSITION_ADJUSTMENT &&
+                        (it.quantity * split.denominator).compareTo(before * split.numerator) == 0)
+                }
+            if (matching != null) {
+                HistorySplit(
+                    split.date, ratio, matching.date, matched = true,
+                    adjustmentId = matching.trade.id.takeIf { matching.trade.type == TransactionType.POSITION_ADJUSTMENT },
+                )
+            } else {
+                // A later absolute edit or a new position after exiting can anchor subsequent values.
+                val reset = changes.firstOrNull {
+                    it.date >= split.date &&
+                        (it.trade.type == TransactionType.POSITION_ADJUSTMENT || it.quantity.signum() == 0)
+                }
+                HistorySplit(split.date, ratio, reset?.date, matched = false)
+            }
+        }
+    }
+
+    private fun splitBasisOn(splits: List<HistorySplit>, date: LocalDate): BigDecimal? {
+        var factor = BigDecimal.ONE
+        for (split in splits) {
+            if (date < split.date) {
+                // Yahoo closes use the latest share basis. Restore the basis for this date.
+                factor = factor.multiply(split.ratio, MC)
+            } else if (split.knownFrom == null || date < split.knownFrom) {
+                return null
+            }
+        }
+        return factor
+    }
+
+    private fun datedPrices(points: List<PricePoint>): List<Pair<LocalDate, PricePoint>> = points.asSequence()
+        .filter { it.price.isFinite() && it.price > 0.0 }
+        .sortedBy { it.time }
+        .map { utcDate(it.time) to it }
+        .toList()
+
+    private fun priceOn(points: List<Pair<LocalDate, PricePoint>>, date: LocalDate): PricePoint? {
         var low = 0
         var high = points.size
         while (low < high) {

@@ -64,64 +64,65 @@ fun WatchlistSelector(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box {
-            TextButton(onClick = { menuOpen = true }) {
-                Text(
-                    label(active),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 150.dp),
-                )
-                if (count > 0) Text("  $count", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                Spacer(Modifier.width(4.dp))
-                AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                lists.forEach { list ->
-                    DropdownMenuItem(
-                        text = { Text(label(list)) },
-                        trailingIcon = if (list.id == active.id) {
-                            { AppIcon(R.drawable.ic_check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
-                        } else null,
-                        onClick = {
-                            menuOpen = false
-                            vm.setActiveWatchlist(list.id)
-                        },
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f, fill = false)) {
+                TextButton(onClick = { menuOpen = true }) {
+                    Text(
+                        label(active),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).widthIn(max = 150.dp),
                     )
+                    if (count > 0) Text("  $count", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.watchlist_rename)) },
-                    onClick = {
-                        menuOpen = false
-                        renaming = true
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.watchlist_delete)) },
-                    enabled = active.id != DEFAULT_WATCHLIST_ID,
-                    onClick = {
-                        menuOpen = false
-                        deleting = true
-                    },
-                )
-                onConverter?.let { open ->
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    lists.forEach { list ->
+                        DropdownMenuItem(
+                            text = { Text(label(list)) },
+                            trailingIcon = if (list.id == active.id) {
+                                { AppIcon(R.drawable.ic_check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                            } else null,
+                            onClick = {
+                                menuOpen = false
+                                vm.setActiveWatchlist(list.id)
+                            },
+                        )
+                    }
                     HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text(stringResource(R.string.converter_title)) },
+                        text = { Text(stringResource(R.string.watchlist_rename)) },
                         onClick = {
                             menuOpen = false
-                            open()
+                            renaming = true
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.watchlist_delete)) },
+                        enabled = active.id != DEFAULT_WATCHLIST_ID,
+                        onClick = {
+                            menuOpen = false
+                            deleting = true
+                        },
+                    )
+                    onConverter?.let { open ->
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.converter_title)) },
+                            onClick = {
+                                menuOpen = false
+                                open()
+                            },
+                        )
+                    }
                 }
             }
+            IconButton(onClick = { creating = true }) {
+                AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+            }
         }
-        IconButton(onClick = { creating = true }) {
-            AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-        }
-        Spacer(Modifier.weight(1f))
         trailing()
     }
 

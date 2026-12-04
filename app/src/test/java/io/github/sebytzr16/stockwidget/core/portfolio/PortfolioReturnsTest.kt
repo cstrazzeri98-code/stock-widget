@@ -17,10 +17,10 @@ class PortfolioReturnsTest {
     fun twrCompoundsDailyGainsAfterRemovingDepositsAndAddingWithdrawals() {
         val result = PortfolioReturns.calculate(listOf(
             day(0, "100", "100"),
-            day(1, "160", "150"),  // 10% gain and 50 invested at the close
-            day(2, "124", "110"),  // 2.5% gain and 40 withdrawn at the close
+            day(1, "160", "150"),  // 50 invested at the open
+            day(2, "124", "110"),  // 40 withdrawn at the close
         ))
-        assertEquals(0, "0.1275".toBigDecimal().compareTo(result.twr))
+        assertEquals(164.0 / 150.0 - 1.0, result.twr!!.toDouble(), 1e-12)
     }
 
     @Test
@@ -54,6 +54,34 @@ class PortfolioReturnsTest {
         val result = PortfolioReturns.calculate(listOf(day(0, "100"), day(1, null), day(2, "120")))
         assertEquals(0, "0.20".toBigDecimal().compareTo(result.twr))
         assertNotNull(result.xirr)
+    }
+
+    @Test
+    fun aLargeBuyAtALossStillProducesBothReturns() {
+        val result = PortfolioReturns.calculate(listOf(
+            day(0, "100"), day(365, "900", "1000"), day(455, "900", "1000"),
+        ))
+        assertEquals(900.0 / 1100.0 - 1, result.twr!!.toDouble(), 1e-12)
+        assertNotNull(result.xirr)
+    }
+
+    @Test
+    fun largeInflowsUseTheSameTimingOnBothSidesOfTheCashAmount() {
+        for (closing in listOf("999.99", "1000.00", "1000.01")) {
+            val result = PortfolioReturns.calculate(listOf(day(0, "100"), day(1, closing, "1000")))
+            assertEquals(closing.toDouble() / 1100.0 - 1.0, result.twr!!.toDouble(), 1e-12)
+        }
+    }
+
+    @Test
+    fun missingCashFlowHasAReasonForBothReturns() {
+        val result = PortfolioReturns.calculate(listOf(
+            day(0, "100"), day(360, null).copy(netInvestmentCash = null), day(365, "200"),
+        ))
+        assertNull(result.twr)
+        assertNull(result.xirr)
+        assertEquals(PortfolioReturnIssue.MISSING_CASH_FLOWS, result.twrIssue)
+        assertEquals(PortfolioReturnIssue.MISSING_CASH_FLOWS, result.xirrIssue)
     }
 
     @Test
@@ -99,5 +127,21 @@ class PortfolioReturnsTest {
             listOf(bar(0, 100.0), bar(1, 100.0), bar(2, 100.0)),
         )!!
         assertEquals(listOf(0.0, 0.0, 5.0), comparison.portfolio)
+    }
+
+    @Test
+    fun comparisonRestartsBothLinesAfterAnUnknownShareAdjustment() {
+        fun bar(days: Long, price: Double) = PricePoint(start.plusDays(days).toEpochDay() * 86_400_000, price)
+        val points = listOf(
+            day(0, "100"), day(1, "150").copy(netInvestmentCash = null),
+            day(2, "165"), day(3, null),
+        )
+        val comparison = PortfolioComparison.normalize(points, listOf(bar(0, 80.0), bar(1, 100.0), bar(2, 120.0)))!!
+
+        assertEquals(start.plusDays(1), PortfolioReturns.calculate(points).from)
+        assertEquals(listOf(null, 0.0, 10.0, null), comparison.portfolio)
+        assertEquals(listOf(null, 0.0), comparison.benchmark.take(2))
+        assertEquals(20.0, comparison.benchmark[2]!!, 1e-12)
+        assertNull(comparison.benchmark[3])
     }
 }

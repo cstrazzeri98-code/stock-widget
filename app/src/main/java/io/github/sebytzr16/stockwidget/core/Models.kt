@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.core
 import io.github.sebytzr16.stockwidget.core.chart.ChartBar
 import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
+import io.github.sebytzr16.stockwidget.core.tools.SplitEvent
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import java.math.BigDecimal
 
@@ -63,6 +64,7 @@ data class Quote(
     val dividendDate: Long? = null,
     /** The full 1D chart from this quote's response, kept in memory only. */
     val dayChart: RangeSeries? = null,
+    val shortName: String? = null,
 ) {
     val hasPrice: Boolean get() = price.isFinite() && price > 0.0
 
@@ -398,4 +400,7 @@ data class RangeSeries(
     /** The latest pre-market or after-hours price and its time, on a one-day chart. */
     val extPrice: Double? = null,
     val extTime: Long = 0L,
+    val splits: List<SplitEvent> = emptyList(),
+    /** Time at which Yahoo sampled the last daily bar, when its session was still in progress. */
+    val provisionalLastBarAt: Long? = null,
 )

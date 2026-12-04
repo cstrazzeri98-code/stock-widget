@@ -513,6 +513,7 @@ object Codec {
 
     private fun encodeQuote(q: Quote) = JSONObject().apply {
         put("n", q.name)
+        putOpt("shortName", q.shortName)
         putOpt("p", q.price.takeIf { q.hasPrice })
         putOpt("pc", q.previousClose)
         putOpt("o", q.open)
@@ -557,6 +558,7 @@ object Codec {
         val quote = Quote(
             symbol = symbol,
             name = o.optString("n", symbol),
+            shortName = o.optString("shortName", "").takeIf { it.isNotBlank() },
             price = number("p") ?: 0.0,
             previousClose = number("pc"),
             open = number("o"),

@@ -62,12 +62,18 @@ class YahooProvider(
         ProviderResult.Success(chart.bars.map { PricePoint(it.time, it.close) })
     }
 
-    suspend fun dailySeries(symbol: String, from: Long, until: Long) = request {
-        val chart = client.dailyHistory(symbol, from, until)
+    suspend fun dailySeries(symbol: String) = request {
+        val (sampledAt, chart) = client.portfolioDailyHistory(symbol)
         chart.failure()?.let { return@request it }
         val series = YahooParser.toRangeSeries(chart, maxPoints = Int.MAX_VALUE, minBars = 1)
             ?: return@request ProviderResult.Failure(ProviderError.Unavailable)
-        ProviderResult.Success(series)
+        val last = series.points.last().time
+        val provisional = chart.regular?.let { last in it && sampledAt < it.end }
+            ?: (Math.floorDiv(last, 86_400_000L) == Math.floorDiv(sampledAt, 86_400_000L))
+        ProviderResult.Success(series.copy(
+            splits = chart.events.splits,
+            provisionalLastBarAt = sampledAt.takeIf { provisional },
+        ))
     }
 
     override suspend fun history(symbol: String, range: ChartRange) = request {

@@ -40,7 +40,7 @@ fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition
     }
     for (trade in resolvedLedgerTransactions(transactions, ::flag)) {
         val position = positions[trade.symbol] ?: LedgerPosition()
-        positions[trade.symbol] = position.apply(trade)
+        positions[trade.symbol] = position.applyLedgerTrade(trade)
     }
     return positions.mapValues { (_, position) ->
         val average = if (position.quantity.signum() == 0) BigDecimal.ZERO
@@ -113,7 +113,7 @@ internal fun Transaction.hasRequiredValues(): Boolean = when (type) {
         quantity != null && quantity.signum() >= 0 && unitPrice != null && unitPrice.signum() >= 0
 }
 
-private fun LedgerPosition.apply(trade: Transaction): LedgerPosition {
+internal fun LedgerPosition.applyLedgerTrade(trade: Transaction): LedgerPosition {
     val estimated = containsEstimates || trade.isEstimate
     val monetary = trade.type != TransactionType.SPLIT || trade.fees.signum() != 0
     val unit = Currencies.unit(trade.currency)

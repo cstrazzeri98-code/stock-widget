@@ -354,7 +354,7 @@ private fun PortfolioCard(p: PortfolioUi, privacyMask: Boolean, onTogglePrivacy:
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
         color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
     ) {
         Column(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 14.dp)) {
             // Header and total on one line: the card keeps its height for the figures below.
@@ -444,7 +444,7 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
     val title = stringResource(R.string.watchlist)
     val text3 = LocalPalette.current.text3
     Row(
-        Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -454,6 +454,8 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
             },
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         ListActions(sort, canEdit, onSort, onEdit, onScreen)
     }
@@ -470,10 +472,12 @@ private fun ListActions(sort: SortMode, canEdit: Boolean, onSort: () -> Unit, on
     ) {
         AppIcon(R.drawable.ic_sort, null, Modifier.size(16.dp), tint = LocalContentColor.current)
         Spacer(Modifier.width(6.dp))
-        Text(sortText)
+        Text(sortText, maxLines = 1)
     }
-    TextButton(onClick = onScreen) { Text(stringResource(R.string.screen_open)) }
-    if (canEdit) TextButton(onClick = onEdit) { Text(stringResource(R.string.edit)) }
+    IconButton(onClick = onScreen) {
+        AppIcon(R.drawable.ic_filter, stringResource(R.string.screen_open), Modifier.size(20.dp))
+    }
+    if (canEdit) TextButton(onClick = onEdit) { Text(stringResource(R.string.edit), maxLines = 1) }
 }
 
 @Composable
@@ -511,11 +515,9 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                         }
                         Text(row.display, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    // The company name and the holding summary wrap rather than truncate, so a
-                    // long name stays readable in the room the price column leaves.
-                    Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(row.subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     row.holding?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
                     }
                     row.positionWarning?.let {
                         Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

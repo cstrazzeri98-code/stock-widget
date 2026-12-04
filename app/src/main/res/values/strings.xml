@@ -535,6 +535,12 @@
     <string name="portfolio_twr">TWR</string>
     <string name="portfolio_xirr">XIRR</string>
     <string name="portfolio_return_unavailable">-</string>
+    <string name="portfolio_return_insufficient_history">Not enough history</string>
+    <string name="portfolio_return_missing_flows">Missing cash flow data</string>
+    <string name="portfolio_return_no_solution">Can’t calculate return</string>
+    <string name="portfolio_return_partial_period">Returns from %1$s to %2$s</string>
+    <string name="portfolio_return_loading">Loading history…</string>
+    <string name="portfolio_return_load_failed">History couldn’t load</string>
     <string name="portfolio_value_change">Portfolio value change</string>
     <string name="portfolio_benchmark_selection">Benchmark: %1$s</string>
     <string name="portfolio_benchmark_sp500">S&amp;P 500</string>

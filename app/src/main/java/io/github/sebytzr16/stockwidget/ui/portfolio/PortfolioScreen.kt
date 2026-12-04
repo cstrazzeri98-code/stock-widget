@@ -99,6 +99,7 @@ import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalyticsSummary
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioComparison
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioPerformance
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioReturnIssue
 import io.github.sebytzr16.stockwidget.core.recurring.recurringReviews
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
@@ -112,6 +113,8 @@ import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
 import java.math.BigDecimal
 import java.math.RoundingMode
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -260,7 +263,7 @@ fun PortfolioScreen(
             item(key = "summary") { SummaryCard(summary, mask, ledgerUnavailable) }
             if (!ledgerUnavailable) {
                 item(key = "returns") {
-                    ReturnCards(readyHistory?.performance, range, { range = it }, mask)
+                    ReturnCards(history, range, { range = it }, mask)
                 }
             }
             item(key = "alerts") {
@@ -981,11 +984,17 @@ private fun LegendRow(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReturnCards(
-    performance: PortfolioPerformance?,
+    load: HistoryLoad,
     range: ChartRange,
     onRange: (ChartRange) -> Unit,
     mask: Boolean,
 ) {
+    val performance = (load as? HistoryLoad.Ready)?.history?.performance ?: PortfolioPerformance()
+    val status = when (load) {
+        HistoryLoad.Loading -> R.string.portfolio_return_loading
+        HistoryLoad.Failed -> R.string.portfolio_return_load_failed
+        else -> null
+    }
     Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
@@ -1003,24 +1012,55 @@ private fun ReturnCards(
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            ReturnStat(R.string.portfolio_twr, "time_weighted_return", performance?.twr?.toDouble(), mask, Modifier.weight(1f))
-            ReturnStat(R.string.portfolio_xirr, "money_weighted_return", performance?.xirr, mask, Modifier.weight(1f))
+            ReturnStat(
+                R.string.portfolio_twr, "time_weighted_return", performance.twr?.toDouble(),
+                status ?: returnIssueLabel(performance.twrIssue), mask, Modifier.weight(1f),
+            )
+            ReturnStat(
+                R.string.portfolio_xirr, "money_weighted_return", performance.xirr,
+                status ?: returnIssueLabel(performance.xirrIssue), mask, Modifier.weight(1f),
+            )
+        }
+        val from = performance.from
+        val to = performance.to
+        if (performance.shortened && from != null && to != null && (performance.twr != null || performance.xirr != null)) {
+            val formatter = DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+            Text(
+                stringResource(R.string.portfolio_return_partial_period, from.format(formatter), to.format(formatter)),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
 
+private fun returnIssueLabel(issue: PortfolioReturnIssue?): Int = when (issue) {
+    PortfolioReturnIssue.NOT_ENOUGH_HISTORY -> R.string.portfolio_return_insufficient_history
+    PortfolioReturnIssue.MISSING_CASH_FLOWS -> R.string.portfolio_return_missing_flows
+    PortfolioReturnIssue.NO_RETURN, null -> R.string.portfolio_return_no_solution
+}
+
 @Composable
-private fun ReturnStat(label: Int, term: String, value: Double?, mask: Boolean, modifier: Modifier) {
+private fun ReturnStat(label: Int, term: String, value: Double?, reason: Int, mask: Boolean, modifier: Modifier) {
+    val percent = value?.times(100)?.takeIf(Double::isFinite)
     SectionCard(modifier) {
         CardTitle(stringResource(label)) { InfoTerm(term) }
         Text(
             Privacy.masked(
                 mask,
-                value?.times(100)?.takeIf(Double::isFinite)?.let { Fmt.percent(it) }
+                percent?.let { Fmt.percent(it) }
                     ?: stringResource(R.string.portfolio_return_unavailable),
             ),
             style = MaterialTheme.typography.titleMedium,
         )
+        if (percent == null) {
+            Text(
+                stringResource(reason),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

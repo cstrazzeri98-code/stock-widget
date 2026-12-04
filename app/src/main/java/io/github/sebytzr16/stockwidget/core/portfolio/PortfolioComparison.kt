@@ -11,27 +11,29 @@ data class PortfolioComparison(val portfolio: List<Double?>, val benchmark: List
          * close carries across non-trading days, including the requested starting date.
          */
         fun normalize(history: List<PortfolioHistoryPoint>, benchmark: List<PricePoint>): PortfolioComparison? {
-            if (history.size < 2) return null
+            val (first, last) = PortfolioReturns.returnWindow(history) ?: return null
             val closes = benchmark.filter { it.price.isFinite() && it.price > 0.0 }
                 .sortedBy { it.time }
-                .filter { PortfolioAnalytics.utcDate(it.time) <= history.last().date }
+                .filter { PortfolioAnalytics.utcDate(it.time) <= history[last].date }
             val dated = closes.map { PortfolioAnalytics.utcDate(it.time) }
             var closeIndex = -1
             var baseDay = -1
             var baseClose = -1
             val matched = history.mapIndexed { index, point ->
                 while (closeIndex < dated.lastIndex && dated[closeIndex + 1] <= point.date) closeIndex++
-                if (baseDay == -1 && closeIndex >= 0 && point.marketValue?.signum() == 1) {
+                if (baseDay == -1 && index in first until last && closeIndex >= 0 &&
+                    point.marketValue?.signum() == 1 && point.contributions != null
+                ) {
                     baseDay = index
                     baseClose = closeIndex
                 }
                 closeIndex
             }
-            if (baseDay !in 0 until history.lastIndex) return null
+            if (baseDay == -1) return null
             val normalized = CompareSeries.normalize(closes.subList(baseClose, closes.size)) ?: return null
             // Compare like with like: the portfolio line is the cash-flow-adjusted return
             // chain, not the raw value change that deposits and withdrawals would inflate.
-            val growth = PortfolioReturns.growthChain(history.subList(baseDay, history.size)).series
+            val growth = PortfolioReturns.growthChain(history.subList(baseDay, last + 1)).series
             val hundred = BigDecimal.valueOf(100)
             val portfolio = history.mapIndexed { index, _ ->
                 growth.getOrNull(index - baseDay)?.let { factor ->
@@ -40,7 +42,7 @@ data class PortfolioComparison(val portfolio: List<Double?>, val benchmark: List
                 }
             }
             return PortfolioComparison(portfolio, matched.mapIndexed { index, close ->
-                if (index < baseDay) null else normalized.percent[close - baseClose].takeIf(Double::isFinite)
+                if (index !in baseDay..last) null else normalized.percent[close - baseClose].takeIf(Double::isFinite)
             })
         }
     }

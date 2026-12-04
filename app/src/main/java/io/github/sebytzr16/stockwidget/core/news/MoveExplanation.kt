@@ -36,14 +36,35 @@ object MoveExplanation {
         return exact.abs() >= BigDecimal.valueOf(THRESHOLD)
     }
 
-    /**
-     * The [LIMIT] newest stories from the [WINDOW_MS] before [now], newest first. Items with no
-     * time are ignored, since they cannot be shown as recent.
-     */
-    fun headlines(items: List<NewsItem>, now: Long): List<NewsItem> =
-        items.asSequence()
+    private val companySuffix = Regex(
+        """(?:[,\s]+(?:incorporated|inc|corporation|corp|limited|ltd|plc|llc|class [a-z]|CDR(?: \(CAD Hedged\))?)\.?)+$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Recent stories that mention the ticker or company in their title or summary. */
+    fun headlines(items: List<NewsItem>, now: Long, quote: Quote): List<NewsItem> {
+        val symbol = quote.symbol.removePrefix("^")
+        val ticker = if (quote.isCrypto) symbol.substringBeforeLast('-') else symbol.substringBeforeLast('.')
+        fun mention(pattern: String) = Regex("""(?<![\p{L}\p{N}])$pattern(?![\p{L}\p{N}])""")
+        val matches = buildList {
+            if (ticker.isNotBlank()) {
+                val token = Regex.escape(ticker.uppercase())
+                add(mention(token))
+                add(mention("""(?:\x24|(?:NASDAQ|NYSE|AMEX|TSX|TSXV|LSE):\s*)(?i:$token)"""))
+                if (ticker != symbol) add(mention("(?i:${Regex.escape(symbol)})"))
+            }
+            val names = listOfNotNull(quote.name, quote.shortName).map(String::trim)
+            for (name in (names + names.map { it.replace(companySuffix, "").trim() }).distinct()) {
+                if (name.isNotBlank() && !name.equals(symbol, ignoreCase = true) &&
+                    !name.equals(ticker, ignoreCase = true)
+                ) add(mention("(?i:${Regex.escape(name)})"))
+            }
+        }
+        return items.asSequence()
             .filter { it.time > 0L && it.time >= now - WINDOW_MS && it.time <= now }
+            .filter { item -> matches.any { it.containsMatchIn(item.title) || it.containsMatchIn(item.summary.orEmpty()) } }
             .sortedByDescending { it.time }
             .take(LIMIT)
             .toList()
+    }
 }

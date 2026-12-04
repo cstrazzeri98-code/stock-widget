@@ -159,6 +159,16 @@ class CodecTest {
     @Test
     fun marketRoundTrip() = assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))
 
+    @Test
+    fun shortNameRoundTripsAndDefaultsToNullInOlderMarketFiles() {
+        val quote = Quote("TEST", name = "Example Industrial Holdings Inc.", shortName = "Example Engines")
+        val market = MarketData(quotes = mapOf(quote.symbol to quote))
+        assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))
+
+        val fixture = javaClass.getResource("/market-1.1.2.json")!!.readText()
+        assertEquals(null, Codec.decodeMarket(fixture).quotes.getValue("TEST").shortName)
+    }
+
     /** Per-pair FX times are new: a market.json written before them must still load, with none. */
     @Test
     fun marketFileWithoutFxTimesLoadsWithNoRateTimes() {

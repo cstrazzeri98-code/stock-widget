@@ -590,8 +590,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun ledger(): Ledger? = repo.ledgerSnapshot()
 
     /**
-     * Rebuilds the dashboard history from the cached daily charts. A symbol whose chart cannot
-     * be loaded is simply absent, so its days stay unpriced and the series is marked partial.
+     * Rebuilds the dashboard history from the cached daily charts. Partial fetches leave the
+     * affected holdings unpriced. A failed batch is surfaced to the history screen.
      */
     suspend fun portfolioHistory(range: ChartRange): PortfolioHistory? {
         val ledger = repo.ledgerSnapshot()?.takeUnless { it.isReadOnly } ?: return null
@@ -611,29 +611,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             else -> firstValuation
         }.coerceAtLeast(firstValuation)
         val opening = ledgerPositions(dated.filter { it.first <= from }.map { it.second })
-        val symbols = (opening.filterValues { it.quantity.signum() > 0 }.keys +
-            dated.filter { it.first > from }.map { it.second.symbol }).distinct().take(30)
+        val symbols = opening.filterValues { it.quantity.signum() > 0 }.keys +
+            dated.filter { it.first > from }.map { it.second.symbol }
         if (symbols.isEmpty()) return null
-        val closes = LinkedHashMap<String, List<PricePoint>>()
-        val chartCurrency = LinkedHashMap<String, String>()
-        for (symbol in symbols) {
-            try {
-                repo.portfolioDailySeries(symbol, from, today)?.let {
-                    closes[symbol] = it.points
-                    chartCurrency[symbol] = it.currency
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Partial data is honest: the day is left unpriced and the series is flagged.
-            }
-        }
+        // A split before the selected range can still affect the opening share count.
+        val starts = dated.groupBy { it.second.symbol }.mapValues { (_, trades) -> trades.minOf { it.first } }
+        val series = repo.portfolioDailySeries(symbols.associateWith { starts.getValue(it) }, today)
+        val chartCurrency = series.mapValues { it.value.currency }
         val market = repo.market.value
+        val home = repo.settings.homeCurrency
+        val currencies = chartCurrency.values + dated.mapNotNull { market.quotes[it.second.symbol]?.currency } +
+            dated.map { it.second.currency }
+        val fx = repo.portfolioHistoryFx(currencies, home, inception, today)
         return kotlinx.coroutines.withContext(Dispatchers.Default) {
             PortfolioAnalytics.history(
-                ledger.transactions, closes, market.quotes, market.fx, repo.settings.homeCurrency, from, today,
+                ledger.transactions, series.mapValues { it.value.points }, market.quotes, fx, home, from, today,
                 maxPoints = 0,
                 chartCurrency = chartCurrency,
+                chartSplits = series.mapValues { it.value.splits },
+                provisionalLastBars = series.mapNotNull { (symbol, chart) ->
+                    chart.provisionalLastBarAt?.let { symbol to it }
+                }.toMap(),
+                liveFx = market.fx,
             )
         }
     }

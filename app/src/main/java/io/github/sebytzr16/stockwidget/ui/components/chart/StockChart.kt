@@ -647,6 +647,11 @@ private fun ChartCanvas(
         val volumeLabel = remember(measurer, labelStyle, volumeText) {
             measurer.measure(AnnotatedString(volumeText), labelStyle)
         }
+        val rsiGuideLabels = remember(measurer, labelStyle, labelBackground) {
+            rsiGuideLevels.map { level ->
+                measurer.measure(AnnotatedString(Fmt.number(level, 0)), labelStyle.copy(background = labelBackground))
+            }
+        }
         val drawing = remember(
             bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY,
             padRight, padBottom, positions, priceRange, averageValues, technicals, panelMaxHeight, panelLabelHeight,
@@ -780,6 +785,7 @@ private fun ChartCanvas(
                 drawing = drawing,
                 panPx = panPx,
                 volumeLabel = volumeLabel,
+                rsiGuideLabels = rsiGuideLabels,
                 segmentLabels = placedSegments,
                 lineColor = lineColor,
                 areaBrush = areaBrush,
@@ -1403,6 +1409,7 @@ private fun DrawScope.drawChart(
     // only slides it, so a moving finger never rebuilds an array or a path.
     panPx: Float,
     volumeLabel: TextLayoutResult,
+    rsiGuideLabels: List<TextLayoutResult>,
     segmentLabels: List<SegmentLabel>,
     lineColor: Color,
     areaBrush: Brush,
@@ -1522,7 +1529,11 @@ private fun DrawScope.drawChart(
     }
 
     drawing.rsiPanel?.let {
-        drawOscillator(it, drawing.plotLeft, drawing.plotRight, drawing.xs, panPx, drawing.candleWidth, grid, averageStroke)
+        drawOscillator(it, drawing.plotLeft, drawing.plotRight, drawing.xs, panPx, drawing.candleWidth, grid, averageStroke, dash)
+        it.guides.forEachIndexed { index, y ->
+            val label = rsiGuideLabels[index]
+            drawText(label, topLeft = Offset(drawing.plotRight - label.size.width - 4.dp.toPx(), y - label.size.height / 2f))
+        }
     }
     drawing.macdPanel?.let {
         drawOscillator(it, drawing.plotLeft, drawing.plotRight, drawing.xs, panPx, drawing.candleWidth, grid, averageStroke)

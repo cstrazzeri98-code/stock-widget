@@ -8,10 +8,17 @@ import kotlin.math.exp
 import kotlin.math.expm1
 import kotlin.math.ln1p
 
+enum class PortfolioReturnIssue { NOT_ENOUGH_HISTORY, MISSING_CASH_FLOWS, NO_RETURN }
+
 data class PortfolioPerformance(
     /** Returns as fractions, e.g. 0.05 for 5%. */
     val twr: BigDecimal? = null,
     val xirr: Double? = null,
+    val twrIssue: PortfolioReturnIssue? = PortfolioReturnIssue.NOT_ENOUGH_HISTORY,
+    val xirrIssue: PortfolioReturnIssue? = PortfolioReturnIssue.NOT_ENOUGH_HISTORY,
+    val shortened: Boolean = false,
+    val from: LocalDate? = null,
+    val to: LocalDate? = null,
 )
 
 /**
@@ -25,17 +32,53 @@ internal data class GrowthChain(
     val invested: Boolean,
 )
 
+internal data class ReturnWindow(val first: Int, val last: Int, val interrupted: Boolean)
+
 object PortfolioReturns {
     private val mc = MathContext.DECIMAL128
 
+    internal fun returnWindow(points: List<PortfolioHistoryPoint>): ReturnWindow? {
+        val last = points.indexOfLast { it.marketValue != null && it.contributions != null }
+        if (last <= 0) return null
+        val firstPriced = points.indexOfFirst { it.marketValue != null && it.contributions != null }
+        // An unknown flow breaks the chain. The next complete valuation is a new baseline.
+        val lastUnknownFlow = (last downTo (firstPriced + 1)).firstOrNull {
+            points[it].netInvestmentCash == null || points[it].contributions == null
+        } ?: firstPriced
+        val first = (lastUnknownFlow until last).firstOrNull {
+            points[it].marketValue != null && points[it].contributions != null
+        } ?: last
+        return ReturnWindow(first, last, interrupted = lastUnknownFlow > firstPriced)
+    }
+
     fun calculate(points: List<PortfolioHistoryPoint>): PortfolioPerformance {
-        if (points.size < 2) return PortfolioPerformance()
-        if (points.any { (it.marketValue?.signum() ?: 0) < 0 }) return PortfolioPerformance()
-        val chain = growthChain(points)
+        val (first, last, interrupted) = returnWindow(points) ?: return PortfolioPerformance()
+        if (first == last) {
+            val issue = if (interrupted) PortfolioReturnIssue.MISSING_CASH_FLOWS
+                else PortfolioReturnIssue.NOT_ENOUGH_HISTORY
+            return PortfolioPerformance(twrIssue = issue, xirrIssue = issue)
+        }
+        val window = points.subList(first, last + 1)
+        if (window.any { (it.marketValue?.signum() ?: 0) < 0 }) return PortfolioPerformance()
+        val chain = growthChain(window)
+        val twr = chain.finalFactor?.takeIf { chain.invested }?.subtract(BigDecimal.ONE)
+        val xirr = xirrFor(window)
         return PortfolioPerformance(
-            // A gap can be skipped: the last known factor is still a valid linked return.
-            twr = chain.finalFactor?.takeIf { chain.invested }?.subtract(BigDecimal.ONE),
-            xirr = xirrFor(points),
+            twr = twr,
+            xirr = xirr,
+            twrIssue = when {
+                twr != null -> null
+                chain.invested -> PortfolioReturnIssue.NO_RETURN
+                else -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
+            },
+            xirrIssue = when {
+                xirr != null -> null
+                chain.invested -> PortfolioReturnIssue.NO_RETURN
+                else -> PortfolioReturnIssue.NOT_ENOUGH_HISTORY
+            },
+            shortened = first != 0 || last != points.lastIndex,
+            from = window.first().date,
+            to = window.last().date,
         )
     }
 
@@ -73,10 +116,10 @@ object PortfolioReturns {
                 compounded = null
             } else {
                 val opening = base!!
-                // A newly funded position uses the contribution itself as opening capital,
-                // since the prior close was zero.
-                val denominator = if (opening.signum() == 0) flow else opening
-                val ending = if (opening.signum() == 0) value + segmentCash else value - flow + segmentCash
+                // With close-only valuations, treat net inflows as opening capital and
+                // net outflows as closing cash for every linked interval.
+                val denominator = opening + flow.max(BigDecimal.ZERO)
+                val ending = value - flow.min(BigDecimal.ZERO) + segmentCash
                 if (denominator.signum() > 0 && ending.signum() >= 0) {
                     invested = true
                     compounded = compounded?.multiply(ending.divide(denominator, mc), mc)

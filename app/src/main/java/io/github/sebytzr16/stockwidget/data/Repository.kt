@@ -1185,20 +1185,68 @@ class Repository internal constructor(
 
     val supportsCandleHistory: Boolean get() = provider is YahooProvider
 
-    /** Full daily closes, including a lookback for the close at a weekend or holiday boundary. */
+    /** Daily closes with a local lookback for a weekend or holiday boundary. */
     suspend fun portfolioDailySeries(symbol: String, start: LocalDate, end: LocalDate): RangeSeries? {
         val yahoo = provider as? YahooProvider ?: return null
-        val key = "$symbol|portfolio|$start|$end"
+        val key = "$symbol|portfolio"
         val now = System.currentTimeMillis()
-        rangeCache[key]?.let { (fetched, series) ->
-            if (now - fetched < rangeTtl(ChartRange.M3)) return series
-            rangeCache.remove(key, fetched to series)
-        }
-        val from = start.minusDays(7).toEpochDay() * 86_400_000L
-        val until = end.plusDays(1).toEpochDay() * 86_400_000L
-        return when (val result = yahoo.dailySeries(symbol, from, until)) {
+        val cached = rangeCache[key]?.takeIf { now - it.first < rangeTtl(ChartRange.M3) }?.second
+        val series = cached ?: when (val result = yahoo.dailySeries(symbol)) {
             is ProviderResult.Success -> result.value.also { rangeCache[key] = now to it }
-            is ProviderResult.Failure -> null
+            is ProviderResult.Failure -> throw IOException(result.error.message())
+        }
+        val first = start.minusDays(7)
+        val from = first.toEpochDay() * 86_400_000L
+        val until = end.plusDays(1).toEpochDay() * 86_400_000L
+        val points = series.points.filter { it.time >= from && it.time < until }
+        return series.copy(
+            points = points,
+            bars = series.bars.filter { it.time >= from && it.time < until },
+            splits = series.splits.filter { it.date >= first && it.date <= end },
+            provisionalLastBarAt = series.provisionalLastBarAt.takeIf {
+                points.lastOrNull()?.time == series.points.lastOrNull()?.time
+            },
+        )
+    }
+
+    suspend fun portfolioDailySeries(
+        starts: Map<String, LocalDate>,
+        end: LocalDate,
+        failIfAll: Boolean = true,
+    ): Map<String, RangeSeries> {
+        val results = coroutineScope {
+            starts.map { (symbol, start) ->
+                async {
+                    try {
+                        Result.success(portfolioDailySeries(symbol, start, end)?.let { symbol to it })
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Result.failure(e)
+                    }
+                }
+            }.awaitAll()
+        }
+        val available = results.mapNotNull { it.getOrNull() }.toMap()
+        if (failIfAll && results.isNotEmpty() && results.all { it.isFailure }) {
+            throw results.first().exceptionOrNull()!!
+        }
+        return available
+    }
+
+    /** Daily FX closes, including currencies that appear only in the historical ledger. */
+    suspend fun portfolioHistoryFx(
+        currencies: Collection<String>,
+        home: String,
+        start: LocalDate,
+        end: LocalDate,
+    ): Map<String, List<PricePoint>> {
+        val target = Currencies.unit(home).major
+        val pairs = currencies.map { Currencies.unit(it).major }.distinct()
+            .filter { it.isNotBlank() && it != target }
+            .associateBy { Portfolio.fxSymbol(it, target) }
+        return portfolioDailySeries(pairs.keys.associateWith { start }, end, failIfAll = false).entries.associate { (symbol, series) ->
+            pairs.getValue(symbol) to series.points
         }
     }
 
