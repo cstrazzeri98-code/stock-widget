@@ -119,9 +119,10 @@ fun WatchlistSelector(
                     }
                 }
             }
-            IconButton(onClick = { creating = true }) {
-                AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-            }
+        }
+        // The new-list button sits with the other list actions, just left of sort.
+        IconButton(onClick = { creating = true }, modifier = Modifier.size(40.dp)) {
+            AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
         trailing()
     }
