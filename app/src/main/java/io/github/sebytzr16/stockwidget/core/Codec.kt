@@ -60,6 +60,7 @@ object Codec {
                         .putOpt("lts", it.lastSampleAt.takeIf { at -> at > 0L })
                 )
             }
+            u.unknownAlerts.forEach { put(JSONObject(it.json)) }
         })
         put("notes", JSONObject().apply { u.notes.forEach { (s, n) -> put(s, n) } })
         put("widgets", JSONObject().apply {
@@ -130,10 +131,14 @@ object Codec {
             }
                 ?.takeIf { it.isSnapshotHolding }?.let { s to it }
         }.toMap()
+        val unknownAlerts = mutableListOf<UnknownAlert>()
         val alerts = o.optJSONArray("alerts").objects().mapNotNull { a ->
-            // A kind from a newer build or a spec-shaped file is skipped: keeping it as a
-            // disabled ABOVE alert would let it be saved back as a price rule with a new kind.
-            val kind = alertKind(a.optString("k")) ?: return@mapNotNull null
+            val kind = alertKind(a.optString("k"))
+            if (kind == null) {
+                val id = a.opt("id")?.toString()?.toLongOrNull()?.takeIf { it > 0L }
+                unknownAlerts += UnknownAlert(a.toString(), id)
+                return@mapNotNull null
+            }
             val s = a.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val value = a.optDouble("v", 0.0)
             val storedDays = a.optInt("n", 0)
@@ -225,6 +230,7 @@ object Codec {
             dripSymbols = dripSymbols,
             portfolioBenchmark = o.optString("portfolioBenchmark").takeIf(DeepLinks::isValidSymbol),
             portfolioTargets = targets,
+            unknownAlerts = unknownAlerts,
         )
     }
 
@@ -403,6 +409,8 @@ object Codec {
         .put("sort", s.sort.name)
         .put("watchColumn", s.watchColumn.name)
         .put("indices", JSONArray().apply { s.indices.forEach { put(it) } })
+        .put("ticker", s.indexTickerEnabled)
+        .put("tickerSpeed", s.indexTickerSpeed.name)
         .put("movers", s.moversEnabled)
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
@@ -436,7 +444,9 @@ object Codec {
             watchColumn = enumOr(o.optString("watchColumn"), d.watchColumn),
             indices = if (indices == null) d.indices
             else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } }
-                .take(Settings.MAX_INDICES),
+                .distinct(),
+            indexTickerEnabled = o.optBoolean("ticker", d.indexTickerEnabled),
+            indexTickerSpeed = enumOr(o.optString("tickerSpeed"), d.indexTickerSpeed),
             moversEnabled = o.optBoolean("movers", d.moversEnabled),
             moversRegion = enumOr(o.optString("moversRegion"), d.moversRegion),
             moversCategories = when {

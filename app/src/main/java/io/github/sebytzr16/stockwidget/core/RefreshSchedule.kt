@@ -48,6 +48,15 @@ object RefreshSchedule {
     /** True when the five-minute chain should be kept running. */
     fun usesChain(minutes: Int): Boolean = mode(minutes) != Mode.PERIODIC
 
+    internal enum class Completion { RETRY, CONTINUE_CHAIN, DONE }
+
+    internal fun completion(failed: Boolean, attempt: Int, chain: Boolean, minutes: Int): Completion =
+        when {
+            failed && attempt < 2 -> Completion.RETRY
+            chain && usesChain(minutes) -> Completion.CONTINUE_CHAIN
+            else -> Completion.DONE
+        }
+
     /** The WorkManager period for a periodic setting; five minutes is below its minimum. */
     fun periodicMinutes(minutes: Int): Int = minutes.coerceAtLeast(MIN_PERIODIC_MINUTES)
 

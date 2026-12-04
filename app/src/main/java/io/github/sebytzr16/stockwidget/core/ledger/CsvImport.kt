@@ -171,8 +171,16 @@ data class CsvProfile(
      * Layer the mapping the preview uses: generic guesses, then the preset's known columns, then
      * the user's saved overrides. A saved manual mapping must beat a preset default.
      */
-    fun mapping(suggested: CsvMapping, stored: CsvMapping = CsvMapping(emptyMap())): CsvMapping =
-        CsvMapping(withColumns(suggested).columns + stored.columns)
+    fun mapping(suggested: CsvMapping, stored: CsvMapping = CsvMapping(emptyMap())): CsvMapping {
+        val mapping = CsvMapping(withColumns(suggested).columns + stored.columns)
+        val cost = mapping.column(CsvField.COST)
+        if (cost == null || cost != mapping.column(CsvField.FEES)) return mapping
+        return if (stored.column(CsvField.FEES) == cost && stored.column(CsvField.COST) != cost) {
+            mapping.with(CsvField.COST, null)
+        } else {
+            mapping.with(CsvField.FEES, null)
+        }
+    }
 }
 
 /** Builds the staged preview from a parsed table and the current ledger. */
@@ -1020,6 +1028,26 @@ object CsvMappingRules {
             if (index >= 0 && index !in columns.values) columns[field] = index
         }
         return CsvMapping(columns)
+    }
+
+    /** A bare Cost beside a unit price can be the total basis or a legacy fee column. */
+    fun ambiguousCostColumn(headers: List<String>, suggested: CsvMapping, profile: CsvProfile): Int? {
+        if (profile.source != CsvSource.GENERIC || suggested.column(CsvField.PRICE) == null ||
+            suggested.column(CsvField.FEES) != null
+        ) return null
+        return suggested.column(CsvField.COST)?.takeIf { normalize(headers[it]) == "cost" }
+    }
+
+    fun assignColumn(mapping: CsvMapping, field: CsvField, index: Int?): CsvMapping {
+        val other = when (field) {
+            CsvField.COST -> CsvField.FEES
+            CsvField.FEES -> CsvField.COST
+            else -> null
+        }
+        val resolved = if (index != null && other != null && mapping.column(other) == index) {
+            mapping.with(other, null)
+        } else mapping
+        return resolved.with(field, index)
     }
 
     fun fromStored(stored: Map<String, String>, headers: List<String>): CsvMapping {

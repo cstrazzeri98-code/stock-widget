@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
@@ -56,7 +57,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Indices
-import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import kotlinx.coroutines.CancellationException
@@ -82,7 +82,7 @@ private fun moveInPicked(list: MutableList<String>, symbol: String, step: Int) {
 /**
  * The "Default indices" editor for the home strip. The saved list is exactly [current]'s order.
  * Any Yahoo symbol can be added once a quote lookup confirms it; the chosen cards can be dragged
- * to reorder and long-pressed to remove, up to [Settings.MAX_INDICES].
+ * to reorder and long-pressed to remove.
  *
  * [nameFor] supplies a display name for a symbol already in the list, [lookup] validates and names
  * a typed one. Both are injected so the dialog has no repository dependency of its own.
@@ -97,7 +97,7 @@ fun IndexPickerDialog(
     onDismiss: () -> Unit,
 ) {
     val picked = remember(current) {
-        mutableStateListOf<String>().apply { addAll(current.take(Settings.MAX_INDICES)) }
+        mutableStateListOf<String>().apply { addAll(current.distinct()) }
     }
     val latestPicked by rememberUpdatedState(picked)
     var query by remember { mutableStateOf("") }
@@ -107,10 +107,9 @@ fun IndexPickerDialog(
     val listState = rememberLazyListState()
     var dragging by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
-    val full = picked.size >= Settings.MAX_INDICES
 
     fun add(symbol: String) {
-        if (symbol.isBlank() || symbol in picked || full) return
+        if (symbol.isBlank() || symbol in picked) return
         picked.add(symbol)
     }
 
@@ -121,17 +120,13 @@ fun IndexPickerDialog(
             query = ""
             return
         }
-        if (full) {
-            problem = R.string.indices_full
-            return
-        }
         busy = true
         problem = null
         scope.launch {
             try {
                 when (val result = lookup(symbol)) {
                     is IndexLookupResult.Valid -> {
-                        if (symbol !in latestPicked && latestPicked.size < Settings.MAX_INDICES) latestPicked.add(symbol)
+                        if (symbol !in latestPicked) latestPicked.add(symbol)
                         query = ""
                     }
                     IndexLookupResult.Invalid -> problem = R.string.indices_symbol_invalid
@@ -163,7 +158,7 @@ fun IndexPickerDialog(
                         value = query,
                         onValueChange = { query = it; problem = null },
                         singleLine = true,
-                        enabled = !busy && !full,
+                        enabled = !busy,
                         placeholder = { Text(stringResource(R.string.indices_search_hint)) },
                         keyboardOptions = KeyboardOptions(
                             capitalization = KeyboardCapitalization.Characters,
@@ -176,7 +171,7 @@ fun IndexPickerDialog(
                     if (busy) {
                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                     } else {
-                        TextButton(onClick = { commitQuery() }, enabled = query.isNotBlank() && !full) {
+                        TextButton(onClick = { commitQuery() }, enabled = query.isNotBlank()) {
                             Text(stringResource(R.string.add))
                         }
                     }
@@ -190,7 +185,7 @@ fun IndexPickerDialog(
                     )
                 }
                 Text(
-                    stringResource(R.string.indices_count, picked.size, Settings.MAX_INDICES),
+                    pluralStringResource(R.plurals.indices_count, picked.size, picked.size),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
@@ -202,10 +197,7 @@ fun IndexPickerDialog(
                             symbol = symbol,
                             name = nameFor(symbol),
                             dragging = isDragging,
-                            onRemove = {
-                                picked.remove(symbol)
-                                if (picked.size < Settings.MAX_INDICES) problem = null
-                            },
+                            onRemove = { picked.remove(symbol) },
                             onMoveUp = { moveInPicked(picked, symbol, -1) },
                             onMoveDown = { moveInPicked(picked, symbol, 1) },
                             handle = Modifier.pointerInput(symbol) {
@@ -248,7 +240,6 @@ fun IndexPickerDialog(
                         more.forEach { symbol ->
                             AssistChip(
                                 onClick = { add(symbol) },
-                                enabled = !full,
                                 label = { Text(Indices.short(symbol) ?: displaySymbol(symbol)) },
                                 leadingIcon = { AppIcon(R.drawable.ic_add, null, Modifier.size(16.dp), tint = LocalContentColor.current) },
                             )

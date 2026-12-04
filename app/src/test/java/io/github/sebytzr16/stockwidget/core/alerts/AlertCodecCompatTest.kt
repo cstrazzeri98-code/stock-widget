@@ -91,20 +91,25 @@ class AlertCodecCompatTest {
     }
 
     @Test
-    fun unknownAlertKindIsSkippedAndKnownRowsSurvive() {
-        // A newer build's kind (or a downgrade) is dropped, so it can never be re-enabled or
-        // saved back as a live "above <value>" rule with a rewritten kind.
+    fun unknownAlertKindSurvivesRoundTripWithoutBecomingAnActiveRule() {
         val json = """
             {"alerts":[
-              {"id":4,"s":"AAPL","k":"SOME_FUTURE_KIND","v":5.0,"on":true},
+              {"id":4,"s":"AAPL","k":"SOME_FUTURE_KIND","v":5.0,"on":true,"futureOption":"kept"},
               {"id":5,"s":"AAPL","k":"ABOVE","v":150.0,"on":true}
             ]}
         """.trimIndent()
-        val alerts = Codec.decodeUser(json).alerts
+        val decoded = Codec.decodeUser(json)
+        val alerts = decoded.alerts
         assertEquals(1, alerts.size)
         assertEquals(5L, alerts.single().id)
         assertEquals(AlertKind.ABOVE, alerts.single().kind)
         assertTrue(alerts.single().enabled)
+        val roundTrip = Codec.decodeUser(Codec.encodeUser(decoded))
+        assertEquals(alerts, roundTrip.alerts)
+        val raw = org.json.JSONObject(roundTrip.unknownAlerts.getValue(4L))
+        assertEquals("SOME_FUTURE_KIND", raw.getString("k"))
+        assertEquals("kept", raw.getString("futureOption"))
+        assertTrue(raw.getBoolean("on"))
     }
 
     @Test

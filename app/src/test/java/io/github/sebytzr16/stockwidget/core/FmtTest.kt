@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
@@ -159,6 +160,9 @@ class FmtTest {
         for (bad in listOf("1..2", "1.2.3", "1,,2", "1,2,3", ".5.5", "1.", "1,2.3,4", "12,34.5")) {
             assertEquals(bad, null, Fmt.parse(bad, us))
         }
+        val india = Locale.forLanguageTag("en-IN")
+        assertEquals(1234567.5, Fmt.parse("12,34,567.5", india)!!, 1e-9)
+        assertNull(Fmt.parse("12,34,56.5", india))
         // Still accepts real grouping and either decimal separator.
         assertEquals(1234.5, Fmt.parse("1,234.5", us)!!, 1e-9)
         assertEquals(1234.5, Fmt.parse("1.234,5", Locale.GERMANY)!!, 1e-9)

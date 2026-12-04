@@ -208,6 +208,8 @@ class CodecTest {
     fun missingTickerSettingsUseDefaults() {
         val decoded = Codec.decodeUser("""{"settings":{"theme":"DARK"}}""")
         assertEquals(Settings.DEFAULT_INDICES, decoded.settings.indices)
+        assertFalse(decoded.settings.indexTickerEnabled)
+        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
     }
 
     @Test
@@ -244,19 +246,34 @@ class CodecTest {
         assertFalse(decoded.settings.autoBackupLastOk)
     }
 
-    /** The old picker had no cap, so a legacy file can list more indices than the strip shows. */
     @Test
-    fun legacyIndicesOverTheCapAreTrimmedOnDecode() {
-        val many = (1..12).map { "\"^T$it\"" }.joinToString(",")
-        val decoded = Codec.decodeUser("""{"settings":{"indices":[$many]}}""")
-        assertEquals(Settings.MAX_INDICES, decoded.settings.indices.size)
-        assertEquals(Settings.MAX_INDICES, decoded.settings.indices.distinct().size)
+    fun legacyIndexListKeepsEveryDistinctSymbolInOrder() {
+        val symbols = (1..12).map { "^T$it" }
+        val entries = (symbols + symbols.first()).joinToString(",") { "\"$it\"" }
+        val decoded = Codec.decodeUser("""{"settings":{"indices":[$entries]}}""")
+        assertEquals(symbols, decoded.settings.indices)
+        assertEquals(symbols, Codec.decodeUser(Codec.encodeUser(decoded)).settings.indices)
     }
 
-    /** The old scrolling index ticker is gone; its leftover keys must not break decoding. */
     @Test
-    fun legacyTickerKeysAreIgnored() {
-        val decoded = Codec.decodeUser("""{"settings":{"ticker":false,"tickerSpeed":"WARP","indices":["^GSPC"]}}""")
+    fun legacyTickerSettingsRoundTrip() {
+        for (speed in IndexTickerSpeed.entries) {
+            for (enabled in listOf(false, true)) {
+                val decoded = Codec.decodeUser(
+                    """{"settings":{"ticker":$enabled,"tickerSpeed":"${speed.name}","indices":["^GSPC"]}}""",
+                )
+                assertEquals(listOf("^GSPC"), decoded.settings.indices)
+                assertEquals(enabled, decoded.settings.indexTickerEnabled)
+                assertEquals(speed, decoded.settings.indexTickerSpeed)
+                assertEquals(decoded.settings, Codec.decodeUser(Codec.encodeUser(decoded)).settings)
+            }
+        }
+    }
+
+    @Test
+    fun unknownTickerSpeedFallsBackWithoutDroppingTheIndexSelection() {
+        val decoded = Codec.decodeUser("""{"settings":{"tickerSpeed":"WARP","indices":["^GSPC"]}}""")
+        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
         assertEquals(listOf("^GSPC"), decoded.settings.indices)
     }
 

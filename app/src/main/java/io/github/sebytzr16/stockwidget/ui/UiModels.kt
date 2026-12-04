@@ -9,6 +9,7 @@ import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.DataStatus
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Holding
+import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.MarketHours
@@ -42,7 +43,7 @@ data class StockRow(
     val symbol: String,
     val display: String,
     val name: String,
-    val subtitle: String,
+    val source: String,
     val pinned: Boolean,
     val hasPrice: Boolean,
     val price: String,
@@ -70,6 +71,7 @@ data class IndexChip(
     /** False while the quote is missing: the card shows dashes and a neutral background. */
     val hasPrice: Boolean = true,
     val spark: List<Double> = emptyList(),
+    val holidayHint: Boolean = false,
 )
 
 /** One item in the home-screen movers strip. [up] is null when Yahoo reported no change. */
@@ -115,6 +117,8 @@ data class HomeUi(
     /** The list in its saved order (pinned first), for edit mode. */
     val editRows: List<EditItem> = emptyList(),
     val indices: List<IndexChip> = emptyList(),
+    val indexTickerEnabled: Boolean = false,
+    val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     val portfolio: PortfolioUi? = null,
     val portfolioWarning: String? = null,
     val status: String? = null,
@@ -232,7 +236,7 @@ object Ui {
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
         // One chip per chosen index, even before its quote arrives: dropping it would make the
         // row appear or disappear and shift the whole list.
-        val indices = settings.indices.take(Settings.MAX_INDICES).map { s ->
+        val indices = settings.indices.distinct().map { s ->
             val q = m.quotes[s]?.takeIf { it.hasPrice }
             IndexChip(
                 symbol = s,
@@ -242,6 +246,7 @@ object Ui {
                 up = q?.isUp ?: true,
                 hasPrice = q != null,
                 spark = q?.intraday?.map { it.price }.orEmpty(),
+                holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
             )
         }
         val summary = Portfolio.summarize(u.holdings, m.quotes, m.fx, settings.homeCurrency)
@@ -292,6 +297,8 @@ object Ui {
             rows = rows,
             editRows = editRows,
             indices = indices,
+            indexTickerEnabled = settings.indexTickerEnabled,
+            indexTickerSpeed = settings.indexTickerSpeed,
             portfolio = portfolio,
             portfolioWarning = portfolioWarning,
             status = primary?.let { q -> status?.let { statusText(context, q, it.phase, it.until, now, withExchange = true) } },
@@ -444,12 +451,11 @@ object Ui {
     ): StockRow {
         val has = q != null && q.hasPrice
         val ext = if (has && extHours) ext(context, q!!, now, true, detailed = false) else null
-        val subtitle = item.name.takeIf { it.isNotBlank() }.orEmpty()
         return StockRow(
             symbol = item.symbol,
             display = displaySymbol(item.symbol),
             name = item.name,
-            subtitle = subtitle,
+            source = sourceLabel(context, q),
             pinned = item.pinned,
             hasPrice = has,
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,

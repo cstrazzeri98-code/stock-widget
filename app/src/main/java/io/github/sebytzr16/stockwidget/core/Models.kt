@@ -215,7 +215,7 @@ enum class SortMode { CUSTOM, NAME, CHANGE, PRICE, VALUE }
 /** The secondary figure shown under the price on each home watchlist row. */
 enum class WatchColumn { DAY_CHANGE, MARKET_CAP, PE, DIVIDEND_YIELD, VOLUME, RANGE_52W }
 
-/** How fast the market-movers strip scrolls, in device-independent pixels per second. */
+/** How fast the market ticker strips scroll, in device-independent pixels per second. */
 enum class IndexTickerSpeed(val dpPerSecond: Float) {
     SLOW(12f),
     NORMAL(24f),
@@ -236,8 +236,11 @@ data class Settings(
     val sort: SortMode = SortMode.CUSTOM,
     /** The secondary metric under each home row's price; [WatchColumn.DAY_CHANGE] is the original. */
     val watchColumn: WatchColumn = WatchColumn.DAY_CHANGE,
-    /** The fixed index cards above the list, in the user's order; see [Settings.DEFAULT_INDICES]. */
+    /** The index cards above the list, in the user's order; see [Settings.DEFAULT_INDICES]. */
     val indices: List<String> = DEFAULT_INDICES,
+    /** Automatically scrolls the index cards when enabled. */
+    val indexTickerEnabled: Boolean = false,
+    val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     /** The home-screen movers strip; on by default, all provider categories shown. */
     val moversEnabled: Boolean = true,
     val moversRegion: MoverRegion = MoverRegion.US,
@@ -262,9 +265,6 @@ data class Settings(
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
-
-        /** Most indices the home strip can show; the picker refuses more. */
-        const val MAX_INDICES = 8
 
         /**
          * Categories shown in this order by default. Trending comes last because Yahoo's
@@ -313,7 +313,21 @@ data class UserData(
     val dripSymbols: Set<String> = emptySet(),
     val portfolioBenchmark: String? = null,
     val portfolioTargets: Map<String, BigDecimal> = emptyMap(),
+    /** Alert rows from a newer build, kept in their original format and never evaluated. */
+    val unknownAlerts: List<UnknownAlert> = emptyList(),
 )
+
+/** The original alert object and its reserved ID, when it has a positive integer ID. */
+data class UnknownAlert(val json: String, val id: Long?)
+
+internal fun UserData.alertIds(): Set<Long> =
+    alerts.mapTo(mutableSetOf()) { it.id } + unknownAlerts.mapNotNull { it.id }
+
+internal fun nextAlertId(usedIds: Set<Long>): Long {
+    val highest = usedIds.maxOrNull()?.coerceAtLeast(0L) ?: 0L
+    if (highest < Long.MAX_VALUE) return highest + 1L
+    return generateSequence(1L) { it + 1L }.first { it !in usedIds }
+}
 
 /** The last fetched market data. Rebuilt on every refresh. */
 data class MarketData(

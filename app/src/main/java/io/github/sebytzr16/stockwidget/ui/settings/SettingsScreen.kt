@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.BuildConfig
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Currencies
+import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MoverCategory
 import io.github.sebytzr16.stockwidget.core.RefreshSchedule
@@ -161,10 +162,14 @@ fun SettingsScreen(
                     RowDivider()
                     ValueRow(
                         stringResource(R.string.default_indices),
-                        stringResource(R.string.default_indices_hint, Settings.MAX_INDICES),
+                        stringResource(R.string.default_indices_hint),
                         s.indices.joinToString(", ") { Indices.short(it) ?: it.removePrefix("^") }.ifEmpty { stringResource(R.string.indices_hidden) },
                         onClick = { dialog = "indices" },
                     )
+                    RowDivider()
+                    SwitchRow(stringResource(R.string.index_ticker), stringResource(R.string.index_ticker_hint), s.indexTickerEnabled) { on ->
+                        update { it.copy(indexTickerEnabled = on) }
+                    }
                     RowDivider()
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
@@ -198,6 +203,22 @@ fun SettingsScreen(
                             moversSummary,
                             onClick = { dialog = "moversCategories" },
                         )
+                    }
+                    if (s.moversEnabled || s.indexTickerEnabled) {
+                        RowDivider()
+                        Column(Modifier.padding(16.dp)) {
+                            Text(stringResource(R.string.ticker_speed), style = MaterialTheme.typography.bodyLarge)
+                            Segmented(
+                                options = listOf(
+                                    IndexTickerSpeed.SLOW to stringResource(R.string.ticker_speed_slow),
+                                    IndexTickerSpeed.NORMAL to stringResource(R.string.ticker_speed_normal),
+                                    IndexTickerSpeed.FAST to stringResource(R.string.ticker_speed_fast),
+                                ),
+                                selected = s.indexTickerSpeed,
+                                onSelect = { speed -> update { it.copy(indexTickerSpeed = speed) } },
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            )
+                        }
                     }
                 }
 
@@ -305,7 +326,7 @@ fun SettingsScreen(
             current = s.indices,
             nameFor = { symbol -> Indices.POPULAR.firstOrNull { it.symbol == symbol }?.name ?: displaySymbol(symbol) },
             lookup = { symbol -> validateIndexSymbol(vm, symbol) },
-            onSave = { list -> update { it.copy(indices = list.take(Settings.MAX_INDICES)) }; dialog = null },
+            onSave = { list -> update { it.copy(indices = list) }; dialog = null },
             onDismiss = { dialog = null },
         )
         "moversCategories" -> MoversCategoriesDialog(

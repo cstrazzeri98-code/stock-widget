@@ -99,6 +99,8 @@ private data class ImportSession(
     val style: DecimalStyle,
     val profile: CsvProfile,
     val plan: CsvImportPlan,
+    val preset: CsvMapping,
+    val ambiguousCost: Int?,
 )
 
 /** What the menu asked the document picker for, so the picked file is handled as that. */
@@ -233,9 +235,11 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                     // a quantity). A later manual remap in the dialog overrides these.
                     val profile = CsvProfiles.detect(table.headers)
                     // Generic guesses, then the preset's defaults, then the user's saved overrides.
-                    val mapping = profile.mapping(suggested, stored)
+                    val ambiguousCost = CsvMappingRules.ambiguousCostColumn(table.headers, suggested, profile)
+                    val preset = if (ambiguousCost == null) suggested else suggested.with(CsvField.COST, null)
+                    val mapping = profile.mapping(preset, stored)
                     importSession = withContext(Dispatchers.Default) {
-                        session(currentLedger, table, mapping, profile)
+                        session(currentLedger, table, mapping, profile, profile.withColumns(preset), ambiguousCost)
                     }
                 }
                 ImportFile.Kind.UNKNOWN -> vm.message(R.string.msg_csv_import_failed)
@@ -417,7 +421,7 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
         ImportDialog(
             session = current,
             onMapping = { field, index ->
-                val mapping = current.mapping.with(field, index)
+                val mapping = CsvMappingRules.assignColumn(current.mapping, field, index)
                 val style = detectStyle(current.table, mapping)
                 // Planning walks every row against the whole ledger, so keep it off the main thread.
                 scope.launch {
@@ -443,9 +447,8 @@ fun TransactionsScreen(vm: AppViewModel, initialSymbol: String?, onBack: () -> U
                 val chosen = current.plan.selection(reconcileLines)
                 // Persist only the user's own remaps, not the preset defaults: those are re-applied
                 // from the detected profile and would otherwise override a later file's preset.
-                val preset = current.profile.withColumns(CsvMappingRules.suggest(current.table.headers))
                 vm.updateSettings {
-                    it.copy(csvMapping = current.mapping.overrides(preset).stored(current.table.headers))
+                    it.copy(csvMapping = current.mapping.overrides(current.preset).stored(current.table.headers))
                 }
                 vm.importTransactions(chosen.transactions, chosen.reconcileEstimateIds)
                 importSession = null
@@ -507,6 +510,8 @@ private fun session(
     table: CsvTable,
     mapping: CsvMapping,
     profile: CsvProfile,
+    preset: CsvMapping,
+    ambiguousCost: Int?,
 ): ImportSession {
     val style = detectStyle(table, mapping)
     return ImportSession(
@@ -515,6 +520,8 @@ private fun session(
         style = style,
         profile = profile,
         plan = planImport(ledger, table, mapping, style, profile = profile),
+        preset = preset,
+        ambiguousCost = ambiguousCost,
     )
 }
 
@@ -786,6 +793,9 @@ private fun ImportDialog(
     // estimate in place next to its confirmed copy (double counting).
     var reconcileLines by remember(session) { mutableStateOf(session.plan.defaultReconcileLines) }
     val importable = session.plan.importable
+    val cost = session.ambiguousCost
+    val needsCostChoice = cost != null && session.mapping.column(CsvField.COST) != cost &&
+        session.mapping.column(CsvField.FEES) != cost
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(24.dp), color = LocalPalette.current.sheet, modifier = Modifier.fillMaxWidth().heightIn(max = 620.dp)) {
             Column(Modifier.padding(16.dp)) {
@@ -806,6 +816,23 @@ private fun ImportDialog(
                     TypeChoice(assumed = session.plan.assumedType ?: TransactionType.BUY, onPick = onAssumedType)
                 }
                 LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp)) {
+                    if (needsCostChoice && cost != null) {
+                        item {
+                            Text(
+                                stringResource(R.string.csv_cost_needed, session.table.headers[cost]),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                            Row {
+                                TextButton(onClick = { onMapping(CsvField.COST, cost) }) {
+                                    Text(stringResource(R.string.csv_field_cost))
+                                }
+                                TextButton(onClick = { onMapping(CsvField.FEES, cost) }) {
+                                    Text(stringResource(R.string.csv_field_fees))
+                                }
+                            }
+                        }
+                    }
                     item {
                         Text(stringResource(R.string.csv_map_title), style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 4.dp))
                     }
@@ -835,7 +862,7 @@ private fun ImportDialog(
                     TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
                     FilledTonalButton(
                         onClick = { onConfirm(reconcileLines) },
-                        enabled = session.plan.canImport,
+                        enabled = session.plan.canImport && !needsCostChoice,
                         modifier = Modifier.padding(start = 8.dp),
                     ) { Text(stringResource(R.string.csv_preview_confirm, importable.size)) }
                 }

@@ -35,6 +35,8 @@ import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.StorageNotice
 import io.github.sebytzr16.stockwidget.core.StorageNoticeKind
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.alertIds
+import io.github.sebytzr16.stockwidget.core.nextAlertId
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.alerts.AlertEngine
 import io.github.sebytzr16.stockwidget.core.alerts.AlertEvaluation
@@ -589,7 +591,7 @@ class Repository internal constructor(
     }
 
     fun addAlert(symbol: String, kind: AlertKind, value: Double, periodDays: Int = 0) = update(EFFECT_NONE) { cur ->
-        val id = (cur.alerts.maxOfOrNull { it.id } ?: 0L) + 1L
+        val id = nextAlertId(cur.alertIds())
         cur.copy(alerts = cur.alerts + PriceAlert(
             id, symbol, kind, value,
             periodDays = periodDays.coerceIn(0, 30),
@@ -636,7 +638,7 @@ class Repository internal constructor(
                 existing.kind != expected.kind || existing.value != expected.value)
         ) return@update cur
         if (existing == null) {
-            val id = (cur.alerts.maxOfOrNull { it.id } ?: 0L) + 1L
+            val id = nextAlertId(cur.alertIds())
             cur.copy(alerts = cur.alerts + alert.copy(
                 id = id,
                 baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol]),

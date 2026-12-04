@@ -50,6 +50,7 @@ import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 fun MoversStrip(
     movers: List<MoversUi>,
     enabled: Boolean,
+    speed: IndexTickerSpeed,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -69,7 +70,7 @@ fun MoversStrip(
             AutoTicker(
                 items = current.items,
                 key = { it.symbol },
-                speedDpPerSec = IndexTickerSpeed.SLOW.dpPerSecond,
+                speedDpPerSec = speed.dpPerSecond,
                 enabled = enabled,
                 onItemClick = { onOpen(it.symbol) },
                 modifier = Modifier.fillMaxWidth(),

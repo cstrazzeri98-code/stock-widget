@@ -49,6 +49,19 @@ class BackupTest {
     private val rawRow = """ { "id": "future", "type": "FUTURE_EVENT", "exact": 1.2300, "metadata": ["a,b", {"nested":true}] } """
     private val empty = snapshot()
 
+    @Test fun mergeKeepsUnsupportedAlertsAndLocalRulesWinIdConflicts() {
+        val current = Codec.decodeUser(
+            """{"alerts":[{"id":1,"s":"AAPL","k":"ABOVE","v":200},{"id":2,"s":"AAPL","k":"FUTURE","v":10}]}""",
+        )
+        val incoming = Codec.decodeUser(
+            """{"alerts":[{"id":1,"s":"MSFT","k":"FUTURE","v":20},{"id":2,"s":"MSFT","k":"BELOW","v":300},{"id":3,"s":"MSFT","k":"FUTURE","v":30}]}""",
+        )
+        val merged = mergeBackupUsers(current, incoming)
+        assertEquals(current.alerts, merged.alerts)
+        assertEquals(current.unknownAlerts + (3L to incoming.unknownAlerts.getValue(3L)), merged.unknownAlerts)
+        assertEquals(merged.unknownAlerts, Codec.decodeUser(Codec.encodeUser(merged)).unknownAlerts)
+    }
+
     @Test fun roundTripKeepsRawLedgerAndWidgetConfigs() {
         val installed = WidgetConfig.create(10, WidgetKind.SINGLE)
         val missing = WidgetConfig.create(20, WidgetKind.TWO)

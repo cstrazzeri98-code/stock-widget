@@ -387,6 +387,7 @@
     <!-- Price source -->
     <string name="data_source_yahoo">Yahoo</string>
     <string name="data_source_yahoo_exchange">Yahoo · %1$s</string>
+    <string name="data_source_details">Quote source and exchange</string>
 
     <!-- Share -->
     <string name="share">Share</string>
@@ -447,15 +448,24 @@
     <string name="indices_dialog_hint">Shown above your list, always in this order. Drag to reorder and long-press to remove.</string>
     <string name="indices_more">More indices</string>
     <string name="default_indices">Default indices</string>
-    <string name="default_indices_hint">The index cards above your list. Up to %1$d.</string>
+    <string name="default_indices_hint">The index cards above your list</string>
     <string name="indices_search_hint">Add a symbol, e.g. GC=F or BTC-USD</string>
-    <string name="indices_count">%1$d of %2$d</string>
-    <string name="indices_full">Remove one first to add another.</string>
+    <plurals name="indices_count">
+        <item quantity="one">%d selected index</item>
+        <item quantity="other">%d selected indices</item>
+    </plurals>
+    <string name="index_ticker">Scrolling index ticker</string>
+    <string name="index_ticker_hint">Automatically scrolls the index cards above your list</string>
+    <string name="ticker_speed">Scrolling speed</string>
+    <string name="ticker_speed_slow">Slow</string>
+    <string name="ticker_speed_normal">Normal</string>
+    <string name="ticker_speed_fast">Fast</string>
     <string name="indices_symbol_invalid">No quote for that symbol. Check the ticker.</string>
     <string name="indices_symbol_failed">Couldn\'t check that symbol. Check your connection and try again.</string>
     <string name="remove_symbol">Remove %1$s</string>
     <string name="drag_to_reorder">Drag to reorder %1$s</string>
     <string name="holiday_calendar_missing">Holiday calendar not covered</string>
+    <string name="holiday_calendar_explanation">Market status uses regular trading hours for this exchange and may be inaccurate on market holidays.</string>
     <string name="extended_hours">Pre- and after-hours prices</string>
     <string name="extended_hours_hint">Shown in the app, for markets that report them</string>
     <string name="group_refresh">Background refresh</string>
@@ -750,6 +760,7 @@
     <string name="csv_field_quantity">Quantity</string>
     <string name="csv_field_price">Price</string>
     <string name="csv_field_cost">Total cost</string>
+    <string name="csv_cost_needed">Does “%1$s” mean total cost or fees?</string>
     <string name="csv_field_currency">Currency</string>
     <string name="csv_field_fees">Fees</string>
     <string name="csv_field_fx">FX rate</string>

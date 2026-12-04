@@ -221,6 +221,15 @@ class ImportFileTest {
     }
 
     @Test
+    fun legacyTradeCostColumnStillImportsAsACharge() {
+        val table = CsvTables.parse("Date,Symbol,Type,Quantity,Price,Cost,Currency\n2026-01-10,AAPL,BUY,10,150,2,USD\n")
+        val mapping = CsvMappingRules.suggest(table.headers)
+        val draft = planImport(Ledger(), table, mapping, DecimalStyle.DOT).importable.single().draft!!
+        assertEquals(0, BigDecimal("150").compareTo(draft.unitPrice))
+        assertEquals(0, BigDecimal("2").compareTo(draft.fees))
+    }
+
+    @Test
     fun delimiterIsChosenFromTheHeaderNotFromADataNote() {
         // 1 header comma vs. 2 semicolons inside a data note: the header must win.
         val table = CsvTables.parse("symbol,note\nAAPL,a;b;c\n")

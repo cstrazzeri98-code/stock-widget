@@ -267,8 +267,12 @@ object Fmt {
         val integer = if (grouping != null && grouping in whole) {
             val groups = whole.split(grouping)
             if (groups.size == 1) whole else {
-                if (groups[0].isEmpty() || groups[0].length > 3) return null
-                if (groups.drop(1).any { it.length != 3 }) return null
+                val first = groups.first().length
+                val western = first in 1..3 && groups.drop(1).all { it.length == 3 }
+                val indian = locale.country == "IN" && grouping == groupingSeparator &&
+                    first in 1..2 && groups.last().length == 3 &&
+                    groups.subList(1, groups.lastIndex).all { it.length == 2 }
+                if (!western && !indian) return null
                 if (groups.any { group -> group.any { !it.isDigit() } }) return null
                 groups.joinToString("")
             }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyRow
@@ -120,8 +121,8 @@ private data class TickerEntry<T>(val copy: Int, val item: T)
  *
  * The ticker only renders [items]; all data loading stays with the caller. [key] must be stable
  * for an item's identity (e.g. its symbol): it is the LazyRow key and the signal for re-measuring
- * when the set of items changes. Callers should add their own horizontal padding to [modifier] so
- * the loop seam is not affected by content padding.
+ * when the set of items changes. [itemWidthFraction] sizes cards against the bounded row viewport
+ * when supplied, and otherwise lets their content determine the width.
  */
 @Composable
 fun <T> AutoTicker(
@@ -132,6 +133,8 @@ fun <T> AutoTicker(
     onItemClick: (T) -> Unit,
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = TickerHeight,
+    contentPadding: PaddingValues = PaddingValues(),
+    itemWidthFraction: Float? = null,
     itemContent: @Composable (T) -> Unit,
 ) {
     val context = LocalContext.current
@@ -149,19 +152,17 @@ fun <T> AutoTicker(
     val signature = remember(items) { items.map(key) }
     var fits by remember { mutableStateOf(true) }
     var measured by remember { mutableStateOf(false) }
-    var paused by remember { mutableStateOf(false) }
-    val resumeJob = remember { arrayOfNulls<Job>(1) }
+    val animate = enabled && !reducedMotion
+    var paused by remember(animate) { mutableStateOf(false) }
+    val resumeJob = remember(animate) { arrayOfNulls<Job>(1) }
 
     // Measured at the start of the row while a single copy is on screen: scrolling means the
     // content is wider than the row. Resetting on a signature change also discards a restored
     // scroll position and a "fits" value that may be stale for the new widths.
-    LaunchedEffect(signature) {
+    LaunchedEffect(signature, animate) {
         fits = true
         measured = false
-        if (signature.isEmpty()) {
-            measured = true
-            return@LaunchedEffect
-        }
+        if (!animate || signature.isEmpty()) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo }
             .first { info -> info.totalItemsCount == signature.size && info.visibleItemsInfo.isNotEmpty() }
         listState.scrollToItem(0)
@@ -169,7 +170,6 @@ fun <T> AutoTicker(
         measured = true
     }
 
-    val animate = enabled && !reducedMotion
     val copies = TickerMath.displayCopies(items.size, fits, animate, measured)
     val entries = remember(items, copies) {
         val repeated = TickerMath.repeat(items, copies)
@@ -202,33 +202,35 @@ fun <T> AutoTicker(
         }
     }
 
+    val pauseOnTouch = if (animate) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                // Observe the gesture without consuming movement from the LazyRow.
+                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                paused = true
+                resumeJob[0]?.cancel()
+                do {
+                    val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                } while (event.changes.any { it.pressed })
+                resumeJob[0] = scope.launch {
+                    delay(TickerMath.RESUME_DELAY_MS)
+                    paused = false
+                }
+            }
+        }
+    } else {
+        Modifier
+    }
     LazyRow(
         state = listState,
-        modifier = modifier
-            .height(height)
-            // Keyed on Unit: a quote update must never cancel the gesture (and its resume job)
-            // while a finger is down, which would leave the row paused.
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    // Observe the initial pass so the LazyRow still gets the touch for swiping.
-                    awaitFirstDown(pass = PointerEventPass.Initial)
-                    paused = true
-                    resumeJob[0]?.cancel()
-                    do {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                    } while (event.changes.any { it.pressed })
-                    resumeJob[0] = scope.launch {
-                        delay(TickerMath.RESUME_DELAY_MS)
-                        paused = false
-                    }
-                }
-            },
+        modifier = modifier.height(height).then(pauseOnTouch),
+        contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         items(entries, key = { entry -> "${entry.copy}:${key(entry.item)}" }) { entry ->
+            val width = if (itemWidthFraction != null) Modifier.fillParentMaxWidth(itemWidthFraction) else Modifier
             Box(
-                Modifier
-                    .fillMaxHeight()
+                width.fillMaxHeight()
                     .clickable(role = Role.Button) { onItemClick(entry.item) },
             ) {
                 itemContent(entry.item)
