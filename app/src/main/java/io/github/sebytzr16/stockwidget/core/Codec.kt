@@ -378,6 +378,7 @@ object Codec {
         .put("alerts", s.alertsEnabled)
         .put("home", s.homeCurrency)
         .put("sort", s.sort.name)
+        .put("watchColumn", s.watchColumn.name)
         .put("indices", JSONArray().apply { s.indices.forEach { put(it) } })
         .put("movers", s.moversEnabled)
         .put("moversRegion", s.moversRegion.name)
@@ -401,6 +402,8 @@ object Codec {
             alertsEnabled = o.optBoolean("alerts", d.alertsEnabled),
             homeCurrency = o.optString("home", d.homeCurrency),
             sort = enumOr(o.optString("sort"), d.sort),
+            // Files written before the setting existed show the original day change.
+            watchColumn = enumOr(o.optString("watchColumn"), d.watchColumn),
             indices = if (indices == null) d.indices
             else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } }
                 .take(Settings.MAX_INDICES),

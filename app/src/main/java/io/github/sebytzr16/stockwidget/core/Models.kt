@@ -182,6 +182,9 @@ enum class WidgetTheme { SYSTEM, LIGHT, DARK, BLACK }
 
 enum class SortMode { CUSTOM, NAME, CHANGE, PRICE, VALUE }
 
+/** The secondary figure shown under the price on each home watchlist row. */
+enum class WatchColumn { DAY_CHANGE, MARKET_CAP, PE, DIVIDEND_YIELD, VOLUME, RANGE_52W }
+
 /** How fast the market-movers strip scrolls, in device-independent pixels per second. */
 enum class IndexTickerSpeed(val dpPerSecond: Float) {
     SLOW(12f),
@@ -201,6 +204,8 @@ data class Settings(
     /** Currency portfolio totals are shown in; empty until first launch picks the device's. */
     val homeCurrency: String = "",
     val sort: SortMode = SortMode.CUSTOM,
+    /** The secondary metric under each home row's price; [WatchColumn.DAY_CHANGE] is the original. */
+    val watchColumn: WatchColumn = WatchColumn.DAY_CHANGE,
     /** The fixed index cards above the list, in the user's order; see [Settings.DEFAULT_INDICES]. */
     val indices: List<String> = DEFAULT_INDICES,
     /** The home-screen movers strip; on by default, all provider categories shown. */

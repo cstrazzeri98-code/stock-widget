@@ -93,6 +93,24 @@ class FmtTest {
     }
 
     @Test
+    fun signedParsingKeepsALeadingMinus() {
+        assertEquals(-2.0, Fmt.parseSigned("-2", us)!!, 1e-9)
+        assertEquals(-2.5, Fmt.parseSigned("-2.5", us)!!, 1e-9)
+        assertEquals(-2.5, Fmt.parseSigned(Fmt.MINUS + "2.5", us)!!, 1e-9)
+        assertEquals(3.0, Fmt.parseSigned("+3", us)!!, 1e-9)
+        assertEquals(2.0, Fmt.parseSigned("2", us)!!, 1e-9)
+        assertEquals(null, Fmt.parseSigned("", us))
+        assertEquals(null, Fmt.parseSigned("-", us))
+        assertEquals(null, Fmt.parseSigned("abc", us))
+    }
+
+    @Test
+    fun signedNumbersDoNotHideANegativeValue() {
+        assertEquals("12.50", Fmt.signedNumber(12.5, 2, us))
+        assertEquals("−12.50", Fmt.signedNumber(-12.5, 2, us))
+    }
+
+    @Test
     fun exactHoldingInputRoundTripsWithTheLocaleDecimalSeparator() {
         val quantity = "1.234".toBigDecimal()
         for ((locale, prefill) in listOf(Locale.GERMANY to "1,234", Locale.US to "1.234")) {

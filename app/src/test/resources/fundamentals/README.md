@@ -2,8 +2,10 @@
 
 One sample per instrument family: `aapl.json` (equity), `spy.json` (ETF), `gspc.json`
 (index) and `btc-usd.json` (crypto). Each is a live `v10/finance/quoteSummary` response
-for `QuoteSummaryParser.MODULES`, captured verbatim (all modules, all fields, `fmt`
-strings included) so `QuoteSummaryParserTest` pins the field names Yahoo actually sends.
+captured verbatim (all requested modules, all fields, `fmt` strings included) so
+`QuoteSummaryParserTest` pins the field names Yahoo actually sends. `earningsHistory` was
+added to `QuoteSummaryParser.MODULES` after these snapshots were taken, so they do not
+contain it; that module is exercised by the hand-written payloads in the test instead.
 
 Capture procedure (public symbols only, no personal data, no credentials in the repo):
 

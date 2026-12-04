@@ -202,6 +202,21 @@ class CodecTest {
     }
 
     @Test
+    fun watchColumnRoundTripsAndOlderFilesDefaultToDayChange() {
+        // Files written before the setting existed show the original day change.
+        assertEquals(WatchColumn.DAY_CHANGE, Codec.decodeUser("""{"items":[]}""").settings.watchColumn)
+        assertEquals(WatchColumn.DAY_CHANGE, Codec.decodeUser("""{"settings":{"theme":"DARK"}}""").settings.watchColumn)
+        // An unknown value (a downgrade) falls back instead of failing the whole file.
+        assertEquals(WatchColumn.DAY_CHANGE, Codec.decodeUser("""{"settings":{"watchColumn":"GONE"}}""").settings.watchColumn)
+        // Every choice survives a save and load.
+        WatchColumn.entries.forEach { column ->
+            val settings = Settings(watchColumn = column)
+            val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings))).settings
+            assertEquals(column, decoded.watchColumn)
+        }
+    }
+
+    @Test
     fun refreshIntervalFromOlderAndNewerFilesDecodes() {
         fun every(json: String) = Codec.decodeUser(json).settings.refreshMinutes
         // Values written by older builds keep their meaning.

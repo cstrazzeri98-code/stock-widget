@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -63,6 +64,7 @@ import io.github.sebytzr16.stockwidget.core.MoverCategory
 import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
+import io.github.sebytzr16.stockwidget.core.WatchColumn
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
@@ -165,6 +167,13 @@ fun SettingsScreen(
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
                     }
+                    RowDivider()
+                    ValueRow(
+                        stringResource(R.string.watch_column_title),
+                        stringResource(R.string.watch_column_hint),
+                        stringResource(watchColumnLabel(s.watchColumn)),
+                        onClick = { dialog = "watchColumn" },
+                    )
                 }
 
                 Group(stringResource(R.string.group_movers)) {
@@ -278,6 +287,11 @@ fun SettingsScreen(
             onSave = { list -> update { it.copy(moversCategories = list) }; dialog = null },
             onDismiss = { dialog = null },
         )
+        "watchColumn" -> WatchColumnDialog(
+            current = s.watchColumn,
+            onPick = { column -> update { it.copy(watchColumn = column) }; dialog = null },
+            onDismiss = { dialog = null },
+        )
     }
 }
 
@@ -360,6 +374,47 @@ private fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<M
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
     )
+}
+
+@Composable
+private fun WatchColumnDialog(current: WatchColumn, onPick: (WatchColumn) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.watch_column_title)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                Text(
+                    stringResource(R.string.watch_column_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                WatchColumn.entries.forEach { column ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .selectable(selected = column == current, onClick = { onPick(column) }, role = Role.RadioButton),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = column == current, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(watchColumnLabel(column)), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@StringRes
+private fun watchColumnLabel(column: WatchColumn): Int = when (column) {
+    WatchColumn.DAY_CHANGE -> R.string.watch_column_day_change
+    WatchColumn.MARKET_CAP -> R.string.watch_column_market_cap
+    WatchColumn.PE -> R.string.watch_column_pe
+    WatchColumn.DIVIDEND_YIELD -> R.string.watch_column_yield
+    WatchColumn.VOLUME -> R.string.watch_column_volume
+    WatchColumn.RANGE_52W -> R.string.watch_column_range
 }
 
 @StringRes

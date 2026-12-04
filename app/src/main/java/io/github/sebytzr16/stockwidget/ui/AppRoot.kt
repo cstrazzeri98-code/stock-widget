@@ -54,6 +54,7 @@ import io.github.sebytzr16.stockwidget.ui.portfolio.PortfolioScreen
 import io.github.sebytzr16.stockwidget.ui.recurring.PlansScreen
 import io.github.sebytzr16.stockwidget.ui.recurring.RecurringInbox
 import io.github.sebytzr16.stockwidget.ui.search.SearchScreen
+import io.github.sebytzr16.stockwidget.ui.screener.ScreenerScreen
 import io.github.sebytzr16.stockwidget.ui.settings.LicensesScreen
 import io.github.sebytzr16.stockwidget.ui.settings.SettingsScreen
 import io.github.sebytzr16.stockwidget.ui.backup.BackupScreen
@@ -81,6 +82,7 @@ object Routes {
     const val BACKUP = "backup"
     const val LICENSES = "licenses"
     const val HEATMAP = "heatmap"
+    const val SCREENER = "screener"
     private const val DETAIL = "detail:"
     private const val TRANSACTIONS_SYMBOL = "transactions:"
 
@@ -198,6 +200,7 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                     onSettings = { push(Routes.SETTINGS) },
                     onPortfolio = { push(Routes.PORTFOLIO) },
                     onHeatmap = { push(Routes.HEATMAP) },
+                    onScreen = { push(Routes.SCREENER) },
                 )
                 Routes.SEARCH -> SearchScreen(vm, onBack = ::pop, onOpen = ::open)
                 Routes.FEED -> FeedScreen(vm, onBack = ::pop)
@@ -228,6 +231,7 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                 Routes.COMPARE -> CompareScreen(vm, onBack = ::pop)
                 Routes.GLOSSARY -> GlossaryScreen(onBack = ::pop)
                 Routes.HEATMAP -> HeatmapScreen(vm, onOpen = ::open, onBack = ::pop)
+                Routes.SCREENER -> ScreenerScreen(vm, onBack = ::pop, onOpen = ::open)
                 else -> {
                     val transactionsSymbol = Routes.transactionsSymbolOf(route)
                     if (transactionsSymbol != null) {

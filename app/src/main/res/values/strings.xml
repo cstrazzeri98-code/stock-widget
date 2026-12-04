@@ -1106,4 +1106,49 @@
     <string name="trend_up" translatable="false">▲</string>
     <string name="trend_down" translatable="false">▼</string>
     <string name="detail_data_time">Last trade %1$s · may be delayed</string>
+
+    <!-- Watchlist secondary column -->
+    <string name="watch_column_title">Row metric</string>
+    <string name="watch_column_hint">Shown under each price. Values come from cached data; missing figures show as “—”.</string>
+    <string name="watch_column_day_change">Day change</string>
+    <string name="watch_column_market_cap">Market cap</string>
+    <string name="watch_column_pe">P/E</string>
+    <string name="watch_column_yield">Yield</string>
+    <string name="watch_column_volume">Volume</string>
+    <string name="watch_column_range">52w</string>
+
+    <!-- Screener -->
+    <string name="screen_title">Screen</string>
+    <string name="screen_open">Screen your lists</string>
+    <string name="screen_empty">No symbols match these filters.</string>
+    <string name="screen_no_data">Screen fills in once quotes and fundamentals are cached. Open a stock to load its fundamentals.</string>
+    <string name="screen_clear">Clear filters</string>
+    <string name="screen_change_min">Day change ≥ %</string>
+    <string name="screen_change_max">Day change ≤ %</string>
+    <string name="screen_pe_min">P/E ≥</string>
+    <string name="screen_pe_max">P/E ≤</string>
+    <string name="screen_yield_min">Dividend yield ≥ %</string>
+    <string name="screen_market_cap_min">Market cap ≥ (M)</string>
+    <string name="screen_sector">Sector</string>
+    <string name="screen_sector_any">Any sector</string>
+    <string name="screen_sort">Sort by</string>
+    <string name="screen_sort_change">Day change</string>
+    <string name="screen_sort_pe">P/E</string>
+    <string name="screen_sort_yield">Dividend yield</string>
+    <string name="screen_sort_market_cap">Market cap</string>
+    <string name="screen_sort_sector">Sector</string>
+    <string name="screen_sort_name">Name</string>
+    <string name="screen_result_count">%1$d of %2$d symbols</string>
+
+    <!-- Earnings estimates -->
+    <string name="fund_earnings_section">Earnings estimates</string>
+    <string name="fund_earnings_subtitle">Consensus figures, not advice</string>
+    <string name="fund_next_report">Next report</string>
+    <string name="fund_next_report_estimated">Next report (estimated)</string>
+    <string name="fund_eps_estimate">EPS estimate</string>
+    <string name="fund_eps_history">Actual vs estimate EPS</string>
+    <string name="fund_eps_actual">Actual</string>
+    <string name="fund_eps_estimate_short">Est.</string>
+    <string name="fund_eps_surprise">Surprise</string>
+    <string name="fund_earnings_note">Estimates are consensus figures from Yahoo; actual results follow the report.</string>
 </resources>

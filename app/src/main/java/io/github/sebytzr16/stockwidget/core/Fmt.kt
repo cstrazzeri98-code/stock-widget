@@ -58,6 +58,10 @@ object Fmt {
             roundingMode = RoundingMode.HALF_UP
         }.format(abs(value))
 
+    /** A signed number with exactly [decimals] decimals: a negative P/E must not read as positive. */
+    fun signedNumber(value: Double, decimals: Int, locale: Locale = Locale.getDefault()): String =
+        (if (isNegative(value, decimals)) MINUS else "") + number(value, decimals, locale)
+
     /** A price in its quote currency: "$227.48", "€702.40", "70.42p", "1.0852". */
     fun price(
         value: Double?,
@@ -176,6 +180,19 @@ object Fmt {
      */
     fun parse(text: String, locale: Locale = Locale.getDefault()): Double? =
         parseDecimal(text, locale)?.toDouble()?.takeIf { it.isFinite() }
+
+    /**
+     * Like [parse], but a leading minus is kept: day-change filters accept "−2" as well as "2".
+     * The unicode minus the app renders and a typed "+" are accepted too.
+     */
+    fun parseSigned(text: String, locale: Locale = Locale.getDefault()): Double? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        val negative = trimmed.startsWith("-") || trimmed.startsWith(MINUS)
+        val body = if (negative || trimmed.startsWith("+")) trimmed.substring(1) else trimmed
+        val value = parse(body, locale) ?: return null
+        return if (negative) -value else value
+    }
 
     /** Exact, ungrouped input that round trips even with a three-digit fractional part. */
     fun plainDecimal(value: java.math.BigDecimal, locale: Locale = Locale.getDefault()): String {

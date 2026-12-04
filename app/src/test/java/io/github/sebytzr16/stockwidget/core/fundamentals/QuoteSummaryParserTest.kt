@@ -117,6 +117,157 @@ class QuoteSummaryParserTest {
 
         assertNull(f.etf)
         assertNull(f.crypto)
+
+        // Earnings estimates and the four-quarter surprise history, from earningsChart.quarterly
+        // and calendarEvents.earnings. surprisePct arrives as a string here, not a {raw} object.
+        val earnings = f.earnings!!
+        assertEquals(1_801_170_000_000L, earnings.nextDate)
+        assertEquals(false, earnings.nextDateEstimate)
+        assertEquals(2.91057, earnings.nextEpsEstimate!!, 1e-9)
+        assertEquals(4, earnings.history.size)
+        val first = earnings.history.first()
+        assertEquals("4Q2025", first.label)
+        assertEquals(2.84, first.actualEps!!, 1e-9)
+        assertEquals(2.6708, first.estimateEps!!, 1e-9)
+        assertEquals(6.34, first.surprisePercent!!, 1e-9)
+    }
+
+    @Test
+    fun fundsAndIndicesHaveNoEarningsSection() {
+        // ETFs, indices and crypto carry no earnings module, so the card stays hidden.
+        assertNull(parse("spy", "SPY").earnings)
+        assertNull(parse("gspc", "^GSPC").earnings)
+        assertNull(parse("btc-usd", "BTC-USD").earnings)
+    }
+
+    @Test
+    fun earningsHistoryModuleIsUsedWhenTheChartHasNoQuarterly() {
+        // A payload that carries earningsHistory instead of earningsChart.quarterly still parses.
+        // surprisePercent is a fraction here (0.0452 is 4.52%), unlike earningsChart's string.
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "earningsHistory":{"history":[
+                {"quarter":{"raw":1767139200,"fmt":"2025-12-31"},"epsActual":{"raw":1.20},"epsEstimate":{"raw":1.10},"surprisePercent":{"raw":0.0909},"currency":"USD","period":"-1q"},
+                {"quarter":{"raw":1759190400,"fmt":"2025-09-30"},"epsActual":{"raw":1.30},"epsEstimate":{"raw":1.25},"surprisePercent":{"raw":0.04},"currency":"USD","period":"-2q"}
+            ]}
+        }]}}"""
+        val f = QuoteSummaryParser.parse(json, "X", now)!!
+        val earnings = f.earnings!!
+        assertEquals(2, earnings.history.size)
+        // Oldest first by quarter-end date, and the fraction becomes percentage points.
+        assertEquals("2025-09-30", earnings.history.first().label)
+        assertEquals(4.0, earnings.history.first().surprisePercent!!, 1e-9)
+        assertEquals("USD", earnings.history.first().currency)
+        assertEquals(9.09, earnings.history.last().surprisePercent!!, 1e-9)
+    }
+
+    @Test
+    fun aPartialChartQuarterMergesWithHistoryByQuarterEndDate() {
+        // earningsChart can publish one quarter while earningsHistory has the rest; the merge must
+        // keep every quarter and fill the figures each module omits.
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "earnings":{"earningsChart":{"quarterly":[
+                {"date":"1Q2026","actual":{"raw":2.0},"estimate":{"raw":1.9},
+                 "surprisePct":"5.26","periodEndDate":{"raw":1774915200}}
+            ]}},
+            "earningsHistory":{"history":[
+                {"quarter":{"raw":1774915200,"fmt":"2026-03-31"},"epsActual":{"raw":2.0},
+                 "epsEstimate":{"raw":1.9},"surprisePercent":{"raw":0.0526},"currency":"USD"},
+                {"quarter":{"raw":1767139200,"fmt":"2025-12-31"},"epsActual":{"raw":1.5},
+                 "epsEstimate":{"raw":1.4},"surprisePercent":{"raw":0.0714},"currency":"GBP"}
+            ]}
+        }]}}"""
+        val earnings = QuoteSummaryParser.parse(json, "X", now)!!.earnings!!
+        assertEquals(2, earnings.history.size)
+        val latest = earnings.history.last()
+        assertEquals("1Q2026", latest.label)
+        assertEquals(2.0, latest.actualEps!!, 1e-9)
+        assertEquals(5.26, latest.surprisePercent!!, 1e-9)
+        assertEquals("USD", latest.currency)
+        val older = earnings.history.first()
+        assertEquals("2025-12-31", older.label)
+        assertEquals(7.14, older.surprisePercent!!, 1e-9)
+        // The history row's own currency is preserved for a cross-listed issuer.
+        assertEquals("GBP", older.currency)
+    }
+
+    @Test
+    fun theEstimateFlagComesFromTheSourceThatSuppliedTheDate() {
+        // A calendar object without a date must not force its default flag onto a chart date.
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "calendarEvents":{"earnings":{"earningsAverage":{"raw":3.0}}},
+            "earnings":{"earningsChart":{
+                "earningsDate":[{"raw":1801170000}],
+                "isEarningsDateEstimate":true
+            }}
+        }]}}"""
+        val earnings = QuoteSummaryParser.parse(json, "X", now)!!.earnings!!
+        assertEquals(1_801_170_000_000L, earnings.nextDate)
+        assertEquals(true, earnings.nextDateEstimate)
+    }
+
+    @Test
+    fun expiredDatesAreDroppedAndAFutureChartDateWinsOverAPastCalendarDate() {
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "calendarEvents":{"earnings":{
+                "earningsDate":[{"raw":1700000000}],
+                "isEarningsDateEstimate":true
+            }},
+            "earnings":{"earningsChart":{
+                "earningsDate":[{"raw":1801170000}],
+                "isEarningsDateEstimate":false
+            }}
+        }]}}"""
+        val f = QuoteSummaryParser.parse(json, "X", now)!!
+        val earnings = f.earnings!!
+        // The past calendar date is ignored; the future chart date and its own flag are used.
+        assertEquals(1_801_170_000_000L, earnings.nextDate)
+        assertEquals(false, earnings.nextDateEstimate)
+        assertEquals(1_801_170_000_000L, f.financials!!.nextEarningsDate)
+    }
+
+    @Test
+    fun bothCardsUseTheSameEarliestUpcomingReportDate() {
+        // chart says 28 Jan, calendar says 30 Jan: both cards must show the earliest (28 Jan).
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "calendarEvents":{"earnings":{
+                "earningsDate":[{"raw":1801342800}],
+                "isEarningsDateEstimate":false
+            }},
+            "earnings":{"earningsChart":{
+                "earningsDate":[{"raw":1801170000}],
+                "isEarningsDateEstimate":true
+            }}
+        }]}}"""
+        val f = QuoteSummaryParser.parse(json, "X", now)!!
+        assertEquals(1_801_170_000_000L, f.financials!!.nextEarningsDate)
+        assertEquals(1_801_170_000_000L, f.earnings!!.nextDate)
+        assertEquals(true, f.earnings!!.nextDateEstimate)
+    }
+
+    @Test
+    fun aQuarterWithoutAQuarterEndDateNeverEvictsADatedQuarter() {
+        // Four dated chart quarters plus one keyless history row: the keyless row cannot be
+        // ordered, so it must not be treated as the newest and push a dated quarter out.
+        val json = """{"quoteSummary":{"result":[{
+            "price":{"currency":"USD","quoteType":"EQUITY"},
+            "earnings":{"earningsChart":{"quarterly":[
+                {"date":"1Q2024","actual":{"raw":1.0},"periodEndDate":{"raw":1704067200}},
+                {"date":"2Q2024","actual":{"raw":1.1},"periodEndDate":{"raw":1711929600}},
+                {"date":"3Q2024","actual":{"raw":1.2},"periodEndDate":{"raw":1719792000}},
+                {"date":"4Q2024","actual":{"raw":1.3},"periodEndDate":{"raw":1727740800}}
+            ]}},
+            "earningsHistory":{"history":[
+                {"quarter":"2024-03-31","epsActual":{"raw":9.9}}
+            ]}
+        }]}}"""
+        val history = QuoteSummaryParser.parse(json, "X", now)!!.earnings!!.history
+        assertEquals(4, history.size)
+        assertEquals(listOf("1Q2024", "2Q2024", "3Q2024", "4Q2024"), history.map { it.label })
     }
 
     @Test

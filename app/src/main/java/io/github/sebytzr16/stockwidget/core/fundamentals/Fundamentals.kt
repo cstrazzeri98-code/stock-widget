@@ -7,7 +7,7 @@ import kotlin.math.roundToInt
 enum class InstrumentKind { EQUITY, ETF, INDEX, CRYPTO, CURRENCY, FUTURE, OTHER }
 
 /** The expandable detail cards. A card still hides when its section is missing. */
-enum class FundamentalsCard { KEY_STATS, COMPANY, FINANCIALS, DIVIDENDS, ANALYSTS, OWNERSHIP, ETF, INDEX, CRYPTO }
+enum class FundamentalsCard { KEY_STATS, COMPANY, FINANCIALS, DIVIDENDS, ANALYSTS, EARNINGS, OWNERSHIP, ETF, INDEX, CRYPTO }
 
 /** Dividend cadence, inferred from the annual rate and the last cash payment. */
 enum class DividendFrequency { ANNUAL, SEMIANNUAL, QUARTERLY, MONTHLY, UNKNOWN }
@@ -38,6 +38,8 @@ data class Fundamentals(
     val insiderTransactions: List<InsiderTransaction> = emptyList(),
     val etf: Etf? = null,
     val crypto: Crypto? = null,
+    /** Earnings estimates and the recent surprise history; null for ETFs, indices and crypto. */
+    val earnings: Earnings? = null,
 ) {
     data class Stats(
         val marketCap: Double? = null,
@@ -158,6 +160,37 @@ data class Fundamentals(
         val marketCap: Double? = null,
         val volume24h: Double? = null,
     )
+
+    /**
+     * The next scheduled report and the last four reported quarters. EPS figures are per share
+     * in [Fundamentals.currency]; a quarter only stores what the source published, so a missing
+     * estimate or surprise stays null rather than becoming zero.
+     */
+    data class Earnings(
+        /** Epoch millis of the next scheduled report, when Yahoo knows it. */
+        val nextDate: Long? = null,
+        /** True when [nextDate] is an estimate rather than a confirmed date. */
+        val nextDateEstimate: Boolean = false,
+        /** Consensus EPS for the upcoming quarter. */
+        val nextEpsEstimate: Double? = null,
+        /** The most recent quarters, oldest first, as Yahoo returns them. */
+        val history: List<Quarter> = emptyList(),
+    )
+
+    /** One reported quarter: its label ("4Q2025"), actual and estimated EPS, and the surprise. */
+    data class Quarter(
+        val label: String,
+        val actualEps: Double? = null,
+        val estimateEps: Double? = null,
+        /** The surprise as a percentage: 6.34 is a 6.34% beat. */
+        val surprisePercent: Double? = null,
+        /**
+         * The currency these EPS figures are quoted in, when the source reports one (a
+         * cross-listed instrument can report results in a different currency from its quote).
+         * Empty means the quote's major currency applies.
+         */
+        val currency: String = "",
+    )
 }
 
 /** Pure rules shared by the repository, the cards and the tests. */
@@ -184,6 +217,7 @@ object FundamentalsRules {
             FundamentalsCard.FINANCIALS,
             FundamentalsCard.DIVIDENDS,
             FundamentalsCard.ANALYSTS,
+            FundamentalsCard.EARNINGS,
             FundamentalsCard.OWNERSHIP,
         )
         InstrumentKind.ETF -> listOf(FundamentalsCard.KEY_STATS, FundamentalsCard.ETF, FundamentalsCard.DIVIDENDS)

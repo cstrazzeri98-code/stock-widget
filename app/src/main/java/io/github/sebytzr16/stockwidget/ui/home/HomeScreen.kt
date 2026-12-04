@@ -3,6 +3,7 @@ package io.github.sebytzr16.stockwidget.ui.home
 import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.SearchResult
@@ -124,6 +127,7 @@ fun HomeScreen(
     onSettings: () -> Unit,
     onPortfolio: () -> Unit,
     onHeatmap: () -> Unit,
+    onScreen: () -> Unit = {},
 ) {
     val ui by vm.home.collectAsStateWithLifecycle()
     var editing by rememberSaveable { mutableStateOf(false) }
@@ -182,10 +186,10 @@ fun HomeScreen(
                         }
                     item(key = "header") {
                         if (vm.user.collectAsStateWithLifecycle().value.watchlists.isEmpty()) {
-                            ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
+                            ListHeader(ui.rows.size, ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true }, onScreen = onScreen)
                         } else {
                             WatchlistSelector(vm, ui.rows.size) {
-                                ListActions(ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true })
+                                ListActions(ui.sort, canEdit = ui.rows.isNotEmpty(), onSort = { sorting = true }, onEdit = { editing = true }, onScreen = onScreen)
                             }
                         }
                     }
@@ -435,11 +439,9 @@ private fun fitTextStyle(
 }
 
 @Composable
-private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () -> Unit, onEdit: () -> Unit) {
+private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () -> Unit, onEdit: () -> Unit, onScreen: () -> Unit = {}) {
     val title = stringResource(R.string.watchlist)
     val text3 = LocalPalette.current.text3
-    val sortText = stringResource(sortLabel(sort))
-    val sortDescription = stringResource(R.string.sort_by, sortText)
     Row(
         Modifier.fillMaxWidth().padding(start = 20.dp, end = 6.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -452,12 +454,12 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
             style = MaterialTheme.typography.titleMedium,
             modifier = Modifier.weight(1f),
         )
-        ListActions(sort, canEdit, onSort, onEdit)
+        ListActions(sort, canEdit, onSort, onEdit, onScreen)
     }
 }
 
 @Composable
-private fun ListActions(sort: SortMode, canEdit: Boolean, onSort: () -> Unit, onEdit: () -> Unit) {
+private fun ListActions(sort: SortMode, canEdit: Boolean, onSort: () -> Unit, onEdit: () -> Unit, onScreen: () -> Unit = {}) {
     val sortText = stringResource(sortLabel(sort))
     val sortDescription = stringResource(R.string.sort_by, sortText)
     TextButton(
@@ -469,6 +471,7 @@ private fun ListActions(sort: SortMode, canEdit: Boolean, onSort: () -> Unit, on
         Spacer(Modifier.width(6.dp))
         Text(sortText)
     }
+    TextButton(onClick = onScreen) { Text(stringResource(R.string.screen_open)) }
     if (canEdit) TextButton(onClick = onEdit) { Text(stringResource(R.string.edit)) }
 }
 
@@ -524,7 +527,17 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 96.dp, max = priceCap)) {
                     Text(row.price, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                     if (row.hasPrice) {
-                        Text(row.change, style = MaterialTheme.typography.labelMedium, color = trendColor(row.up), maxLines = 1)
+                        val sec = row.secondary
+                        if (sec?.range != null) {
+                            RangeBar(position = sec.range, text = sec.text)
+                        } else {
+                            Text(
+                                sec?.text ?: Fmt.UNAVAILABLE,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = sec?.up?.let { trendColor(it) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                     if (row.extLabel != null && row.extChange != null) {
                         val extColor = trendColor(row.extUp)
@@ -542,6 +555,25 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                 }
             }
         }
+    }
+}
+
+/**
+ * The 52-week range as a small bar: a track from low to high with a dot at the price's position,
+ * and the position as a percent underneath. [position] is 0..1.
+ */
+@Composable
+private fun RangeBar(position: Float, text: String) {
+    val track = LocalPalette.current.text3
+    val marker = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(horizontalAlignment = Alignment.End) {
+        Canvas(Modifier.width(72.dp).height(6.dp)) {
+            val mid = size.height / 2f
+            drawLine(track.copy(alpha = 0.5f), Offset(0f, mid), Offset(size.width, mid), 2.dp.toPx())
+            val x = (position.coerceIn(0f, 1f) * size.width).coerceIn(3.dp.toPx(), size.width - 3.dp.toPx())
+            drawCircle(marker, radius = 3.dp.toPx(), center = Offset(x, mid))
+        }
+        Text(text, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
 }
 
