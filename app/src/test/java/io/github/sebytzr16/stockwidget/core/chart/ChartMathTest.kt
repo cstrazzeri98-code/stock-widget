@@ -130,6 +130,30 @@ class ChartMathTest {
     }
 
     @Test
+    fun downsamplingKeepsSourceRangesAndClosingPointsWithUnorderedDuplicateTimes() {
+        val bars = listOf(30L, 10L, 30L, 20L, 10L).mapIndexed { i, time ->
+            ChartBar(time, 10.0, 20.0, 5.0, 11.0 + i)
+        }
+        val buckets = ChartMath.downsampleBarBuckets(bars, 2)
+        assertEquals(listOf(0..2, 3..4), buckets.map { it.source })
+        assertEquals(listOf(30L, 20L), buckets.map { it.bar.time })
+        assertEquals(listOf(bars[2].closingPoint, bars[4].closingPoint), buckets.map { it.bar.closingPoint })
+        assertEquals(bars.indices.map { it..it }, ChartMath.downsampleBarBuckets(bars, 5).map { it.source })
+    }
+
+    @Test
+    fun downsamplingDoesNotMergePricesAcrossAGap() {
+        val bars = listOf(10.0, Double.NaN, 12.0, 13.0).mapIndexed { i, close ->
+            ChartBar(i.toLong(), null, null, null, close)
+        }
+        val buckets = ChartMath.downsampleBarBuckets(bars, 2)
+        assertEquals(listOf(0..0, 1..1, 2..3), buckets.map { it.source })
+        assertTrue(buckets[1].bar.close.isNaN())
+        assertEquals(13.0, buckets[2].bar.close, 0.0)
+        assertEquals(ChartPriceRange.fit(listOf(bars[0], bars[2])), ChartPriceRange.fit(bars.take(3)))
+    }
+
+    @Test
     fun aOneDayWindowFollowsItsBarsBackToTheSessionTheyBelongTo() {
         val t0 = 10 * day
         val regular = Session(t0 + 9 * hour, t0 + 17 * hour)

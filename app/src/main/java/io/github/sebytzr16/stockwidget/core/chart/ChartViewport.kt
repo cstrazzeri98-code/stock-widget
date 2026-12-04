@@ -2,42 +2,70 @@ package io.github.sebytzr16.stockwidget.core.chart
 
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.exp
 import kotlin.math.floor
+import kotlin.math.ln
 
-data class ChartPriceRange(val low: Double, val high: Double) {
+data class ChartPriceRange(val low: Double, val high: Double, val logarithmic: Boolean = false) {
     val span: Double get() = high - low
+    private val axisLow = if (logarithmic) ln(low) else low
+    private val axisHigh = if (logarithmic) ln(high) else high
+    private val axisSpan get() = axisHigh - axisLow
 
     operator fun contains(price: Double): Boolean = price >= low && price <= high
 
-    fun yAtPrice(price: Double, top: Float, bottom: Float): Float =
-        (top + (bottom - top) * ((high - price) / span)).toFloat()
-
-    fun priceAtY(y: Float, top: Float, bottom: Float): Double {
-        val fraction = (y.toDouble() - top) / (bottom - top)
-        return high * (1 - fraction) + low * fraction
+    fun yAtPrice(price: Double, top: Float, bottom: Float): Float {
+        if (logarithmic && price <= 0.0) return Float.NaN
+        val value = if (logarithmic) ln(price) else price
+        return (top + (bottom - top) * ((axisHigh - value) / axisSpan)).toFloat()
     }
 
-    fun include(value: Double): ChartPriceRange = when {
-        value < low -> copy(low = value - span * 0.06)
-        value > high -> copy(high = value + span * 0.06)
-        else -> this
+    fun priceAtFraction(fractionFromTop: Double): Double {
+        val value = axisHigh * (1 - fractionFromTop) + axisLow * fractionFromTop
+        return if (logarithmic) exp(value) else value
+    }
+
+    fun priceAtY(y: Float, top: Float, bottom: Float): Double =
+        priceAtFraction((y.toDouble() - top) / (bottom - top))
+
+    fun include(value: Double): ChartPriceRange {
+        if (!value.isFinite() || (logarithmic && value <= 0.0)) return this
+        return when {
+            value < low -> fromAxis((if (logarithmic) ln(value) else value) - axisSpan * 0.06, axisHigh)
+            value > high -> fromAxis(axisLow, (if (logarithmic) ln(value) else value) + axisSpan * 0.06)
+            else -> this
+        }
     }
 
     fun zoom(factor: Double, focal: Double): ChartPriceRange {
-        val anchor = low + focal * span
-        val size = (span / factor).coerceIn(span / 2, span * 2)
+        val anchor = axisLow + focal * axisSpan
+        val size = (axisSpan / factor).coerceIn(axisSpan / 2, axisSpan * 2)
             .coerceIn(maxOf(abs(anchor) * 1e-9, 1e-12), maxOf(abs(anchor) * 1000, 1e6))
-        return ChartPriceRange(anchor - focal * size, anchor + (1 - focal) * size)
+        return fromAxis(anchor - focal * size, anchor + (1 - focal) * size)
+    }
+
+    private fun fromAxis(min: Double, max: Double): ChartPriceRange {
+        if (!logarithmic) return ChartPriceRange(min, max)
+        val lower = exp(min).coerceAtLeast(Double.MIN_VALUE)
+        val upper = exp(max).coerceAtMost(Double.MAX_VALUE)
+        return if (lower < upper) ChartPriceRange(lower, upper, logarithmic = true) else this
     }
 
     companion object {
-        fun fit(bars: List<ChartBar>): ChartPriceRange {
-            if (bars.isEmpty()) return ChartPriceRange(0.0, 1.0)
+        fun fit(bars: List<ChartBar>, logarithmic: Boolean = false): ChartPriceRange {
             var low = Double.POSITIVE_INFINITY
             var high = Double.NEGATIVE_INFINITY
             for (bar in bars) {
+                if (!bar.close.isFinite()) continue
                 low = minOf(low, bar.low ?: bar.close, bar.open ?: bar.close, bar.close)
                 high = maxOf(high, bar.high ?: bar.close, bar.open ?: bar.close, bar.close)
+            }
+            if (low == Double.POSITIVE_INFINITY) {
+                return if (logarithmic) ChartPriceRange(1.0, 10.0, logarithmic = true) else ChartPriceRange(0.0, 1.0)
+            }
+            if (logarithmic && low > 0.0) {
+                val padding = maxOf(ln(high) - ln(low), 0.001) * 0.08
+                return ChartPriceRange(low, high, logarithmic = true).fromAxis(ln(low) - padding, ln(high) + padding)
             }
             val padding = maxOf(high - low, abs(high) * 0.001, 1e-9) * 0.08
             return ChartPriceRange(low - padding, high + padding)

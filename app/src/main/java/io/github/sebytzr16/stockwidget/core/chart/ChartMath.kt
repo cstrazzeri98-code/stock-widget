@@ -147,16 +147,29 @@ object ChartMath {
      */
     fun regularOnly(bars: List<ChartBar>): List<ChartBar> = bars.filter { !it.extended }
 
+    data class BarBucket(val bar: ChartBar, val source: IntRange)
+
     /**
-     * At most [max] bars: neighbours merge into one candle that keeps the bucket's highest
-     * high, lowest low, summed volume and last close, so a zoomed-out chart still shows its
-     * extremes. Returns [bars] unchanged when they already fit.
+     * Neighbours merge into candles that keep each bucket's highest high, lowest low, summed
+     * volume and last close. Gaps split buckets so the price line still breaks at missing data.
      */
-    fun downsampleBars(bars: List<ChartBar>, max: Int): List<ChartBar> {
-        if (max < 2 || bars.size <= max) return bars
+    fun downsampleBarBuckets(bars: List<ChartBar>, max: Int): List<BarBucket> {
+        if (max < 2 || bars.size <= max) return bars.mapIndexed { i, bar -> BarBucket(bar, i..i) }
         val size = ceil(bars.size.toDouble() / max).toInt()
-        return bars.chunked(size).map(::merge)
+        val buckets = ArrayList<BarBucket>()
+        var start = 0
+        for (i in 1 until bars.size) {
+            if (i % size == 0 || bars[i].close.isFinite() != bars[i - 1].close.isFinite()) {
+                buckets += BarBucket(merge(bars.subList(start, i)), start until i)
+                start = i
+            }
+        }
+        buckets += BarBucket(merge(bars.subList(start, bars.size)), start until bars.size)
+        return buckets
     }
+
+    fun downsampleBars(bars: List<ChartBar>, max: Int): List<ChartBar> =
+        if (max < 2 || bars.size <= max) bars else downsampleBarBuckets(bars, max).map { it.bar }
 
     /** Keep the exchange day's last partial candle and start fresh on the next day. */
     fun groupHourlyBars(bars: List<ChartBar>, hours: Int, zone: ZoneId): List<ChartBar> {
@@ -182,7 +195,6 @@ object ChartMath {
         var high: Double? = null
         var low: Double? = null
         var volume: Long? = null
-        var adjusted: Double? = null
         var extended = true
         for (bar in bucket) {
             // Only the highs and lows the provider actually reports count, so a bucket with a
@@ -190,7 +202,6 @@ object ChartMath {
             bar.high?.let { high = if (high == null) it else maxOf(high!!, it) }
             bar.low?.let { low = if (low == null) it else minOf(low!!, it) }
             bar.volume?.let { volume = (volume ?: 0L) + it }
-            adjusted = bar.adjClose ?: adjusted
             extended = extended && bar.extended
         }
         return ChartBar(
@@ -200,8 +211,9 @@ object ChartMath {
             low = low,
             close = last.close,
             volume = volume,
-            adjClose = adjusted,
+            adjClose = last.adjClose,
             extended = extended,
+            endTime = last.closeTime.takeUnless { it == first.time },
         )
     }
 }

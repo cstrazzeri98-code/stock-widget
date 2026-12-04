@@ -28,7 +28,7 @@ private enum class DragRegion { PLOT, PRICE, TIME }
 internal fun ChartViewport.zoomPrice(panY: Float, anchorY: Float, frame: ChartGestureBounds): ChartViewport {
     val height = (frame.priceBottom - frame.top).coerceAtLeast(1f)
     val anchor = (1 - (anchorY - frame.top) / height).toDouble().coerceIn(0.0, 1.0)
-    val scale = price ?: frame.prices
+    val scale = price?.takeIf { it.logarithmic == frame.prices.logarithmic } ?: frame.prices
     return copy(price = scale.zoom(exp((-panY / height * 2).toDouble()), anchor))
 }
 

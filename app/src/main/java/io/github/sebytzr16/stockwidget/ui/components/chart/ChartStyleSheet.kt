@@ -62,7 +62,7 @@ private fun String.toChartColor(): Int? = removePrefix("#")
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun ChartStyleSheet(initial: ChartStyle, onSave: (ChartStyle) -> Unit, onDismiss: () -> Unit) {
+internal fun ChartStyleSheet(initial: ChartStyle, comparing: Boolean, onSave: (ChartStyle) -> Unit, onDismiss: () -> Unit) {
     var draft by remember { mutableStateOf(initial) }
     val colors = remember {
         mutableStateListOf(
@@ -109,6 +109,18 @@ internal fun ChartStyleSheet(initial: ChartStyle, onSave: (ChartStyle) -> Unit, 
                 Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (comparing) {
+                    Text(
+                        stringResource(R.string.chart_style_single_symbol),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                ChartStyleSwitch(R.string.chart_bollinger, draft.bollinger, enabled = !comparing) { draft = draft.copy(bollinger = it) }
+                ChartStyleSwitch(R.string.chart_rsi, draft.rsi, enabled = !comparing) { draft = draft.copy(rsi = it) }
+                ChartStyleSwitch(R.string.chart_macd, draft.macd, enabled = !comparing) { draft = draft.copy(macd = it) }
+                ChartStyleSwitch(R.string.chart_logarithmic, draft.logarithmic, enabled = !comparing) { draft = draft.copy(logarithmic = it) }
+                ChartStyleSwitch(R.string.chart_adjusted_prices, draft.adjustedPrices, enabled = !comparing) { draft = draft.copy(adjustedPrices = it) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { applyPreset(ChartStyle.CLASSIC) }) {
                         Text(stringResource(R.string.chart_preset_classic))
@@ -157,10 +169,10 @@ internal fun ChartStyleSheet(initial: ChartStyle, onSave: (ChartStyle) -> Unit, 
 }
 
 @Composable
-private fun ChartStyleSwitch(title: Int, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+private fun ChartStyleSwitch(title: Int, checked: Boolean, enabled: Boolean = true, onCheckedChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(stringResource(title))
         Spacer(Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }

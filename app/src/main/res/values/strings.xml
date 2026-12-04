@@ -98,6 +98,15 @@
     <string name="chart_volume_toggle">Volume</string>
     <string name="chart_volume_label">Volume · shares</string>
     <string name="chart_average">MA%1$d</string>
+    <string name="chart_bollinger">Bollinger Bands (20, 2)</string>
+    <string name="chart_rsi">RSI (14)</string>
+    <string name="chart_macd">MACD (12, 26, 9)</string>
+    <string name="chart_logarithmic">Logarithmic price scale</string>
+    <string name="chart_adjusted_prices">Adjusted prices</string>
+    <string name="chart_style_single_symbol">These five settings are available when viewing a single symbol.</string>
+    <string name="chart_bollinger_readout">Bands L %1$s · Mid %2$s · U %3$s</string>
+    <string name="chart_rsi_readout">RSI %1$s</string>
+    <string name="chart_macd_readout">MACD %1$s · Signal %2$s · Hist %3$s</string>
     <string name="chart_readout_prices">O %1$s · H %2$s · L %3$s · C %4$s</string>
     <string name="chart_readout_volume">Vol %1$s</string>
     <string name="chart_ext_readout">%1$s %2$s · %3$s</string>

@@ -441,6 +441,11 @@ object Codec {
         .putOpt("crosshair", s.crosshair)
         .put("lastPriceLine", s.lastPriceLine)
         .put("lastPriceLabel", s.lastPriceLabel)
+        .put("bollinger", s.bollinger)
+        .put("rsi", s.rsi)
+        .put("macd", s.macd)
+        .put("logarithmic", s.logarithmic)
+        .put("adjustedPrices", s.adjustedPrices)
 
     private fun decodeChartStyle(o: JSONObject?): ChartStyle {
         val defaults = ChartStyle()
@@ -458,6 +463,11 @@ object Codec {
             crosshair = (o.opt("crosshair") as? Number)?.toInt(),
             lastPriceLine = o.optBoolean("lastPriceLine", defaults.lastPriceLine),
             lastPriceLabel = o.optBoolean("lastPriceLabel", defaults.lastPriceLabel),
+            bollinger = o.optBoolean("bollinger", defaults.bollinger),
+            rsi = o.optBoolean("rsi", defaults.rsi),
+            macd = o.optBoolean("macd", defaults.macd),
+            logarithmic = o.optBoolean("logarithmic", defaults.logarithmic),
+            adjustedPrices = o.optBoolean("adjustedPrices", defaults.adjustedPrices),
         )
     }
 

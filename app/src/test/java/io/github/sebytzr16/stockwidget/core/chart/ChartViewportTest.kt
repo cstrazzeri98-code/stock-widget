@@ -9,6 +9,31 @@ import java.time.ZoneId
 
 class ChartViewportTest {
     @Test
+    fun logarithmicPriceAxisUsesRatiosAndPreservesTheZoomAnchor() {
+        val prices = ChartPriceRange(1.0, 1000.0, logarithmic = true)
+        assertEquals(10.0, prices.priceAtFraction(2.0 / 3), 1e-9)
+        assertEquals(100.0, prices.priceAtY(50f, 0f, 150f), 1e-9)
+        assertEquals(100f, prices.yAtPrice(10.0, 0f, 150f), 1e-5f)
+        assertEquals(100.0, prices.zoom(2.0, 2.0 / 3).priceAtY(50f, 0f, 150f), 1e-9)
+        assertEquals(prices, prices.include(0.0))
+        assertTrue(prices.yAtPrice(-1.0, 0f, 150f).isNaN())
+        assertTrue(ChartPriceRange.fit(listOf(ChartBar(0, null, null, null, 0.01)), logarithmic = true).low > 0)
+    }
+
+    @Test
+    fun adjustmentScalesOhlcAndKeepsBarsWithoutAnAdjustedClose() {
+        val raw = ChartBar(1, 80.0, 120.0, 60.0, 100.0, 500, adjClose = 25.0)
+        assertEquals(
+            raw.copy(open = 20.0, high = 30.0, low = 15.0, close = 25.0),
+            raw.withAdjustedPrices(),
+        )
+        val missing = raw.copy(adjClose = null)
+        assertEquals(missing, missing.withAdjustedPrices())
+        val bad = raw.copy(adjClose = 0.0)
+        assertEquals(bad, bad.withAdjustedPrices())
+    }
+
+    @Test
     fun priceMappingUsesThePriceBandAndInvertsTheVerticalAxis() {
         val prices = ChartPriceRange(80.0, 120.0)
         val top = 16f
@@ -68,9 +93,9 @@ class ChartViewportTest {
         val exchange = ZoneId.of("America/New_York")
         val fourHours = ChartMath.groupHourlyBars(bars, 4, exchange)
         assertEquals(listOf(bars[0].time, bars[4].time), fourHours.map { it.time })
-        assertEquals(ChartBar(start, 10.0, 18.0, 5.0, 15.0, 30L), fourHours[0])
+        assertEquals(ChartBar(start, 10.0, 18.0, 5.0, 15.0, 30L, endTime = bars[3].time), fourHours[0])
         val eightHours = ChartMath.groupHourlyBars(bars, 8, exchange)
-        assertEquals(ChartBar(start, 10.0, 22.0, 1.0, 19.0, 70L), eightHours.single())
+        assertEquals(ChartBar(start, 10.0, 22.0, 1.0, 19.0, 70L, endTime = bars.last().time), eightHours.single())
         val nextDay = bars.last().copy(time = Instant.parse("2026-11-19T05:30:00Z").toEpochMilli(), volume = null)
         assertEquals(listOf(eightHours.single(), nextDay), ChartMath.groupHourlyBars(bars + nextDay, 8, exchange))
         // Even a one-hour step must start a new candle at midnight in the exchange zone.

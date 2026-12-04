@@ -78,6 +78,17 @@ class CodecTest {
     }
 
     @Test
+    fun chartStyleBeforeTechnicalsKeepsCustomAppearanceAndDefaultsNewOptions() {
+        val legacy = Codec.decodeUser(
+            """{"v":1,"settings":{"chartStyle":{"grid":"HORIZONTAL","hollowUp":true,"lastPriceLine":false}}}""",
+        )
+        assertEquals(
+            ChartStyle(grid = ChartGrid.HORIZONTAL, hollowUp = true, lastPriceLine = false),
+            legacy.settings.chartStyle,
+        )
+    }
+
+    @Test
     fun customChartStyleRoundTrips() {
         val style = ChartStyle(
             body = ChartStyle.HIGH_CONTRAST,
@@ -89,6 +100,11 @@ class CodecTest {
             grid = ChartGrid.HORIZONTAL,
             lastPriceLine = false,
             lastPriceLabel = false,
+            bollinger = true,
+            rsi = true,
+            macd = true,
+            logarithmic = true,
+            adjustedPrices = true,
         )
         val customized = user.copy(settings = user.settings.copy(chartStyle = style))
         assertEquals(customized, Codec.decodeUser(Codec.encodeUser(customized)))

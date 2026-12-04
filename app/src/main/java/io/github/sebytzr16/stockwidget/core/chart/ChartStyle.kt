@@ -14,6 +14,11 @@ data class ChartStyle(
     val crosshair: Int? = null,
     val lastPriceLine: Boolean = true,
     val lastPriceLabel: Boolean = true,
+    val bollinger: Boolean = false,
+    val rsi: Boolean = false,
+    val macd: Boolean = false,
+    val logarithmic: Boolean = false,
+    val adjustedPrices: Boolean = false,
 ) {
     companion object {
         val CLASSIC = CandleColors(0xFF16A466.toInt(), 0xFFE34C55.toInt())

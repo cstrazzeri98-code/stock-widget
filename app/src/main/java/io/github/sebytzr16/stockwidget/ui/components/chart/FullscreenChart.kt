@@ -43,6 +43,7 @@ import androidx.compose.ui.window.DialogProperties
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.chart.CandleInterval
@@ -73,7 +74,7 @@ fun FullscreenChart(
     settings: ChartSettings,
     onSettings: (ChartSettings) -> Unit,
     compare: List<CompareLine>,
-    onScrub: (Long?) -> Unit,
+    onScrub: (PricePoint?) -> Unit,
     onCompare: (() -> Unit)?,
     onClearCompare: (() -> Unit)?,
     onDismiss: () -> Unit,
@@ -155,6 +156,7 @@ fun FullscreenChart(
                         onCompare = onCompare,
                         onClearCompare = onClearCompare,
                         style = style,
+                        onStyle = onStyle,
                         onScrub = if (active == null) onScrub else { _ -> },
                         scrubMode = scrubMode,
                         onToggleScrub = { scrubMode = !scrubMode },
@@ -167,7 +169,9 @@ fun FullscreenChart(
                 if (active == null) rangeChips?.invoke()
             }
         }
-        if (styleOpen) ChartStyleSheet(style, onStyle, onDismiss = { styleOpen = false })
+        if (styleOpen) {
+            ChartStyleSheet(style, comparing = active == null && compare.size >= 2, onSave = onStyle, onDismiss = { styleOpen = false })
+        }
         alertEditor?.invoke()
     }
 }
@@ -199,7 +203,8 @@ private fun TradingChart(
     onCompare: (() -> Unit)?,
     onClearCompare: (() -> Unit)?,
     style: ChartStyle,
-    onScrub: (Long?) -> Unit,
+    onStyle: (ChartStyle) -> Unit,
+    onScrub: (PricePoint?) -> Unit,
     scrubMode: Boolean,
     onToggleScrub: () -> Unit,
     onStyleOpen: () -> Unit,
@@ -211,6 +216,15 @@ private fun TradingChart(
     var trading by remember { mutableStateOf<ChartLoad>(ChartLoad.Loading) }
     // The window and the pages loaded so far outlive a rotation, so the chart reopens as it was.
     var viewport by rememberSaveable(intervalKey, stateSaver = ChartViewportSaver) { mutableStateOf<ChartViewport?>(null) }
+    var previousLogarithmic by rememberSaveable { mutableStateOf(style.logarithmic) }
+    var previousAdjusted by rememberSaveable { mutableStateOf(style.adjustedPrices) }
+    LaunchedEffect(style.logarithmic, style.adjustedPrices) {
+        if (previousLogarithmic != style.logarithmic || previousAdjusted != style.adjustedPrices) {
+            viewport = viewport?.copy(price = null)
+            previousLogarithmic = style.logarithmic
+            previousAdjusted = style.adjustedPrices
+        }
+    }
     var nextRange by rememberSaveable(intervalKey) { mutableIntStateOf(1) }
     var fetchingEarlier by remember { mutableStateOf(false) }
     // Set once a page fails, so a bad range is not requested again on every overscroll.
@@ -320,6 +334,7 @@ private fun TradingChart(
                     onClearCompare = onClearCompare.takeIf { compare.size >= 2 },
                     modifier = Modifier.fillMaxSize(),
                     style = style,
+                    onStyle = onStyle,
                     showSession = interval == null && range == ChartRange.D1,
                     alerts = alerts,
                     alertActions = alertActions,
@@ -356,14 +371,20 @@ private suspend fun fetchCandles(
 private val ChartViewportSaver = listSaver<ChartViewport?, Any>(
     save = { viewport ->
         if (viewport == null) emptyList()
-        else listOf(viewport.start, viewport.span, viewport.price?.low ?: Double.NaN, viewport.price?.high ?: Double.NaN)
+        else listOf(
+            viewport.start, viewport.span, viewport.price?.low ?: Double.NaN, viewport.price?.high ?: Double.NaN,
+            viewport.price?.logarithmic ?: false,
+        )
     },
     restore = { saved ->
         val start = saved.getOrNull(0) as? Double ?: return@listSaver null
         val span = saved.getOrNull(1) as? Double ?: return@listSaver null
         val low = saved.getOrNull(2) as? Double
         val high = saved.getOrNull(3) as? Double
-        val price = if (low != null && high != null && low.isFinite() && high.isFinite()) ChartPriceRange(low, high) else null
+        val logarithmic = saved.getOrNull(4) == true
+        val price = if (low != null && high != null && low.isFinite() && high.isFinite() && low < high &&
+            (!logarithmic || low > 0.0)
+        ) ChartPriceRange(low, high, logarithmic) else null
         ChartViewport(start, span, price)
     },
 )

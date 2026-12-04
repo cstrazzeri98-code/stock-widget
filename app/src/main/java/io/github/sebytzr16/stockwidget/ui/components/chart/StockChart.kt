@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.AssistChip
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,6 +85,7 @@ import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.RangeSeries
 import io.github.sebytzr16.stockwidget.core.chart.ChartBar
@@ -91,6 +94,8 @@ import io.github.sebytzr16.stockwidget.core.chart.ChartAlertLevel
 import io.github.sebytzr16.stockwidget.core.chart.ChartAlerts
 import io.github.sebytzr16.stockwidget.core.chart.AlertTagLayout
 import io.github.sebytzr16.stockwidget.core.chart.ChartGrid
+import io.github.sebytzr16.stockwidget.core.chart.ChartIndicators
+import io.github.sebytzr16.stockwidget.core.chart.BollingerBands
 import io.github.sebytzr16.stockwidget.core.chart.ChartLabels
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.ChartPriceRange
@@ -98,7 +103,7 @@ import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.chart.ChartViewport
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.DayWindow
-import io.github.sebytzr16.stockwidget.core.chart.chartBars
+import io.github.sebytzr16.stockwidget.core.chart.chartPrices
 import io.github.sebytzr16.stockwidget.core.chart.chartAlertAbove
 import io.github.sebytzr16.stockwidget.core.chart.chartAlertKind
 import io.github.sebytzr16.stockwidget.core.chart.chartAlertPrice
@@ -179,36 +184,55 @@ fun StockChart(
     settings: ChartSettings,
     onSettings: (ChartSettings) -> Unit,
     compare: List<CompareLine>,
-    onScrub: (Long?) -> Unit,
+    onScrub: (PricePoint?) -> Unit,
     modifier: Modifier = Modifier,
     controls: Boolean = true,
     onCompare: (() -> Unit)? = null,
     onClearCompare: (() -> Unit)? = null,
     onFullscreen: (() -> Unit)? = null,
     style: ChartStyle = ChartStyle(),
+    onStyle: (ChartStyle) -> Unit,
     navigation: ChartNavigation? = null,
     showSession: Boolean = range == ChartRange.D1,
     alerts: List<PriceAlert> = emptyList(),
     alertActions: ChartAlertActions? = null,
 ) {
-    // Pre- and post-market bars are dropped unless the user asked for them, so the default
-    // one-day chart is a plain line of the regular session.
-    val bars = remember(series, settings.extended) {
-        val all = series.chartBars()
-        if (settings.extended) all else ChartMath.regularOnly(all)
-    }
     // A comparison needs the stock itself plus at least one other symbol.
     val comparing = compare.size >= 2
+    val adjust = style.adjustedPrices && !comparing
+    val prices = remember(series, adjust) { series.chartPrices(adjust) }
+    // Pre- and post-market bars are dropped unless the user asked for them, so the default
+    // one-day chart is a plain line of the regular session.
+    val bars = remember(prices, settings.extended) {
+        if (settings.extended) prices.bars else ChartMath.regularOnly(prices.bars)
+    }
+    val logPrices = remember(bars, style.logarithmic, comparing) {
+        style.logarithmic && !comparing && bars.any { it.close.isFinite() } && bars.all { bar ->
+            !bar.close.isFinite() ||
+                minOf(bar.close, bar.low ?: bar.close, bar.open ?: bar.close, bar.high ?: bar.close) > 0.0
+        }
+    }
+    val bollingerEnabled = style.bollinger && !comparing
+    val rsiEnabled = style.rsi && !comparing
+    val macdEnabled = style.macd && !comparing
+    val closes = remember(bars, bollingerEnabled || rsiEnabled || macdEnabled) {
+        if (bollingerEnabled || rsiEnabled || macdEnabled) bars.map { it.close } else emptyList()
+    }
+    val bollinger = remember(closes, bollingerEnabled) { if (bollingerEnabled) ChartIndicators.bollinger(closes) else null }
+    val rsi = remember(closes, rsiEnabled) { if (rsiEnabled) ChartIndicators.rsi(closes) else null }
+    val macd = remember(closes, macdEnabled) { if (macdEnabled) ChartIndicators.macd(closes) else null }
+    val reference = prices.reference
     val chartAlerts = remember(symbol, alerts) { ChartAlerts(symbol, alerts) }
     // The full-screen chart keeps a price-axis gutter for its alert tags; the inline chart draws
     // them inside the plot, so only the full-screen options button needs room beside it.
     val axisGutter = navigation != null
     val alertAxis = axisGutter && !comparing && (!chartAlerts.isEmpty || alertActions != null)
-    var selected by remember(bars) { mutableStateOf<Int?>(null) }
+    var selected by remember { mutableStateOf<Int?>(null) }
     val scrubbed by rememberUpdatedState(onScrub)
     val description = stringResource(R.string.chart_description, displaySymbol(symbol), range.label)
     val context = LocalContext.current
-    val up = (quote?.price ?: bars.lastOrNull()?.close ?: 0.0) >= (series.reference ?: bars.firstOrNull()?.close ?: 0.0)
+    val lastPrice = prices.livePrice(quote?.takeIf { it.hasPrice }?.price) ?: bars.lastOrNull()?.close?.takeIf { it.isFinite() }
+    val up = (lastPrice ?: 0.0) >= (reference ?: bars.firstOrNull { it.close.isFinite() }?.close ?: 0.0)
     // The option is offered for a one-day chart and when the series carries such bars at all.
     val extendedAvailable = range == ChartRange.D1 || series.bars.any { it.extended }
 
@@ -216,35 +240,48 @@ fun StockChart(
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = description }) {
             val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
             val viewport = navigation?.viewport
-            val lastPrice = quote?.takeIf { it.hasPrice }?.price ?: bars.lastOrNull()?.close
             val showLastPrice = style.lastPriceLine || style.lastPriceLabel
             val first = viewport?.firstIndex(bars.size) ?: 0
             val end = viewport?.endIndex(bars.size) ?: bars.size
             val visible = remember(bars, first, end) { bars.subList(first, end) }
             // Bars much denser than the screen are merged, so one frame stays cheap to draw.
-            val shown = remember(visible, widthPx) {
-                ChartMath.downsampleBars(visible, (widthPx / 3f).toInt().coerceAtLeast(2))
+            val buckets = remember(visible, widthPx) {
+                ChartMath.downsampleBarBuckets(visible, (widthPx / 3f).toInt().coerceAtLeast(2))
             }
-            val fullAverages = remember(bars, settings.averages, comparing, navigation != null) {
-                if (navigation == null || comparing || settings.averages.isEmpty()) emptyMap()
+            val shown = remember(buckets) { buckets.map { it.bar } }
+            LaunchedEffect(buckets, adjust, comparing, navigation?.scrubMode) {
+                if (selected != null) {
+                    selected = null
+                    scrubbed(null)
+                }
+            }
+            val closingIndices = remember(buckets, first) {
+                buckets.map { first + it.source.last }
+            }
+            val technicals = remember(bollinger, rsi, macd, closingIndices) {
+                ChartTechnicalSeries(
+                    bollinger?.let { values -> closingIndices.map(values::get) },
+                    rsi?.let { values -> closingIndices.map(values::get) },
+                    macd?.let { values -> closingIndices.map(values::get) },
+                )
+            }
+            val fullAverages = remember(bars, settings.averages, comparing) {
+                if (comparing || settings.averages.isEmpty()) emptyMap()
                 else {
                     val closes = bars.map { it.close }
                     settings.averages.associateWith { ChartMath.movingAverage(closes, it) }
                 }
             }
-            val averages = remember(fullAverages, shown, visible, first) {
+            val averages = remember(fullAverages, closingIndices) {
                 fullAverages.mapValues { (_, values) ->
-                    shown.mapIndexed { index, bar ->
-                        val source = if (shown === visible) index else visible.binarySearchBy(bar.time) { it.time }
-                        values.getOrNull(first + source)
-                    }
+                    closingIndices.map(values::get)
                 }
             }
             // A comparison is measured on the points, so its values follow the merged bars by time.
             val overlays = remember(series.points, compare, shown) {
                 if (comparing) ChartMath.alignCompare(series.points, compare, shown) else compare
             }
-            val day = remember(shown, showSession, quote?.pre, quote?.regular, quote?.post, navigation) {
+            val day = remember(shown, showSession, quote?.pre, quote?.regular, quote?.post, viewport != null) {
                 // The inline chart ends its window on the last bar so an open session fills the
                 // width; the full-screen chart keeps the scheduled session for its axis.
                 if (showSession) ChartMath.dayWindow(shown, quote?.regular, quote?.pre, quote?.post, endAtLastBar = navigation == null) else null
@@ -252,11 +289,10 @@ fun StockChart(
             // Bar centers relative to the first visible index, so panning inside one bar only slides
             // the canvas instead of rebuilding the geometry. A one-day chart keeps its session
             // placement, so the viewport only places bars when there is no day window.
-            val positions = remember(shown, visible, first, viewport?.span, day) {
+            val positions = remember(buckets, viewport?.span, day) {
                 val span = viewport?.span
                 if (viewport == null || day != null || span == null) null else FloatArray(shown.size) { index ->
-                    val source = if (shown === visible) index else visible.binarySearchBy(shown[index].time) { it.time }
-                    ((source + 0.5) / span).toFloat()
+                    ((buckets[index].source.first + 0.5) / span).toFloat()
                 }
             }
             // The fraction of the plot the canvas is slid by because the viewport moved inside a bar.
@@ -282,24 +318,41 @@ fun StockChart(
             } else {
                 null
             }
+            val fitBars = if (viewport != null) visible else shown
+            val fitLast = lastPrice.takeIf { showLastPrice && (viewport == null || end == bars.size) }
+            val fitReference = reference.takeIf { showSession && viewport == null }
+            val fitted = remember(fitBars, comparing, logPrices, technicals.bollinger, fitLast, fitReference) {
+                if (comparing) null else {
+                    var fit = ChartPriceRange.fit(fitBars, logarithmic = logPrices)
+                    technicals.bollinger?.let { bands ->
+                        val low = bands.minOfOrNull { it?.lower?.takeUnless { value -> logPrices && value <= 0.0 } ?: fit.low }
+                        val high = bands.maxOfOrNull { it?.upper ?: fit.high }
+                        if (low != null && high != null) fit = fit.include(low).include(high)
+                    }
+                    if (fitLast != null) fit = fit.include(fitLast)
+                    if (fitReference != null && fitReference > 0.0) {
+                        fit = fit.copy(low = minOf(fit.low, fitReference), high = maxOf(fit.high, fitReference))
+                    }
+                    fit
+                }
+            }
+            val manualRange = viewport?.price?.takeIf { it.logarithmic == fitted?.logarithmic }
             ChartCanvas(
                 bars = shown,
                 day = day,
                 settings = settings,
                 compare = overlays,
                 up = up,
-                reference = series.reference,
+                reference = reference,
                 showReference = showSession,
                 style = style,
                 navigation = navigation,
                 barCount = bars.size,
                 positions = positions,
                 panFraction = panFraction,
-                priceRange = if (viewport != null && !comparing) viewport.price ?: remember(visible, end, bars.size, lastPrice, showLastPrice) {
-                    val fit = ChartPriceRange.fit(visible)
-                    if (end == bars.size && showLastPrice && lastPrice != null) fit.include(lastPrice) else fit
-                } else null,
+                priceRange = manualRange ?: fitted,
                 averageValues = averages,
+                technicals = technicals,
                 lastPrice = lastPrice.takeIf { showLastPrice },
                 currentPrice = quote?.takeIf { it.hasPrice }?.price,
                 alerts = chartAlerts,
@@ -310,7 +363,7 @@ fun StockChart(
                 selected = selected,
                 onSelect = { index ->
                     selected = index
-                    scrubbed(index?.let { shown.getOrNull(it)?.time })
+                    scrubbed(index?.let { shown.getOrNull(it)?.closingPoint })
                 },
                 afterHoursLabel = afterHoursLabel,
                 labelInsetEnd = if (controls) optionsInset else 0.dp,
@@ -325,6 +378,8 @@ fun StockChart(
                     range = range,
                     currency = quote?.currency.orEmpty(),
                     priceHint = quote?.priceHint ?: -1,
+                    bands = selected?.let { technicals.bollinger?.getOrNull(it) },
+                    showBands = bollingerEnabled,
                     modifier = Modifier.align(Alignment.TopStart).padding(end = readoutEnd),
                 )
                 comparing -> CompareLegend(compare, Modifier.align(Alignment.TopStart).padding(end = readoutEnd))
@@ -333,6 +388,8 @@ fun StockChart(
                 ChartOptions(
                     settings = settings,
                     onSettings = onSettings,
+                    style = style,
+                    onStyle = onStyle,
                     comparing = comparing,
                     onCompare = onCompare,
                     onClearCompare = onClearCompare,
@@ -349,6 +406,8 @@ fun StockChart(
 private fun ChartOptions(
     settings: ChartSettings,
     onSettings: (ChartSettings) -> Unit,
+    style: ChartStyle,
+    onStyle: (ChartStyle) -> Unit,
     comparing: Boolean,
     onCompare: (() -> Unit)?,
     onClearCompare: (() -> Unit)?,
@@ -394,6 +453,15 @@ private fun ChartOptions(
                         }
                     }
                 }
+                ChartOption(stringResource(R.string.chart_bollinger), style.bollinger) {
+                    pick { onStyle(style.copy(bollinger = !style.bollinger)) }
+                }
+                ChartOption(stringResource(R.string.chart_rsi), style.rsi) {
+                    pick { onStyle(style.copy(rsi = !style.rsi)) }
+                }
+                ChartOption(stringResource(R.string.chart_macd), style.macd) {
+                    pick { onStyle(style.copy(macd = !style.macd)) }
+                }
                 HorizontalDivider()
             }
             if (onCompare != null) ChartOption(stringResource(R.string.chart_compare), comparing) { pick { onCompare() } }
@@ -422,7 +490,15 @@ private fun ChartOption(label: String, checked: Boolean, onClick: () -> Unit) {
 /** The open, high, low, close and volume of the bar being inspected, with its time. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChartReadout(bar: ChartBar, range: ChartRange, currency: String, priceHint: Int, modifier: Modifier = Modifier) {
+private fun ChartReadout(
+    bar: ChartBar,
+    range: ChartRange,
+    currency: String,
+    priceHint: Int,
+    bands: BollingerBands?,
+    showBands: Boolean,
+    modifier: Modifier = Modifier,
+) {
     val context = LocalContext.current
     val text3 = LocalPalette.current.text3
     FlowRow(
@@ -430,7 +506,7 @@ private fun ChartReadout(bar: ChartBar, range: ChartRange, currency: String, pri
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp),
     ) {
-        Text(chartTimeLabel(context, bar.time, range), style = MaterialTheme.typography.labelSmall, color = text3)
+        Text(chartTimeLabel(context, bar.closeTime, range), style = MaterialTheme.typography.labelSmall, color = text3)
         Text(
             stringResource(
                 R.string.chart_readout_prices,
@@ -447,6 +523,18 @@ private fun ChartReadout(bar: ChartBar, range: ChartRange, currency: String, pri
             style = MaterialTheme.typography.labelSmall,
             color = text3,
         )
+        if (showBands) {
+            Text(
+                stringResource(
+                    R.string.chart_bollinger_readout,
+                    Fmt.price(bands?.lower, currency, priceHint),
+                    Fmt.price(bands?.middle, currency, priceHint),
+                    Fmt.price(bands?.upper, currency, priceHint),
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = bollingerColor,
+            )
+        }
     }
 }
 
@@ -489,6 +577,7 @@ private fun ChartCanvas(
     panFraction: Float,
     priceRange: ChartPriceRange?,
     averageValues: Map<Int, List<Double?>>,
+    technicals: ChartTechnicalSeries,
     lastPrice: Double?,
     currentPrice: Double?,
     alerts: ChartAlerts,
@@ -553,16 +642,18 @@ private fun ChartCanvas(
             if (axes) priceAxisWidth.toPx() else padX
         }
         val padBottom = with(density) { if (axes) 24.dp.toPx() else padY }
+        val panelMaxHeight = with(density) { 88.dp.toPx() }
+        val panelLabelHeight = with(density) { 16.dp.toPx() }
         val volumeLabel = remember(measurer, labelStyle, volumeText) {
             measurer.measure(AnnotatedString(volumeText), labelStyle)
         }
         val drawing = remember(
             bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY,
-            padRight, padBottom, positions, priceRange, averageValues, lastPrice,
+            padRight, padBottom, positions, priceRange, averageValues, technicals, panelMaxHeight, panelLabelHeight,
         ) {
             buildChartDrawing(
                 bars, day, settings, compare, reference, showReference, widthPx, heightPx, padX, padY,
-                padRight, padBottom, positions, priceRange, averageValues, lastPrice,
+                padRight, padBottom, positions, priceRange, averageValues, technicals, panelMaxHeight, panelLabelHeight,
             )
         }
         // The geometry is built with the window's first bar at the plot's left; panning inside a
@@ -723,6 +814,17 @@ private fun ChartCanvas(
                     pathEffect = dash,
                 )
             }
+        }
+        fun oscillatorLabelPosition(panel: ChartOscillatorPanel): Modifier = with(density) {
+            Modifier.align(AbsoluteAlignment.TopLeft)
+                .absoluteOffset { IntOffset(drawing.plotLeft.roundToInt(), panel.top.roundToInt()) }
+                .widthIn(max = (drawing.plotRight - drawing.plotLeft).toDp())
+        }
+        drawing.rsiPanel?.let {
+            OscillatorLabel(technicals, selected, macd = false, background, oscillatorLabelPosition(it))
+        }
+        drawing.macdPanel?.let {
+            OscillatorLabel(technicals, selected, macd = true, background, oscillatorLabelPosition(it))
         }
         if (alertActions != null && !drawing.comparing && drawing.count > 0) {
             val currentMarks by rememberUpdatedState(marks)
@@ -904,6 +1006,9 @@ private class ChartDrawing(
     val line: Path?,
     val area: Path?,
     val averages: List<AveragePath>,
+    val bollinger: List<Path>,
+    val rsiPanel: ChartOscillatorPanel?,
+    val macdPanel: ChartOscillatorPanel?,
     val compares: List<ComparePath>,
     val referenceY: Float?,
     val zeroY: Float?,
@@ -929,7 +1034,9 @@ private fun buildChartDrawing(
     positions: FloatArray?,
     priceRange: ChartPriceRange?,
     averageValues: Map<Int, List<Double?>>,
-    lastPrice: Double?,
+    technicals: ChartTechnicalSeries,
+    panelMaxHeight: Float,
+    panelLabelHeight: Float,
 ): ChartDrawing {
     val count = bars.size
     // A comparison replaces the price chart with percent change, which has its own scale.
@@ -942,11 +1049,12 @@ private fun buildChartDrawing(
     val plotTop = padY
     val plotBottom = (height - padBottom).coerceAtLeast(plotTop + 1f)
     val showVolume = settings.volume && !comparing
-    val bandHeight = (plotBottom - plotTop) * 0.18f
-    val gap = (plotBottom - plotTop) * 0.03f
-    val volumeBottom = plotBottom
-    val volumeTop = plotBottom - bandHeight
-    val priceBottom = if (showVolume) volumeTop - gap else plotBottom
+    val panelHeight = minOf(panelMaxHeight, (plotBottom - plotTop) * 0.22f)
+    val volumeBottom = plotBottom - panelHeight * technicals.panelCount
+    val bandHeight = (volumeBottom - plotTop) * 0.18f
+    val gap = (volumeBottom - plotTop) * 0.03f
+    val volumeTop = volumeBottom - bandHeight
+    val priceBottom = if (showVolume) volumeTop - gap else volumeBottom
 
     val scale = priceRange ?: if (comparing) {
         var low = 0.0
@@ -959,11 +1067,7 @@ private fun buildChartDrawing(
         val margin = maxOf(high - low, 1.0) * 0.06
         ChartPriceRange(low - margin, high + margin)
     } else {
-        val fitted = ChartPriceRange.fit(bars)
-        val fit = lastPrice?.let(fitted::include) ?: fitted
-        if (showReference && reference != null && reference > 0.0) {
-            ChartPriceRange(minOf(fit.low, reference), maxOf(fit.high, reference))
-        } else fit
+        ChartPriceRange.fit(bars)
     }
     fun y(value: Double): Float = scale.yAtPrice(value, plotTop, priceBottom)
 
@@ -990,18 +1094,26 @@ private fun buildChartDrawing(
         FloatArray(0)
     }
 
-    val line = if (!comparing && !candles && count >= 2) {
-        Path().apply {
-            moveTo(xs[0], closeY[0])
-            for (i in 1 until count) lineTo(xs[i], closeY[i])
-        }
-    } else null
-    val area = line?.let { path ->
-        Path().apply {
-            addPath(path)
-            lineTo(xs[count - 1], priceBottom)
-            lineTo(xs[0], priceBottom)
-            close()
+    val line = if (!comparing && !candles && count >= 2) Path() else null
+    val area = line?.let { Path() }
+    if (line != null && area != null) {
+        var start = -1
+        for (i in 0..count) {
+            if (i < count && closeY[i].isFinite()) {
+                if (start < 0) {
+                    start = i
+                    line.moveTo(xs[i], closeY[i])
+                    area.moveTo(xs[i], closeY[i])
+                } else {
+                    line.lineTo(xs[i], closeY[i])
+                    area.lineTo(xs[i], closeY[i])
+                }
+            } else if (start >= 0) {
+                area.lineTo(xs[i - 1], priceBottom)
+                area.lineTo(xs[start], priceBottom)
+                area.close()
+                start = -1
+            }
         }
     }
 
@@ -1009,6 +1121,19 @@ private fun buildChartDrawing(
         val values = averageValues[period] ?: ChartMath.movingAverage(bars.map { it.close }, period)
         val path = pathThrough(xs, values) { y(it) } ?: return@mapNotNull null
         AveragePath(period, path, AVERAGE_COLORS[ChartMath.AVERAGES.indexOf(period).coerceAtLeast(0) % AVERAGE_COLORS.size])
+    }
+    val bollinger = technicals.bollinger?.let { values ->
+        listOfNotNull(
+            pathThrough(xs, values.map { it?.lower }, ::y),
+            pathThrough(xs, values.map { it?.middle }, ::y),
+            pathThrough(xs, values.map { it?.upper }, ::y),
+        )
+    }.orEmpty()
+    val rsiPanel = technicals.rsi?.let {
+        buildRsiPanel(it, xs, volumeBottom, volumeBottom + panelHeight, panelLabelHeight)
+    }
+    val macdPanel = technicals.macd?.let {
+        buildMacdPanel(it, xs, plotBottom - panelHeight, plotBottom, panelLabelHeight)
     }
 
     val compares = if (!comparing) emptyList() else compare.mapIndexedNotNull { i, line ->
@@ -1059,6 +1184,9 @@ private fun buildChartDrawing(
         line = line,
         area = area,
         averages = averages,
+        bollinger = bollinger,
+        rsiPanel = rsiPanel,
+        macdPanel = macdPanel,
         compares = compares,
         referenceY = referenceY,
         zeroY = zeroY,
@@ -1067,7 +1195,7 @@ private fun buildChartDrawing(
 }
 
 /** A path through the known values of a series, broken where a value is missing. */
-private fun pathThrough(xs: FloatArray, values: List<Double?>, y: (Double) -> Float): Path? {
+internal fun pathThrough(xs: FloatArray, values: List<Double?>, y: (Double) -> Float): Path? {
     val path = Path()
     var penDown = false
     var drawn = false
@@ -1078,6 +1206,10 @@ private fun pathThrough(xs: FloatArray, values: List<Double?>, y: (Double) -> Fl
             continue
         }
         val py = y(value)
+        if (!py.isFinite()) {
+            penDown = false
+            continue
+        }
         if (penDown) path.lineTo(xs[i], py) else path.moveTo(xs[i], py)
         penDown = true
         drawn = true
@@ -1229,7 +1361,7 @@ private fun buildAxisLabels(
     val priceX = drawing.plotRight + 5f
     if (axes) {
         for (i in 0..PRICE_DIVISIONS) {
-            val price = drawing.priceRange.high - drawing.priceRange.span * i / PRICE_DIVISIONS
+            val price = drawing.priceRange.priceAtFraction(i.toDouble() / PRICE_DIVISIONS)
             val y = drawing.y(price)
             val label = measure(if (drawing.comparing) Fmt.percent(price) else Fmt.price(price, "", priceHint))
             if (lastY == null || abs(y - lastY) > label.size.height + 2f) {
@@ -1344,6 +1476,7 @@ private fun DrawScope.drawChart(
                 val half = drawing.candleWidth / 2f
                 for (i in 0 until drawing.count) {
                     val bar = drawing.bars[i]
+                    if (!bar.close.isFinite()) continue
                     val rising = bar.close >= (bar.open ?: bar.close)
                     val wick = if (rising) candles.wickUp else candles.wickDown
                     val x = drawing.xs[i]
@@ -1364,6 +1497,7 @@ private fun DrawScope.drawChart(
                 val average = drawing.averages[i]
                 drawPath(average.path, average.color, style = averageStroke)
             }
+            for (path in drawing.bollinger) drawPath(path, bollingerColor, style = averageStroke)
         }
         // The last-price line spans the plot, so it stays put instead of following a pan.
         if (lastPriceY != null && lastPriceY >= drawing.plotTop && lastPriceY <= drawing.priceBottom) {
@@ -1385,6 +1519,13 @@ private fun DrawScope.drawChart(
             }
         }
         drawText(volumeLabel, topLeft = Offset(drawing.plotLeft + 2.dp.toPx(), drawing.volumeTop + 2.dp.toPx()))
+    }
+
+    drawing.rsiPanel?.let {
+        drawOscillator(it, drawing.plotLeft, drawing.plotRight, drawing.xs, panPx, drawing.candleWidth, grid, averageStroke)
+    }
+    drawing.macdPanel?.let {
+        drawOscillator(it, drawing.plotLeft, drawing.plotRight, drawing.xs, panPx, drawing.candleWidth, grid, averageStroke)
     }
 
     val labelCorner = CornerRadius(3.dp.toPx())

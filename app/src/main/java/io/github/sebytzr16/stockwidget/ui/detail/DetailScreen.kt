@@ -74,12 +74,14 @@ import io.github.sebytzr16.stockwidget.core.Fmt
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.PriceAlert
+import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.chart.chartBars
+import io.github.sebytzr16.stockwidget.core.chart.chartPrices
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
@@ -109,7 +111,6 @@ import io.github.sebytzr16.stockwidget.ui.news.NewsSectionContent
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.transactions.TransactionEditor
 import java.util.Calendar
-import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -146,7 +147,7 @@ fun DetailScreen(
     var deletingAlert by remember { mutableStateOf<AlertUi?>(null) }
     var fullscreen by rememberSaveable(symbol) { mutableStateOf(false) }
     var chartSettings by rememberSaveable(symbol, stateSaver = ChartSettingsSaver) { mutableStateOf(ChartSettings()) }
-    var scrub by remember(symbol, range, chart) { mutableStateOf<Long?>(null) }
+    var scrub by remember(symbol, range, chart) { mutableStateOf<PricePoint?>(null) }
     val d = detail?.takeIf { it.symbol == symbol }
     val editingAlert = editingAlertId?.let { id -> d?.alerts?.firstOrNull { it.id == id }?.alert }
     val background = MaterialTheme.colorScheme.background
@@ -205,13 +206,14 @@ fun DetailScreen(
             return@Scaffold
         }
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 32.dp)) {
-            Header(d, chart, range, scrub)
+            Header(d, chart, range, scrub, user.settings.chartStyle.adjustedPrices && compare.size < 2)
             ChartSection(
                 d = d,
                 chart = chart,
                 range = range,
                 settings = chartSettings,
                 style = user.settings.chartStyle,
+                onStyle = { style -> vm.updateSettings { it.copy(chartStyle = style) } },
                 onSettings = { chartSettings = it },
                 compare = compare,
                 onScrub = { scrub = it },
@@ -360,9 +362,11 @@ fun DetailScreen(
 }
 
 @Composable
-private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrubTime: Long?) {
+private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, point: PricePoint?, adjustedPrices: Boolean) {
     val context = LocalContext.current
     val q = d.quote
+    val series = (chart as? ChartLoad.Ready)?.series
+    val prices = remember(series, adjustedPrices) { series?.chartPrices(adjustedPrices) }
     Column(Modifier.padding(horizontal = 20.dp)) {
         Text(d.subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(d.source, style = MaterialTheme.typography.labelSmall, color = LocalPalette.current.text3, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -372,13 +376,14 @@ private fun Header(d: DetailUi, chart: ChartLoad, range: ChartRange, scrubTime: 
             return@Column
         }
         // Until a range has loaded, the header keeps showing today's move.
-        val series = (chart as? ChartLoad.Ready)?.series
-        // The chart reports the moment being inspected; the header shows its nearest point.
-        val point = scrubTime?.let { time -> series?.points?.minByOrNull { abs(it.time - time) } }
-        val price = point?.price ?: q.price
-        val reference = (if (series == null) q.previousClose else series.reference)?.takeIf { it > 0.0 }
-        val delta = reference?.let { price - it }
-        val pct = reference?.let { (price - it) / it * 100.0 }
+        val price = when {
+            point != null -> point.price
+            prices != null -> prices.livePrice(q.price)
+            else -> q.price
+        }?.takeIf { it.isFinite() }
+        val reference = (if (prices == null) q.previousClose else prices.reference)?.takeIf { it > 0.0 }
+        val delta = if (price != null && reference != null) price - reference else null
+        val pct = if (delta != null && reference != null) delta / reference * 100.0 else null
         val secondary = MaterialTheme.colorScheme.onSurfaceVariant
         val color = if (delta == null) secondary else trendColor(delta >= 0.0)
         val lastTime = series?.points?.lastOrNull()?.time
@@ -464,9 +469,10 @@ private fun ChartSection(
     range: ChartRange,
     settings: ChartSettings,
     style: ChartStyle,
+    onStyle: (ChartStyle) -> Unit,
     onSettings: (ChartSettings) -> Unit,
     compare: List<CompareLine>,
-    onScrub: (Long?) -> Unit,
+    onScrub: (PricePoint?) -> Unit,
     onCompare: () -> Unit,
     onClearCompare: () -> Unit,
     onFullscreen: () -> Unit,
@@ -476,7 +482,8 @@ private fun ChartSection(
     val text3 = LocalPalette.current.text3
     val alerts = remember(d.alerts) { d.alerts.map { it.alert } }
     // The controls take a row of their own, so the plot is a little taller than it used to be.
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(268.dp), contentAlignment = Alignment.Center) {
+    val panelCount = if (chart is ChartLoad.Ready && compare.size < 2) listOf(style.rsi, style.macd).count { it } else 0
+    Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(268.dp + 72.dp * panelCount), contentAlignment = Alignment.Center) {
         when (chart) {
             is ChartLoad.Ready -> StockChart(
                 series = chart.series,
@@ -492,6 +499,7 @@ private fun ChartSection(
                 onClearCompare = onClearCompare,
                 onFullscreen = onFullscreen,
                 style = style,
+                onStyle = onStyle,
                 alerts = alerts,
             )
             ChartLoad.Loading -> CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
