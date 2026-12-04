@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.dividends.DividendGrowth
 import io.github.sebytzr16.stockwidget.core.fundamentals.DividendFrequency
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsRules
@@ -48,7 +50,9 @@ import io.github.sebytzr16.stockwidget.core.fundamentals.perShare
 import io.github.sebytzr16.stockwidget.core.fundamentals.rangeText
 import io.github.sebytzr16.stockwidget.ui.components.GroupLabel
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
+import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import java.time.ZoneId
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -105,7 +109,13 @@ internal fun CompanyCard(company: Fundamentals.Company) {
  * The statements are reported in their own currency, never in the quote's minor unit.
  */
 @Composable
-internal fun FinancialsCard(financials: Fundamentals.Financials, currency: String, statementsCurrency: String) {
+internal fun FinancialsCard(
+    financials: Fundamentals.Financials,
+    currency: String,
+    statementsCurrency: String,
+    zone: ZoneId,
+    now: Long,
+) {
     val context = LocalContext.current
     val rows = buildList {
         financials.revenue?.let { add(context.term(Term.REVENUE, compactMoney(it, statementsCurrency))) }
@@ -125,7 +135,9 @@ internal fun FinancialsCard(financials: Fundamentals.Financials, currency: Strin
         // Growth keeps its sign: a shrinking figure reads "−3.50%", never "3.50%".
         financials.revenueGrowth?.let { add(context.term(Term.REVENUE_GROWTH, growthPercent(it), it >= 0.0)) }
         financials.earningsGrowth?.let { add(context.term(Term.EARNINGS_GROWTH, growthPercent(it), it >= 0.0)) }
-        financials.nextEarningsDate?.let { add(context.term(Term.NEXT_EARNINGS, dateText(context, it))) }
+        // A cached snapshot can outlive its date; only a report still ahead of us is shown.
+        financials.nextEarningsDate?.takeIf { it > now }
+            ?.let { add(context.term(Term.NEXT_EARNINGS, reportedDateText(context, it, zone))) }
     }
     val periods = if (financials.annual.size >= 2) financials.annual else financials.quarterly
     val caption = if (financials.annual.size >= 2) R.string.fund_chart_annual else R.string.fund_chart_quarterly
@@ -138,7 +150,7 @@ internal fun FinancialsCard(financials: Fundamentals.Financials, currency: Strin
 
 /** Dividends, their inferred cadence and the income the user's own shares would pay. */
 @Composable
-internal fun DividendsCard(dividends: Fundamentals.Dividends, currency: String, shares: Double?) {
+internal fun DividendsCard(dividends: Fundamentals.Dividends, currency: String, shares: Double?, zone: ZoneId) {
     val context = LocalContext.current
     val rows = buildList {
         dividends.yield?.let { add(context.term(Term.DIVIDEND_YIELD, fractionPercent(it))) }
@@ -147,8 +159,8 @@ internal fun DividendsCard(dividends: Fundamentals.Dividends, currency: String, 
             add(context.term(Term.DIVIDEND_FREQUENCY, context.getString(it)))
         }
         dividends.lastPayment?.let { add(context.term(Term.LAST_PAYMENT, perShare(it, currency))) }
-        dividends.exDate?.let { add(context.term(Term.EX_DATE, dateText(context, it))) }
-        dividends.payDate?.let { add(context.term(Term.PAY_DATE, dateText(context, it))) }
+        dividends.exDate?.let { add(context.term(Term.EX_DATE, reportedDateText(context, it, zone))) }
+        dividends.payDate?.let { add(context.term(Term.PAY_DATE, reportedDateText(context, it, zone))) }
         dividends.payoutRatio?.let { add(context.term(Term.PAYOUT, fractionPercent(it))) }
         FundamentalsRules.estimatedAnnualIncome(dividends.rate, shares)?.let {
             add(context.term(Term.ESTIMATED_INCOME, majorMoney(it, currency)))
@@ -159,6 +171,25 @@ internal fun DividendsCard(dividends: Fundamentals.Dividends, currency: String, 
         MetricList(rows)
         if (shares != null && shares > 0.0) Note(stringResource(R.string.fund_estimate_note))
     }
+}
+
+/**
+ * Dividend growth from the cash-dividend history we already fetch: five-year CAGR, the streak of
+ * yearly increases and the number of cuts in the last ten years. Hidden until at least two years
+ * of payments exist, because a single year says nothing about growth.
+ */
+@Composable
+internal fun DividendGrowthCard(growth: DividendGrowth) {
+    val context = LocalContext.current
+    val rows = buildList {
+        growth.cagrPercent?.let { add(context.term(Term.DIVIDEND_CAGR, Fmt.percent(it))) }
+        add(context.term(Term.DIVIDEND_STREAK, growth.streakYears.toString()))
+        add(context.term(Term.DIVIDEND_CUTS, growth.cuts10y.toString()))
+    }
+    ExpandableCard(
+        stringResource(R.string.fund_dividend_growth),
+        subtitle = stringResource(R.string.fund_dividend_growth_years, growth.firstYear, growth.lastYear),
+    ) { MetricList(rows) }
 }
 
 /** Analyst consensus and price targets, always labelled as opinions rather than advice. */
@@ -188,6 +219,86 @@ internal fun AnalystsCard(analysts: Fundamentals.Analysts, currency: String) {
     if (rows.isEmpty()) return
     ExpandableCard(stringResource(R.string.fund_analysts), subtitle = stringResource(R.string.fund_analyst_note)) {
         MetricList(rows)
+    }
+}
+
+/**
+ * Next earnings date and EPS estimate, then the last four reported quarters with actual vs
+ * estimate EPS and the surprise. Per-share amounts use the quote's major currency. The card
+ * hides itself when Yahoo published neither a date nor a history, so ETFs and crypto stay clean.
+ */
+@Composable
+internal fun EarningsCard(earnings: Fundamentals.Earnings, currency: String, zone: ZoneId, now: Long) {
+    val context = LocalContext.current
+    val money = majorCurrency(currency)
+    val rows = buildList {
+        // A cached snapshot can outlive its date; only a report still ahead of us is shown.
+        earnings.nextDate?.takeIf { it > now }?.let {
+            add(
+                context.term(
+                    if (earnings.nextDateEstimate) Term.NEXT_REPORT_ESTIMATE else Term.NEXT_REPORT,
+                    reportedDateText(context, it, zone),
+                ),
+            )
+        }
+        earnings.nextEpsEstimate?.let { add(context.term(Term.EPS_ESTIMATE, perShare(it, money))) }
+    }
+    val history = earnings.history.takeLast(4)
+    if (rows.isEmpty() && history.isEmpty()) return
+    ExpandableCard(stringResource(R.string.fund_earnings_section), subtitle = stringResource(R.string.fund_earnings_subtitle)) {
+        if (rows.isNotEmpty()) MetricList(rows)
+        if (history.isNotEmpty()) {
+            GroupLabel(stringResource(R.string.fund_eps_history))
+            EarningsHistoryHeader(money)
+            history.asReversed().forEach { quarter -> EarningsHistoryRow(quarter, money) }
+            Note(stringResource(R.string.fund_earnings_note))
+        }
+    }
+}
+
+@Composable
+private fun EarningsHistoryHeader(currency: String) {
+    val text3 = LocalPalette.current.text3
+    // The first column holds the quarter labels below it, so it gets no header; the currency
+    // belongs to the Actual/Estimate columns, which is where it is shown.
+    val withCurrency = { label: String -> if (currency.isBlank()) label else "$label · $currency" }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp)) {
+        Text("", style = MaterialTheme.typography.labelSmall, color = text3, modifier = Modifier.weight(1.4f))
+        Text(withCurrency(stringResource(R.string.fund_eps_actual)), style = MaterialTheme.typography.labelSmall, color = text3, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+        Text(withCurrency(stringResource(R.string.fund_eps_estimate_short)), style = MaterialTheme.typography.labelSmall, color = text3, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.fund_eps_surprise), style = MaterialTheme.typography.labelSmall, color = text3, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun EarningsHistoryRow(quarter: Fundamentals.Quarter, currency: String) {
+    // A history row can state its own currency (a cross-listed issuer reports in another one);
+    // fall back to the quote's major unit when it carries none.
+    val rowCurrency = quarter.currency.takeIf { it.isNotBlank() }?.let { majorCurrency(it) } ?: currency
+    RowDivider()
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(quarter.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1.4f))
+        Text(
+            quarter.actualEps?.let { perShare(it, rowCurrency) } ?: Fmt.UNAVAILABLE,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            quarter.estimateEps?.let { perShare(it, rowCurrency) } ?: Fmt.UNAVAILABLE,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
+        val surprise = quarter.surprisePercent
+        Text(
+            surprise?.let { Fmt.percent(it, signed = true) } ?: Fmt.UNAVAILABLE,
+            style = MaterialTheme.typography.bodyMedium,
+            color = surprise?.let { trendColor(it >= 0.0) } ?: MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.End,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
 

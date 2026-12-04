@@ -36,7 +36,10 @@ internal fun MarketData.pruneSnapshots(now: Long): MarketData {
         val zone = exchangeZone(quote)
         val (earnings, dividend) = scheduledEventDates(fundamentals[symbol], quote, now)
         fun epoch(date: LocalDate?) = date?.atStartOfDay(zone)?.toInstant()?.toEpochMilli()
-        quote.copy(earningsDate = epoch(earnings), dividendDate = epoch(dividend))
+        // The average volume a volume-spike alert measures against comes from the cached
+        // fundamentals, since the chart response does not carry one.
+        val averageVolume = fundamentals[symbol]?.stats?.averageVolume3m ?: quote.averageVolume
+        quote.copy(earningsDate = epoch(earnings), dividendDate = epoch(dividend), averageVolume = averageVolume)
     }
     val recentEvents = events.entries.filter { it.value.isFresh(now) }
         .sortedByDescending { it.value.fetchedAt }.take(MAX_SNAPSHOTS).associate { it.toPair() }

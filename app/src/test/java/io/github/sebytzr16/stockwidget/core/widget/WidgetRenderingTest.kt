@@ -28,7 +28,7 @@ class WidgetRenderingTest {
         val compact = WidgetPresets.byId("single.compact")!!
         val minimal = WidgetPresets.byId("single.minimal")!!
         val global = WidgetPresets.byId("strip.indices")!!
-        assertEquals(9, WidgetPresets.ALL.map { it.id }.toSet().size)
+        assertEquals(10, WidgetPresets.ALL.map { it.id }.toSet().size)
         assertEquals(WidgetKind.SINGLE, compact.kind)
         // The editor cannot resize a placed widget, so a preset must match its provider's size.
         assertEquals(180 to 40, compact.minWidthDp to compact.minHeightDp)
@@ -39,6 +39,24 @@ class WidgetRenderingTest {
         assertEquals(WidgetSource.Indices, global.source)
         val picks = WidgetSource.Symbols(listOf("MSFT"))
         assertEquals(picks, compact.applyTo(WidgetConfig.create(7, WidgetKind.SINGLE, picks)).source)
+    }
+
+    @Test
+    fun tileIsASingleTwoByOneQuoteBlock() {
+        val tile = requireNotNull(WidgetPresets.forKind(WidgetKind.TILE))
+        assertEquals("tile.default", tile.id)
+        assertEquals(110 to 40, tile.minWidthDp to tile.minHeightDp)
+        assertEquals(setOf(WidgetField.PRICE, WidgetField.CHANGE_PCT), tile.fields)
+        assertEquals(1, WidgetKind.TILE.symbolLimit())
+        // Only quote fields, never a chart or detail line: the tile has no room for either.
+        val config = WidgetConfig.create(15, WidgetKind.TILE, WidgetSource.Symbols(listOf("AAPL")))
+        assertEquals(setOf(WidgetField.PRICE, WidgetField.CHANGE_ABS, WidgetField.CHANGE_PCT), config.supportedFields())
+        assertEquals(
+            listOf("AAPL"),
+            widgetRenderModel(config, UserData(), MarketData()).rows.map { it.symbol },
+        )
+        // Its own provider, so it round-trips through the codec like every other kind.
+        assertEquals(config, WidgetConfigCodec.decode(15, WidgetConfigCodec.encode(config)))
     }
 
     @Test
@@ -68,7 +86,7 @@ class WidgetRenderingTest {
     @Test
     fun everyKindHasPresetsSizedLikeItsProvider() {
         val kinds = WidgetKind.entries.filter { it != WidgetKind.LEGACY_UNKNOWN }
-        assertEquals(6, kinds.size)
+        assertEquals(7, kinds.size)
         kinds.forEach { kind ->
             val default = requireNotNull(WidgetPresets.forKind(kind)) { "no default preset for $kind" }
             assertEquals(default, WidgetPresets.byId(default.id))

@@ -7,7 +7,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 
 enum class TransactionType { BUY, SELL, DIVIDEND, FEE, SPLIT, OPENING_BALANCE, CORRECTION, POSITION_ADJUSTMENT }
-enum class TransactionSource { MANUAL, ESTIMATED, IMPORTED, MIGRATED }
+enum class TransactionSource { MANUAL, ESTIMATED, IMPORTED, MIGRATED, DRIP }
 enum class TransactionStatus { CONFIRMED, ESTIMATED, PENDING, SKIPPED }
 
 data class Transaction(
@@ -29,6 +29,13 @@ data class Transaction(
     val note: String? = null,
     val reversedId: String? = null,
     val hasInconsistency: Boolean = false,
+    /** The broker's execution/transaction id, so a reimport keeps identical fills apart. */
+    val brokerRef: String? = null,
+    /**
+     * The dividend row a DRIP buy was created from, so reversing the dividend reverses the buy
+     * too. Null for every ordinary row and for older files.
+     */
+    val linkedId: String? = null,
 )
 
 sealed interface Cadence {

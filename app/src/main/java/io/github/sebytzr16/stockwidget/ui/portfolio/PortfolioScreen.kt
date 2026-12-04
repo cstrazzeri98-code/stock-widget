@@ -36,21 +36,23 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -75,9 +77,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.R
+import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Privacy
+import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.core.ledger.HoldingInput
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
@@ -91,18 +97,24 @@ import io.github.sebytzr16.stockwidget.core.portfolio.HoldingAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalyticsSummary
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioComparison
+import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioPerformance
 import io.github.sebytzr16.stockwidget.core.recurring.recurringReviews
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
 import io.github.sebytzr16.stockwidget.ui.components.CardTitle
+import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.SectionCard
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
+import io.github.sebytzr16.stockwidget.ui.detail.AlertSheet
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.InfoTerm
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.atan2
 import kotlin.math.min
 
@@ -145,32 +157,77 @@ fun PortfolioScreen(
     }
     val mask = user.settings.privacyMask
     val home = user.settings.homeCurrency
-    val ledger = remember(user.holdings, home, market.quotes, market.fx) { vm.ledger() }
     // A missing or read-only ledger must not look like an empty portfolio: Home still shows the
     // legacy holdings, so say the dashboard cannot be computed instead of printing zeroes.
-    val ledgerUnavailable = ledger == null || ledger.isReadOnly
-    val transactions = ledger?.transactions.orEmpty()
-    val summary = remember(transactions, market.quotes, market.fx, home) {
-        PortfolioAnalytics.summary(transactions, market.quotes, market.fx, home)
+    val ledgerUnavailable = currentLedger?.isReadOnly != false
+    val transactions = currentLedger?.transactions.orEmpty()
+    val summary = remember(transactions, market.quotes, market.fx, home, market.fundamentals) {
+        PortfolioAnalytics.summary(transactions, market.quotes, market.fx, home, market.fundamentals)
     }
     var dimension by remember { mutableStateOf(AllocationDimension.ASSET) }
-    val allocation = remember(summary.holdings, dimension) { PortfolioAnalytics.allocation(summary.holdings, dimension) }
-    var range by remember { mutableStateOf(ChartRange.M3) }
-    val history by produceState<HistoryLoad>(
-        HistoryLoad.Loading, range, user.holdings, home, market.lastSuccess, market.fx,
-    ) {
-        value = HistoryLoad.Loading
-        value = try {
+    val hasCountry = summary.holdings.any { it.country.isNotBlank() }
+    LaunchedEffect(hasCountry) {
+        // Do not keep a selection that is no longer offered; otherwise it silently
+        // reappears when country data returns.
+        if (!hasCountry && dimension == AllocationDimension.COUNTRY) dimension = AllocationDimension.ASSET
+    }
+    val activeDimension = if (!hasCountry && dimension == AllocationDimension.COUNTRY) {
+        AllocationDimension.ASSET
+    } else dimension
+    val allocation = remember(summary.holdings, activeDimension) {
+        PortfolioAnalytics.allocation(summary.holdings, activeDimension)
+    }
+    var range by rememberSaveable { mutableStateOf(ChartRange.M3) }
+    var history by remember(range, currentLedger, home, market.lastSuccess, market.fx, market.quotes) {
+        mutableStateOf<HistoryLoad>(HistoryLoad.Loading)
+    }
+    var historyGeneration by remember { mutableStateOf(0) }
+    LaunchedEffect(range, currentLedger, home, market.lastSuccess, market.fx, market.quotes) {
+        history = try {
             vm.portfolioHistory(range)?.let { HistoryLoad.Ready(it) } ?: HistoryLoad.Empty
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (_: Exception) {
             HistoryLoad.Failed
         }
+        historyGeneration++
     }
     val background = MaterialTheme.colorScheme.background
     var holdingSheet by remember { mutableStateOf<HoldingSheetState?>(null) }
     var deleteTarget by remember { mutableStateOf<HoldingAnalytics?>(null) }
+    var rebalanceOpen by rememberSaveable { mutableStateOf(false) }
+    val readyHistory = (history as? HistoryLoad.Ready)?.history
+    val benchmark = user.portfolioBenchmark
+    var comparison by remember(benchmark, historyGeneration) { mutableStateOf<PortfolioComparison?>(null) }
+    var comparisonFinished by remember(benchmark, historyGeneration) { mutableStateOf(false) }
+    LaunchedEffect(benchmark, historyGeneration) {
+        if (benchmark == null || readyHistory == null) return@LaunchedEffect
+        val points = readyHistory.points
+        comparison = try {
+            if (points.size < 2) null else {
+                val closes = vm.data.portfolioDailySeries(benchmark, points.first().date, points.last().date)
+                withContext(Dispatchers.Default) { PortfolioComparison.normalize(points, closes?.points.orEmpty()) }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        comparisonFinished = true
+    }
+    // A portfolio alert sheet: `adding` for a new one, `editing` for an existing alert.
+    var alertAdding by remember { mutableStateOf(false) }
+    var alertEditing by remember { mutableStateOf<PriceAlert?>(null) }
+    val portfolioAlerts = remember(user.alerts) { user.alerts.filter { it.kind.isPortfolio } }
+    // A synthetic quote carrying the current total, so the sheet can show it and validate.
+    val portfolioValue = summary.marketValue?.toDouble()
+    val portfolioQuote = Quote(
+        symbol = PORTFOLIO_SYMBOL,
+        price = portfolioValue ?: 0.0,
+        currency = home,
+        marketTime = System.currentTimeMillis(),
+        fetchedAt = System.currentTimeMillis(),
+    )
 
     Scaffold(
         containerColor = background,
@@ -201,6 +258,23 @@ fun PortfolioScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "summary") { SummaryCard(summary, mask, ledgerUnavailable) }
+            if (!ledgerUnavailable) {
+                item(key = "returns") {
+                    ReturnCards(readyHistory?.performance, range, { range = it }, mask)
+                }
+            }
+            item(key = "alerts") {
+                PortfolioAlertsCard(
+                    alerts = portfolioAlerts,
+                    home = home,
+                    enabled = user.settings.alertsEnabled,
+                    canAdd = !ledgerUnavailable,
+                    onAdd = { alertAdding = true },
+                    onEdit = { alertEditing = it },
+                    onToggle = { id, on -> vm.setAlertEnabled(id, on) },
+                    onDelete = { vm.deleteAlert(it.id) },
+                )
+            }
             item(key = "actions") {
                 PortfolioActions(
                     inboxCount = inboxCount,
@@ -208,27 +282,37 @@ fun PortfolioScreen(
                     onPlans = onPlans,
                     onNavigate = onNavigate,
                     onBackup = onBackup,
+                    onShareSnapshot = rememberPortfolioShare(summary, mask) { vm.message(R.string.share_snapshot_empty) },
+                )
+            }
+            item(key = "performance") {
+                PerformanceCard(
+                    load = history,
+                    mask = mask,
+                    home = home,
+                    unavailable = ledgerUnavailable,
+                    benchmark = benchmark,
+                    onBenchmark = vm.data::setPortfolioBenchmark,
+                    comparison = comparison,
+                    comparisonFinished = comparisonFinished,
                 )
             }
             item(key = "allocation") {
                 AllocationCard(
                     allocation = allocation,
-                    dimension = dimension,
+                    dimension = activeDimension,
+                    hasCountry = hasCountry,
                     onDimension = { dimension = it },
                     mask = mask,
                     home = home,
                     unavailable = ledgerUnavailable,
                 )
             }
-            item(key = "performance") {
-                PerformanceCard(
-                    load = history,
-                    range = range,
-                    onRange = { range = it },
-                    mask = mask,
-                    home = home,
-                    unavailable = ledgerUnavailable,
-                )
+            if (!ledgerUnavailable && summary.holdings.isNotEmpty()) {
+                item(key = "rebalance") {
+                    RebalanceCard(summary, user.portfolioTargets, mask, rebalanceOpen,
+                        { rebalanceOpen = !rebalanceOpen }, vm.data::setPortfolioTarget)
+                }
             }
             item(key = "holdings-title") {
                 CardTitle(stringResource(R.string.portfolio_holdings)) {
@@ -284,6 +368,8 @@ fun PortfolioScreen(
             when (sheet) {
                 is HoldingSheetState.Actions -> HoldingActionsSheet(
                     holding = sheet.holding,
+                    dripEnabled = sheet.holding.symbol in user.dripSymbols,
+                    onDrip = { vm.setDrip(sheet.holding.symbol, it) },
                     onEdit = { holdingSheet = HoldingSheetState.Edit(sheet.holding) },
                     onDelete = {
                         deleteTarget = sheet.holding
@@ -321,6 +407,23 @@ fun PortfolioScreen(
             },
         )
     }
+    if (alertAdding || alertEditing != null) {
+        val editing = alertEditing
+        AlertSheet(
+            q = portfolioQuote,
+            initial = editing,
+            // Portfolio alerts run after each refresh; they need no chart line.
+            kinds = listOf(AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE),
+            privacyMask = mask,
+            onSave = {
+                vm.saveAlert(it)
+                alertAdding = false
+                alertEditing = null
+            },
+            onDismiss = { alertAdding = false; alertEditing = null },
+            onDelete = editing?.let { alert -> { vm.deleteAlert(alert.id); alertEditing = null } },
+        )
+    }
 }
 
 /** The portfolio hub: one compact overflow menu keeps every ledger and analytics entry point. */
@@ -331,6 +434,7 @@ private fun PortfolioActions(
     onPlans: () -> Unit,
     onNavigate: (String) -> Unit,
     onBackup: () -> Unit,
+    onShareSnapshot: () -> Unit,
 ) {
     var expanded by remember { mutableStateOf(false) }
     Surface(
@@ -420,6 +524,10 @@ private fun PortfolioActions(
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.backup_title)) },
                         onClick = { pick(onBackup) },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.share_snapshot)) },
+                        onClick = { pick(onShareSnapshot) },
                     )
                 }
             }
@@ -567,11 +675,98 @@ private fun SummaryStatCard(stat: SummaryStat, modifier: Modifier = Modifier) {
     }
 }
 
+/** Portfolio-wide value and daily-move alerts, each with its own switch and delete action. */
+@Composable
+private fun PortfolioAlertsCard(
+    alerts: List<PriceAlert>,
+    home: String,
+    enabled: Boolean,
+    canAdd: Boolean,
+    onAdd: () -> Unit,
+    onEdit: (PriceAlert) -> Unit,
+    onToggle: (Long, Boolean) -> Unit,
+    onDelete: (PriceAlert) -> Unit,
+) {
+    val text3 = LocalPalette.current.text3
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_alerts)) {
+            if (canAdd) {
+                TextButton(onClick = onAdd) {
+                    AppIcon(R.drawable.ic_add, null, Modifier.size(18.dp), tint = LocalContentColor.current)
+                    Spacer(Modifier.width(4.dp))
+                    Text(stringResource(R.string.add))
+                }
+            }
+        }
+        if (!enabled) {
+            Text(
+                stringResource(R.string.alerts_off_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = text3,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+        }
+        if (alerts.isEmpty()) {
+            Text(
+                stringResource(R.string.portfolio_alerts_empty),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        alerts.forEach { a ->
+            RowDivider()
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { onEdit(a) },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(portfolioAlertTitle(a, home), style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        portfolioAlertStatus(a),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = { onDelete(a) }) {
+                    AppIcon(R.drawable.ic_trash, stringResource(R.string.delete_alert), Modifier.size(20.dp), tint = text3)
+                }
+                Switch(checked = a.enabled, onCheckedChange = { onToggle(a.id, it) })
+            }
+        }
+    }
+}
+
+/** The list label for a portfolio alert, using the home currency for value thresholds. */
+@Composable
+private fun portfolioAlertTitle(a: PriceAlert, home: String): String = when (a.kind) {
+    AlertKind.PORTFOLIO_ABOVE -> stringResource(R.string.alert_portfolio_above_label, Fmt.money(a.value, home))
+    AlertKind.PORTFOLIO_BELOW -> stringResource(R.string.alert_portfolio_below_label, Fmt.money(a.value, home))
+    else -> stringResource(R.string.alert_portfolio_move_label, Fmt.number(a.value, if (a.value % 1.0 == 0.0) 0 else 1))
+}
+
+/**
+ * The live state of a portfolio alert: a fired crossing waits to re-arm, and a daily move that
+ * already fired today is not "armed" again until the next session.
+ */
+@Composable
+private fun portfolioAlertStatus(a: PriceAlert): String = when {
+    !a.enabled -> stringResource(R.string.alert_off)
+    a.kind == AlertKind.PORTFOLIO_MOVE ->
+        if (a.lastFiredDay != null && a.lastFiredDay == java.time.LocalDate.now().toString()) {
+            stringResource(R.string.portfolio_alert_fired_today)
+        } else {
+            stringResource(R.string.alert_armed_daily)
+        }
+    a.armed -> stringResource(R.string.alert_armed_crossing)
+    else -> stringResource(R.string.alert_fired_rearm_short)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AllocationCard(
     allocation: AllocationResult,
     dimension: AllocationDimension,
+    hasCountry: Boolean,
     onDimension: (AllocationDimension) -> Unit,
     mask: Boolean,
     home: String,
@@ -583,7 +778,7 @@ private fun AllocationCard(
     SectionCard {
         CardTitle(stringResource(R.string.portfolio_allocation)) { InfoTerm("allocation") }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AllocationDimension.entries.forEach { value ->
+            AllocationDimension.entries.filter { it != AllocationDimension.COUNTRY || hasCountry }.forEach { value ->
                 FilterChip(
                     selected = value == dimension,
                     onClick = { onDimension(value) },
@@ -785,21 +980,20 @@ private fun LegendRow(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PerformanceCard(
-    load: HistoryLoad,
+private fun ReturnCards(
+    performance: PortfolioPerformance?,
     range: ChartRange,
     onRange: (ChartRange) -> Unit,
     mask: Boolean,
-    home: String,
-    unavailable: Boolean,
 ) {
-    SectionCard {
-        CardTitle(stringResource(R.string.portfolio_performance))
+    Column {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
                 ChartRange.M1 to R.string.portfolio_chip_1m,
                 ChartRange.M3 to R.string.portfolio_chip_3m,
+                ChartRange.YTD to R.string.portfolio_chip_ytd,
                 ChartRange.Y1 to R.string.portfolio_chip_1y,
+                ChartRange.MAX to R.string.portfolio_chip_all,
             ).forEach { (value, label) ->
                 FilterChip(
                     selected = value == range,
@@ -808,6 +1002,42 @@ private fun PerformanceCard(
                 )
             }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ReturnStat(R.string.portfolio_twr, "time_weighted_return", performance?.twr?.toDouble(), mask, Modifier.weight(1f))
+            ReturnStat(R.string.portfolio_xirr, "money_weighted_return", performance?.xirr, mask, Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun ReturnStat(label: Int, term: String, value: Double?, mask: Boolean, modifier: Modifier) {
+    SectionCard(modifier) {
+        CardTitle(stringResource(label)) { InfoTerm(term) }
+        Text(
+            Privacy.masked(
+                mask,
+                value?.times(100)?.takeIf(Double::isFinite)?.let { Fmt.percent(it) }
+                    ?: stringResource(R.string.portfolio_return_unavailable),
+            ),
+            style = MaterialTheme.typography.titleMedium,
+        )
+    }
+}
+
+@Composable
+private fun PerformanceCard(
+    load: HistoryLoad,
+    mask: Boolean,
+    home: String,
+    unavailable: Boolean,
+    benchmark: String?,
+    onBenchmark: (String?) -> Unit,
+    comparison: PortfolioComparison?,
+    comparisonFinished: Boolean,
+) {
+    SectionCard {
+        CardTitle(stringResource(R.string.portfolio_performance))
+        if (!unavailable) BenchmarkPicker(benchmark, onBenchmark)
         if (unavailable) {
             Text(
                 stringResource(R.string.portfolio_ledger_unavailable),
@@ -815,8 +1045,7 @@ private fun PerformanceCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 16.dp),
             )
-        } else {
-        when (load) {
+        } else when (load) {
             HistoryLoad.Loading -> Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }
@@ -833,7 +1062,14 @@ private fun PerformanceCard(
                 modifier = Modifier.padding(vertical = 16.dp),
             )
             is HistoryLoad.Ready -> {
-                HistoryChart(load.history, mask, home)
+                HistoryChart(load.history, mask, home, benchmark, comparison)
+                if (benchmark != null && comparison == null) {
+                    Text(
+                        stringResource(if (comparisonFinished) R.string.portfolio_benchmark_unavailable else R.string.portfolio_benchmark_loading),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LocalPalette.current.text3,
+                    )
+                }
                 if (load.history.partial) {
                     Text(
                         stringResource(R.string.portfolio_history_partial),
@@ -843,24 +1079,23 @@ private fun PerformanceCard(
                 }
             }
         }
-        Text(
-            stringResource(R.string.portfolio_methodology),
-            style = MaterialTheme.typography.labelSmall,
-            color = LocalPalette.current.text3,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        }
     }
 }
 
 @Composable
-private fun HistoryChart(history: PortfolioHistory, mask: Boolean, home: String) {
+private fun HistoryChart(
+    history: PortfolioHistory,
+    mask: Boolean,
+    home: String,
+    benchmark: String?,
+    comparison: PortfolioComparison?,
+) {
     if (history.points.size < 2) return
     val valueColor = LocalPalette.current.upLine
-    val contributionColor = LocalPalette.current.text3
-    val values = history.points.map { it.marketValue?.toDouble() }
-    val contributions = aligned(history.points.map { it.contributions?.toDouble() })
-    val all = (values + contributions).filterNotNull()
+    val overlayColor = if (comparison == null) LocalPalette.current.text3 else MaterialTheme.colorScheme.tertiary
+    val values = comparison?.portfolio ?: history.points.map { it.marketValue?.toDouble()?.takeIf(Double::isFinite) }
+    val overlay = comparison?.benchmark ?: aligned(history.points.map { it.contributions?.toDouble()?.takeIf(Double::isFinite) })
+    val all = (values + overlay).filterNotNull()
     if (all.isEmpty()) return
     var min = all.minOrNull() ?: return
     var max = all.maxOrNull() ?: return
@@ -869,8 +1104,13 @@ private fun HistoryChart(history: PortfolioHistory, mask: Boolean, home: String)
         min -= 1.0
     }
     Column(Modifier.padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        LegendDot(valueColor, stringResource(R.string.portfolio_value), mask, moneyOf(values.lastOrNull(), home))
-        LegendDot(contributionColor, stringResource(R.string.portfolio_net_contributions), mask, moneyOf(contributions.lastOrNull(), home))
+        if (comparison == null) {
+            LegendDot(valueColor, stringResource(R.string.portfolio_value), mask, moneyOf(values.lastOrNull(), home))
+            LegendDot(overlayColor, stringResource(R.string.portfolio_net_contributions), mask, moneyOf(overlay.lastOrNull(), home))
+        } else {
+            LegendDot(valueColor, stringResource(R.string.portfolio_value_change), mask, Fmt.percent(values.lastOrNull()))
+            LegendDot(overlayColor, benchmark.orEmpty(), false, Fmt.percent(overlay.lastOrNull()))
+        }
     }
     Canvas(Modifier.fillMaxWidth().height(150.dp).padding(top = 8.dp)) {
         fun x(i: Int): Float = size.width * i / (history.points.size - 1).coerceAtLeast(1)
@@ -901,7 +1141,7 @@ private fun HistoryChart(history: PortfolioHistory, mask: Boolean, home: String)
                 )
             }
         }
-        line(contributions, contributionColor, dashed = true)
+        line(overlay, overlayColor, dashed = true)
         line(values, valueColor, dashed = false)
     }
 }
@@ -1006,6 +1246,8 @@ private fun HoldingRow(
 @Composable
 private fun HoldingActionsSheet(
     holding: HoldingAnalytics,
+    dripEnabled: Boolean,
+    onDrip: (Boolean) -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onTransactions: () -> Unit,
@@ -1018,6 +1260,18 @@ private fun HoldingActionsSheet(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
         )
+        // Dividend reinvestment: a recorded dividend also buys the shares its cash would buy.
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(stringResource(R.string.reinvest_dividends), style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    stringResource(R.string.reinvest_dividends_hint),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            androidx.compose.material3.Switch(checked = dripEnabled, onCheckedChange = onDrip)
+        }
         SheetAction(stringResource(R.string.edit_position), onClick = onEdit)
         SheetAction(stringResource(R.string.delete_position), color = MaterialTheme.colorScheme.error, onClick = onDelete)
         SheetAction(stringResource(R.string.transactions), onClick = onTransactions)
@@ -1166,6 +1420,7 @@ private fun allocationDimensionLabel(dimension: AllocationDimension): String = s
         AllocationDimension.ASSET_TYPE -> R.string.portfolio_dimension_type
         AllocationDimension.EXCHANGE -> R.string.portfolio_dimension_exchange
         AllocationDimension.SECTOR -> R.string.portfolio_dimension_sector
+        AllocationDimension.COUNTRY -> R.string.portfolio_dimension_country
     }
 )
 
@@ -1212,4 +1467,5 @@ private fun transactionSourceLabel(source: TransactionSource): Int = when (sourc
     TransactionSource.ESTIMATED -> R.string.tx_source_estimated
     TransactionSource.IMPORTED -> R.string.tx_source_imported
     TransactionSource.MIGRATED -> R.string.tx_source_migrated
+    TransactionSource.DRIP -> R.string.tx_source_drip
 }

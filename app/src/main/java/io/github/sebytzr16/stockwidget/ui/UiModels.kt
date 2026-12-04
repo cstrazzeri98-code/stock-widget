@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.ui
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.annotation.StringRes
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Currencies
@@ -21,7 +22,10 @@ import io.github.sebytzr16.stockwidget.core.Quote
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.WatchColumn
+import io.github.sebytzr16.stockwidget.core.WatchColumns
 import io.github.sebytzr16.stockwidget.core.WatchItem
+import io.github.sebytzr16.stockwidget.core.WatchSecondary
 import io.github.sebytzr16.stockwidget.core.activeWatchItems
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.displaySymbol
@@ -44,6 +48,8 @@ data class StockRow(
     val price: String,
     val change: String,
     val up: Boolean,
+    /** The secondary metric under the price, chosen in settings; null before a quote arrives. */
+    val secondary: WatchSecondary? = null,
     val extLabel: String?,
     val extChange: String?,
     val extUp: Boolean,
@@ -220,7 +226,7 @@ object Ui {
         val settings = u.settings
         val listed = u.activeWatchItems()
         val rows = sorted(u, m).map {
-            row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, settings.privacyMask, now)
+            row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, settings.privacyMask, now, settings.watchColumn, m.fundamentals[it.symbol])
         }
         val editRows = (listed.filter { it.pinned } + listed.filterNot { it.pinned })
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
@@ -348,7 +354,12 @@ object Ui {
                 // Reminders are date-based: the engine evaluates them even when the price is
                 // stale, so they must not claim to be waiting for a fresh price.
                 val reminder = a.kind == AlertKind.EARNINGS || a.kind == AlertKind.DIVIDEND
-                val waiting = a.enabled && !reminder && (q == null || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
+                // A volume spike needs both today's volume and the average; without either it
+                // cannot be evaluated, so it is waiting rather than armed.
+                val volumeMissing = a.kind == AlertKind.VOLUME_SPIKE &&
+                    q != null && (q.volume == null || q.averageVolume == null)
+                val waiting = a.enabled && !reminder &&
+                    (q == null || volumeMissing || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
                 val ladder = a.kind == AlertKind.LADDER
                 val daily = !ladder && a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
                 AlertUi(
@@ -405,6 +416,10 @@ object Ui {
             price(q, a.ladderTo ?: 0.0),
             price(q, a.ladderStep ?: 0.0),
         )
+        AlertKind.VOLUME_SPIKE -> context.getString(R.string.alert_volume_spike, Fmt.number(a.value, 1))
+        AlertKind.PORTFOLIO_ABOVE -> context.getString(R.string.alert_portfolio_above, Fmt.money(a.value, q?.currency.orEmpty()))
+        AlertKind.PORTFOLIO_BELOW -> context.getString(R.string.alert_portfolio_below, Fmt.money(a.value, q?.currency.orEmpty()))
+        AlertKind.PORTFOLIO_MOVE -> context.getString(R.string.alert_portfolio_move, Fmt.number(a.value, 1))
     }
 
     /** "10 shares", "0.05 BTC". */
@@ -424,6 +439,8 @@ object Ui {
         extHours: Boolean,
         privacyMask: Boolean,
         now: Long,
+        column: WatchColumn,
+        fundamentals: Fundamentals?,
     ): StockRow {
         val has = q != null && q.hasPrice
         val ext = if (has && extHours) ext(context, q!!, now, true, detailed = false) else null
@@ -438,6 +455,11 @@ object Ui {
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,
             change = if (has) Fmt.quoteChange(q!!) else Fmt.UNAVAILABLE,
             up = q?.isUp ?: true,
+            secondary = if (has) WatchColumns.secondary(column, q, fundamentals)?.let { sec ->
+                // The day change is self-explanatory; the other columns carry a short label.
+                if (column == WatchColumn.DAY_CHANGE) sec
+                else sec.copy(text = context.getString(watchColumnLabel(column)) + " " + sec.text)
+            } else null,
             extLabel = ext?.let { context.getString(if (isPre(q!!)) R.string.pre_market else R.string.after_hours) },
             extChange = ext?.first,
             extUp = ext?.second ?: true,
@@ -602,6 +624,17 @@ object Ui {
 
     private fun price(q: Quote?, value: Double): String =
         if (q == null) Fmt.number(value, 2) else Fmt.price(value, q.currency, q.priceHint)
+
+    /** A short label prefix for a non-default watch column, so the metric reads unambiguously. */
+    @StringRes
+    private fun watchColumnLabel(column: WatchColumn): Int = when (column) {
+        WatchColumn.DAY_CHANGE -> R.string.watch_column_day_change
+        WatchColumn.MARKET_CAP -> R.string.watch_column_market_cap
+        WatchColumn.PE -> R.string.watch_column_pe
+        WatchColumn.DIVIDEND_YIELD -> R.string.watch_column_yield
+        WatchColumn.VOLUME -> R.string.watch_column_volume
+        WatchColumn.RANGE_52W -> R.string.watch_column_range
+    }
 
     private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
         MoverCategory.TRENDING -> R.string.movers_trending

@@ -1,0 +1,6 @@
+Transaction Date,Settlement Date,Activity Description,Description,Symbol,Quantity,Price,Price Currency,Total Amount,Total Currency
+2026-09-29,2026-10-01,Buy,XEQT iShares Core Equity ETF Portfolio,XEQT,100,33.50,CAD,-3350.00,CAD
+2026-10-02,2026-10-04,Buy,Apple Inc.,AAPL,10,185.00,USD,-1850.00,USD
+2026-10-15,2026-10-15,Dividend,XEQT iShares Core Equity ETF Portfolio,XEQT,,,CAD,12.34,CAD
+2026-10-20,2026-10-22,Sell,XEQT iShares Core Equity ETF Portfolio,XEQT,25,36.00,CAD,900.00,CAD
+2026-11-01,2026-11-01,Transfer In,Cash deposit,,,,CAD,500.00,CAD

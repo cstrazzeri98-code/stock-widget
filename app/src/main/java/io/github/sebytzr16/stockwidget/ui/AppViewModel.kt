@@ -26,6 +26,8 @@ import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionDraft
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
+import io.github.sebytzr16.stockwidget.core.ledger.resolvedLedgerTransactions
 import io.github.sebytzr16.stockwidget.core.news.NewsFeed
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
@@ -60,6 +62,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 data class ChartRequest(val symbol: String, val range: ChartRange = ChartRange.D1)
 
@@ -203,7 +206,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            NewsLoad.Failed
+            // A failed refresh must not blank the screen while yesterday's headlines are cached.
+            repo.cachedNews(symbol).takeIf { it.isNotEmpty() }?.let { NewsLoad.Ready(it) } ?: NewsLoad.Failed
         }
         emit(DetailLoad(symbol, load))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -574,6 +578,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.setNote(symbol, note)
     }
 
+    /** Turns automatic dividend reinvestment on or off for a holding. */
+    fun setDrip(symbol: String, enabled: Boolean) {
+        repo.setDrip(symbol, enabled)
+    }
+
     fun updateSettings(transform: (Settings) -> Settings) = repo.updateSettings(transform)
 
     // ---- Portfolio ----------------------------------------------------------------------
@@ -585,16 +594,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * be loaded is simply absent, so its days stay unpriced and the series is marked partial.
      */
     suspend fun portfolioHistory(range: ChartRange): PortfolioHistory? {
-        val ledger = repo.ledgerSnapshot() ?: return null
-        val symbols = ledgerPositions(ledger.transactions)
-            .filterValues { it.quantity.signum() > 0 }
-            .keys.take(30)
+        val ledger = repo.ledgerSnapshot()?.takeUnless { it.isReadOnly } ?: return null
+        val active = resolvedLedgerTransactions(ledger.transactions)
+        val today = LocalDate.now(java.time.ZoneOffset.UTC)
+        val dated = active.map { PortfolioAnalytics.utcDate(it.tradeTime) to it }.filter { it.first <= today }
+        val inception = dated.minOfOrNull { it.first } ?: return null
+        val startsWithAdjustment = dated.any { (date, trade) ->
+            date == inception && trade.type == TransactionType.POSITION_ADJUSTMENT
+        }
+        val firstValuation = if (inception == today || startsWithAdjustment) inception else inception.minusDays(1)
+        val from = when (range) {
+            ChartRange.M1 -> today.minusMonths(1)
+            ChartRange.M3 -> today.minusMonths(3)
+            ChartRange.YTD -> today.withDayOfYear(1)
+            ChartRange.Y1 -> today.minusYears(1)
+            else -> firstValuation
+        }.coerceAtLeast(firstValuation)
+        val opening = ledgerPositions(dated.filter { it.first <= from }.map { it.second })
+        val symbols = (opening.filterValues { it.quantity.signum() > 0 }.keys +
+            dated.filter { it.first > from }.map { it.second.symbol }).distinct().take(30)
         if (symbols.isEmpty()) return null
         val closes = LinkedHashMap<String, List<PricePoint>>()
         val chartCurrency = LinkedHashMap<String, String>()
         for (symbol in symbols) {
             try {
-                repo.range(symbol, range)?.let {
+                repo.portfolioDailySeries(symbol, from, today)?.let {
                     closes[symbol] = it.points
                     chartCurrency[symbol] = it.currency
                 }
@@ -604,21 +628,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Partial data is honest: the day is left unpriced and the series is flagged.
             }
         }
-        if (closes.isEmpty()) return null
-        val to = java.time.LocalDate.now()
-        val from = when (range) {
-            ChartRange.M1 -> to.minusMonths(1)
-            ChartRange.M3 -> to.minusMonths(3)
-            ChartRange.M6 -> to.minusMonths(6)
-            ChartRange.YTD -> to.withDayOfYear(1)
-            ChartRange.Y1 -> to.minusYears(1)
-            ChartRange.Y5 -> to.minusYears(5)
-            else -> to.minusMonths(3)
-        }
         val market = repo.market.value
         return kotlinx.coroutines.withContext(Dispatchers.Default) {
             PortfolioAnalytics.history(
-                ledger.transactions, closes, market.quotes, market.fx, repo.settings.homeCurrency, from, to,
+                ledger.transactions, closes, market.quotes, market.fx, repo.settings.homeCurrency, from, today,
+                maxPoints = 0,
                 chartCurrency = chartCurrency,
             )
         }
