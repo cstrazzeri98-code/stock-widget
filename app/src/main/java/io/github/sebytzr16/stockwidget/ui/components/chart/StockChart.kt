@@ -237,6 +237,19 @@ fun StockChart(
     val extendedAvailable = range == ChartRange.D1 || series.bars.any { it.extended }
 
     Column(modifier) {
+        // The inline chart shows the last price as small trend-coloured text above its top-right
+        // corner, over the options button, so nothing covers the end of the line.
+        if (navigation == null && style.lastPriceLabel && lastPrice != null && !comparing) {
+            val palette = LocalPalette.current
+            Text(
+                Fmt.price(lastPrice, quote?.currency ?: series.currency, quote?.priceHint ?: -1),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                color = if (up) palette.upLine else palette.downLine,
+                maxLines = 1,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 2.dp),
+            )
+        }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = description }) {
             val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
             val viewport = navigation?.viewport
@@ -1391,7 +1404,7 @@ private fun buildAxisLabels(
             }
         }
     }
-    if (lastY != null) {
+    if (lastY != null && axes) {
         val label = measure(Fmt.price(lastPrice, currency, priceHint))
         // Plain trend-coloured text at the plot's top-right, left of the options button, so the
         // dashed last-price line stays fully visible.
