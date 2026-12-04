@@ -245,7 +245,7 @@ fun StockChart(
     var readoutBands by remember { mutableStateOf<BollingerBands?>(null) }
     Column(modifier) {
         if (readoutAbove) {
-            Box(Modifier.fillMaxWidth().height(30.dp)) {
+            Box(Modifier.fillMaxWidth().height(20.dp)) {
                 readoutBar?.let { b ->
                     ChartReadout(
                         bar = b,

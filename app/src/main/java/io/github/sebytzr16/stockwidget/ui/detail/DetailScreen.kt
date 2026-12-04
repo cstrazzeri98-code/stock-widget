@@ -527,7 +527,7 @@ private fun ChartSection(
     val alerts = remember(d.alerts) { d.alerts.map { it.alert } }
     // The controls take a row of their own, so the plot is a little taller than it used to be.
     val panelCount = if (chart is ChartLoad.Ready && compare.size < 2) listOf(style.rsi, style.macd).count { it } else 0
-    Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(268.dp + 72.dp * panelCount), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().padding(top = 2.dp).height(262.dp + 72.dp * panelCount), contentAlignment = Alignment.Center) {
         when (chart) {
             is ChartLoad.Ready -> StockChart(
                 series = chart.series,
