@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.core.ledger
 
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -49,6 +50,15 @@ class LedgerCodecTest {
         assertEquals("0.12345678", row.get("quantity"))
         assertEquals(purchase.fees.toString(), row.get("fees"))
         assertEquals(ledger, LedgerCodec.decode(encoded))
+    }
+
+    @Test
+    fun brokerReferenceIsOptionalAndDecodesOldRows() {
+        val json = JSONObject(LedgerCodec.encode(Ledger(listOf(purchase))))
+        // An old file has no brokerRef key: it still decodes, with no execution id.
+        assertNull(LedgerCodec.decode(json.toString()).transactions.single().brokerRef)
+        json.getJSONArray("transactions").getJSONObject(0).put("brokerRef", "EX-42")
+        assertEquals("EX-42", LedgerCodec.decode(json.toString()).transactions.single().brokerRef)
     }
 
     @Test

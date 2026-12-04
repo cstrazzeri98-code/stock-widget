@@ -30,6 +30,30 @@ data class LedgerPosition(
  * Equal timestamps are replayed in ledger order. Corrections resolve by ID before replay.
  */
 fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition> {
+    val positions = LinkedHashMap<String, LedgerPosition>()
+    fun flag(trade: Transaction, invalid: Boolean) {
+        val position = positions[trade.symbol] ?: LedgerPosition()
+        positions[trade.symbol] = position.copy(
+            hasInconsistency = position.hasInconsistency || invalid || trade.hasInconsistency,
+            containsEstimates = position.containsEstimates || trade.isEstimate,
+        )
+    }
+    for (trade in resolvedLedgerTransactions(transactions, ::flag)) {
+        val position = positions[trade.symbol] ?: LedgerPosition()
+        positions[trade.symbol] = position.apply(trade)
+    }
+    return positions.mapValues { (_, position) ->
+        val average = if (position.quantity.signum() == 0) BigDecimal.ZERO
+            else position.investedAmount.divideCost(position.quantity)
+        position.copy(averageCost = average)
+    }
+}
+
+/** Active rows after corrections, in ledger replay order. */
+internal fun resolvedLedgerTransactions(
+    transactions: List<Transaction>,
+    onCorrection: (Transaction, Boolean) -> Unit = { _, _ -> },
+): List<Transaction> {
     val ordered = transactions.filter {
         it.status == TransactionStatus.CONFIRMED || it.status == TransactionStatus.ESTIMATED
     }.distinctBy { it.id }
@@ -44,14 +68,6 @@ fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition
     val ready = ArrayDeque(ordered.filter { it.id !in incoming })
     val reversed = HashSet<String>()
     val visited = HashSet<String>()
-    val positions = LinkedHashMap<String, LedgerPosition>()
-    fun flag(trade: Transaction, invalid: Boolean) {
-        val position = positions[trade.symbol] ?: LedgerPosition()
-        positions[trade.symbol] = position.copy(
-            hasInconsistency = position.hasInconsistency || invalid || trade.hasInconsistency,
-            containsEstimates = position.containsEstimates || trade.isEstimate,
-        )
-    }
     while (ready.isNotEmpty()) {
         val trade = ready.removeFirst()
         visited += trade.id
@@ -61,7 +77,7 @@ fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition
             val pending = inactiveById[trade.reversedId]
             val replacesPending = pending != null && pending.symbol == trade.symbol &&
                 trade.occurrenceId != null && trade.occurrenceId == pending.occurrenceId
-            flag(trade, target == null && !replacesPending)
+            onCorrection(trade, target == null && !replacesPending)
             if (target != null) reversed += target
         }
         if (target != null) {
@@ -71,17 +87,8 @@ fun ledgerPositions(transactions: List<Transaction>): Map<String, LedgerPosition
         }
     }
     // Any unvisited corrections form cycles. Ignore their effects and flag the symbol.
-    for (trade in ordered) if (trade.id !in visited) flag(trade, invalid = true)
-    for (trade in ordered.sortedBy { it.tradeTime }) {
-        if (trade.id in reversed || trade.type == TransactionType.CORRECTION) continue
-        val position = positions[trade.symbol] ?: LedgerPosition()
-        positions[trade.symbol] = position.apply(trade)
-    }
-    return positions.mapValues { (_, position) ->
-        val average = if (position.quantity.signum() == 0) BigDecimal.ZERO
-            else position.investedAmount.divideCost(position.quantity)
-        position.copy(averageCost = average)
-    }
+    for (trade in ordered) if (trade.id !in visited) onCorrection(trade, true)
+    return ordered.filter { it.id !in reversed && it.type != TransactionType.CORRECTION }.sortedBy { it.tradeTime }
 }
 
 private val Transaction.isEstimate: Boolean

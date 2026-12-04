@@ -1,0 +1,3 @@
+Transaction Date,Settlement Date,Action,Symbol,Description,Currency,Quantity,Price,Gross Amount,Commission,Net Amount,Activity Type
+2024-05-01,2024-05-03,,XEQT,iShares Core Equity ETF Portfolio,CAD,,,12.34,0.00,12.34,Dividends
+2024-05-02,2024-05-02,,,Cash deposit,CAD,,,,,,Deposits

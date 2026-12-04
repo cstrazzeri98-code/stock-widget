@@ -111,6 +111,7 @@ object FundamentalsCodec {
         .putText("industry", c.industry)
         .putText("web", c.website)
         .putCount("emp", c.employees)
+        .putText("country", c.country)
 
     private fun decodeCompany(o: JSONObject) = Fundamentals.Company(
         description = text(o, "desc"),
@@ -118,6 +119,7 @@ object FundamentalsCodec {
         industry = text(o, "industry"),
         website = text(o, "web"),
         employees = count(o, "emp"),
+        country = text(o, "country"),
     )
 
     private fun encodeFinancials(f: Fundamentals.Financials) = JSONObject()
@@ -267,6 +269,7 @@ object FundamentalsCodec {
         .putNum("er", e.expenseRatio)
         .putNum("aum", e.totalAssets)
         .putNum("yield", e.yield)
+        .putNum("stocks", e.stockWeight)
         .also { o ->
             if (e.topHoldings.isNotEmpty()) {
                 o.put("hold", JSONArray().apply {
@@ -286,6 +289,7 @@ object FundamentalsCodec {
         yield = num(o, "yield"),
         topHoldings = holdings(o.optJSONArray("hold")),
         sectorWeights = sectorWeights(o.optJSONArray("sectors")),
+        stockWeight = num(o, "stocks"),
     )
 
     private fun holdings(array: JSONArray?): List<Fundamentals.HoldingWeight> {

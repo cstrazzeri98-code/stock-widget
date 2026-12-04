@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.Fmt
+import io.github.sebytzr16.stockwidget.core.dividends.DividendGrowth
 import io.github.sebytzr16.stockwidget.core.fundamentals.DividendFrequency
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsRules
@@ -170,6 +171,25 @@ internal fun DividendsCard(dividends: Fundamentals.Dividends, currency: String, 
         MetricList(rows)
         if (shares != null && shares > 0.0) Note(stringResource(R.string.fund_estimate_note))
     }
+}
+
+/**
+ * Dividend growth from the cash-dividend history we already fetch: five-year CAGR, the streak of
+ * yearly increases and the number of cuts in the last ten years. Hidden until at least two years
+ * of payments exist, because a single year says nothing about growth.
+ */
+@Composable
+internal fun DividendGrowthCard(growth: DividendGrowth) {
+    val context = LocalContext.current
+    val rows = buildList {
+        growth.cagrPercent?.let { add(context.term(Term.DIVIDEND_CAGR, Fmt.percent(it))) }
+        add(context.term(Term.DIVIDEND_STREAK, growth.streakYears.toString()))
+        add(context.term(Term.DIVIDEND_CUTS, growth.cuts10y.toString()))
+    }
+    ExpandableCard(
+        stringResource(R.string.fund_dividend_growth),
+        subtitle = stringResource(R.string.fund_dividend_growth_years, growth.firstYear, growth.lastYear),
+    ) { MetricList(rows) }
 }
 
 /** Analyst consensus and price targets, always labelled as opinions rather than advice. */

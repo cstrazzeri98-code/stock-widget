@@ -61,6 +61,7 @@ data class Fundamentals(
         val industry: String? = null,
         val website: String? = null,
         val employees: Long? = null,
+        val country: String? = null,
     )
 
     data class Financials(
@@ -149,6 +150,8 @@ data class Fundamentals(
         val yield: Double? = null,
         val topHoldings: List<HoldingWeight> = emptyList(),
         val sectorWeights: List<SectorWeight> = emptyList(),
+        /** Fraction invested in stocks, when the provider includes the asset breakdown. */
+        val stockWeight: Double? = null,
     )
 
     data class HoldingWeight(val symbol: String, val name: String? = null, val weight: Double? = null)

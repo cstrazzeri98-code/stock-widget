@@ -1,5 +1,7 @@
 package io.github.sebytzr16.stockwidget.ui.backup
 
+import android.content.Intent
+import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -51,6 +53,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.sebytzr16.stockwidget.BuildConfig
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.backup.Backup
@@ -60,9 +63,15 @@ import io.github.sebytzr16.stockwidget.core.backup.BackupException
 import io.github.sebytzr16.stockwidget.core.backup.BackupProblem
 import io.github.sebytzr16.stockwidget.core.backup.BackupRestoreTicket
 import io.github.sebytzr16.stockwidget.core.backup.RestoreMode
+import io.github.sebytzr16.stockwidget.core.AutoBackupFrequency
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.repository
 import io.github.sebytzr16.stockwidget.ui.components.AppIcon
+import io.github.sebytzr16.stockwidget.ui.components.Segmented
 import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
+import io.github.sebytzr16.stockwidget.ui.components.ValueRow
+import io.github.sebytzr16.stockwidget.ui.components.SectionCard
+import io.github.sebytzr16.stockwidget.work.AutoBackupRunner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -90,6 +99,8 @@ internal fun BackupScreen(onBack: () -> Unit) {
     var bundle by remember { mutableStateOf<BackupBundle?>(null) }
     var ticket by remember { mutableStateOf<BackupRestoreTicket?>(null) }
     var mode by remember { mutableStateOf(RestoreMode.REPLACE) }
+    val user by repository.user.collectAsStateWithLifecycle()
+    val settings = user.settings
 
     DisposableEffect(Unit) {
         onDispose {
@@ -189,6 +200,22 @@ internal fun BackupScreen(onBack: () -> Unit) {
         }
     }
 
+    val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        // Store the folder only once the persisted read/write grant is confirmed; otherwise the
+        // worker would show a valid-looking target it cannot actually write to.
+        val granted = runCatching { resolver.takePersistableUriPermission(uri, flags) }.isSuccess &&
+            resolver.persistedUriPermissions.any {
+                it.uri == uri && it.isWritePermission && it.isReadPermission
+            }
+        if (granted) {
+            repository.updateSettings { it.copy(autoBackupFolder = uri.toString()) }
+        } else {
+            message = R.string.backup_auto_folder_denied
+        }
+    }
+
     fun export(passphrase: CharArray?) {
         askingForExportPassphrase = false
         runOperation(onFinished = { passphrase?.fill('\u0000') }) {
@@ -240,6 +267,38 @@ internal fun BackupScreen(onBack: () -> Unit) {
             ) { Text(stringResource(R.string.backup_import)) }
             if (busy) StatusText(R.string.backup_working)
             if (encryptedImport == null) message?.let { StatusText(it) }
+
+            AutoBackupSection(
+                settings = settings,
+                enabled = ready,
+                onFrequency = { frequency ->
+                    repository.updateSettings { it.copy(autoBackup = frequency) }
+                },
+                onPickFolder = { pickFolder.launch(null) },
+                onBackupNow = {
+                    val folder = settings.autoBackupFolder
+                    if (folder.isNotBlank()) {
+                        runOperation {
+                            try {
+                                val name = withContext(Dispatchers.IO) {
+                                    AutoBackupRunner.run(
+                                        context,
+                                        Uri.parse(folder),
+                                        // A manual backup runs even with the schedule off; it must
+                                        // only stop if the user picks a different folder meanwhile.
+                                        stillAllowed = { repository.settings.autoBackupFolder == folder },
+                                    )
+                                }
+                                repository.recordAutoBackup(succeeded = true, fileName = name)
+                            } catch (failure: Exception) {
+                                repository.recordAutoBackup(succeeded = false, fileName = null)
+                                throw failure
+                            }
+                            message = R.string.backup_exported
+                        }
+                    }
+                },
+            )
 
             bundle?.let { source ->
                 RestorePreview(
@@ -418,6 +477,75 @@ private fun PassphraseField(state: TextFieldState, label: Int, enabled: Boolean)
             ) { inner() }
         },
     )
+}
+
+private val TIME_FORMAT = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault())
+
+@Composable
+private fun AutoBackupSection(
+    settings: Settings,
+    enabled: Boolean,
+    onFrequency: (AutoBackupFrequency) -> Unit,
+    onPickFolder: () -> Unit,
+    onBackupNow: () -> Unit,
+) {
+    Text(
+        stringResource(R.string.backup_auto_title),
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.padding(top = 8.dp),
+    )
+    Text(stringResource(R.string.backup_consent))
+    Segmented(
+        options = listOf(
+            AutoBackupFrequency.OFF to stringResource(R.string.backup_auto_off),
+            AutoBackupFrequency.DAILY to stringResource(R.string.backup_auto_daily),
+            AutoBackupFrequency.WEEKLY to stringResource(R.string.backup_auto_weekly),
+        ),
+        selected = settings.autoBackup,
+        onSelect = onFrequency,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Text(
+        stringResource(R.string.backup_auto_unencrypted),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    ValueRow(
+        title = stringResource(R.string.backup_auto_folder),
+        subtitle = settings.autoBackupFolder.ifBlank { stringResource(R.string.backup_auto_folder_none) },
+        value = stringResource(R.string.backup_auto_choose),
+        icon = R.drawable.ic_external,
+        onClick = { if (enabled) onPickFolder() },
+    )
+    SectionCard {
+        Text(
+            when {
+                settings.autoBackupLastAt <= 0L -> stringResource(R.string.backup_auto_never)
+                settings.autoBackupLastOk -> stringResource(
+                    R.string.backup_auto_last_ok, TIME_FORMAT.format(Instant.ofEpochMilli(settings.autoBackupLastAt)),
+                )
+                else -> stringResource(
+                    R.string.backup_auto_last_failed, TIME_FORMAT.format(Instant.ofEpochMilli(settings.autoBackupLastAt)),
+                )
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (settings.autoBackupLastAt > 0L && !settings.autoBackupLastOk) MaterialTheme.colorScheme.error
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (settings.autoBackupLastName.isNotBlank()) {
+            Text(
+                settings.autoBackupLastName,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        OutlinedButton(
+            onClick = onBackupNow,
+            enabled = enabled && settings.autoBackupFolder.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+        ) { Text(stringResource(R.string.backup_auto_now)) }
+    }
 }
 
 private fun backupError(failure: Exception): Int = when ((failure as? BackupException)?.problem) {

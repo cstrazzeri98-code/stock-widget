@@ -9,8 +9,9 @@ import java.io.IOException
 
 /**
  * Dividends and splits from Yahoo's v8 chart endpoint (`events=div|split`). The chart is
- * requested over two years, which covers a year of dividend cadence with margin; the
- * response carries no personal data. Failures map onto the shared [ProviderError] set.
+ * requested over ten years — the longest fixed range Yahoo accepts — so the ten-year cut count
+ * and five-year growth are not truncated to two years; the response carries no personal data.
+ * Failures map onto the shared [ProviderError] set.
  */
 class YahooEventsProvider(
     private val client: YahooClient = YahooClient(),
@@ -45,7 +46,7 @@ class YahooEventsProvider(
     }
 
     private companion object {
-        const val RANGE = "2y"
+        const val RANGE = "10y"
         const val INTERVAL = "1d"
     }
 }
