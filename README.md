@@ -87,7 +87,7 @@ app/src/main/java/io/github/sebytzr16/stockwidget/
   data/      Repository: the single source of truth, refresh logic and caching.
   ui/        Jetpack Compose screens: home, watchlists, search, detail, portfolio,
              transactions, recurring plans, tools, news, backup, settings.
-  widget/    The six widgets, their rendering, the editor and the setup screen.
+  widget/    The seven widgets, their rendering, the editor and the setup screen.
   work/      WorkManager background refresh.
   system/    Notifications, app-icon shortcuts, share card.
 ```

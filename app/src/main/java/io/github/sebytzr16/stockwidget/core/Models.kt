@@ -140,11 +140,28 @@ enum class AlertKind {
     /** Total portfolio value in the home currency at or below [PriceAlert.value]. */
     PORTFOLIO_BELOW,
     /** Absolute portfolio change from the previous close of at least [PriceAlert.value] percent. */
-    PORTFOLIO_MOVE;
+    PORTFOLIO_MOVE,
+    /** Daily RSI(14) crosses above the level in [PriceAlert.value] (default 70). */
+    RSI_ABOVE,
+    /** Daily RSI(14) crosses below the level in [PriceAlert.value] (default 30). */
+    RSI_BELOW,
+    /** The daily MACD(12,26,9) line crosses above its signal line. */
+    MACD_BULLISH,
+    /** The daily MACD(12,26,9) line crosses below its signal line. */
+    MACD_BEARISH,
+    /** The daily close crosses above its simple moving average of [PriceAlert.value] days (50 or 200). */
+    SMA_ABOVE,
+    /** The daily close crosses below its simple moving average of [PriceAlert.value] days (50 or 200). */
+    SMA_BELOW;
 
     /** True for the whole-portfolio kinds, which are stored against [PORTFOLIO_SYMBOL]. */
     val isPortfolio: Boolean
         get() = this == PORTFOLIO_ABOVE || this == PORTFOLIO_BELOW || this == PORTFOLIO_MOVE
+
+    /** True for the technical-indicator kinds, which are evaluated on daily closes. */
+    val isIndicator: Boolean
+        get() = this == RSI_ABOVE || this == RSI_BELOW || this == MACD_BULLISH ||
+            this == MACD_BEARISH || this == SMA_ABOVE || this == SMA_BELOW
 }
 
 /** The placeholder [PriceAlert.symbol] for portfolio-wide alerts; never a quote symbol. */
@@ -187,6 +204,11 @@ data class PriceAlert(
     val lastPrice: Double? = null,
     /** Trade timestamp of the last accepted [AlertKind.LADDER] sample, so older quotes are ignored. */
     val lastSampleAt: Long = 0L,
+    /**
+     * Last observed side of an indicator kind: 1 when the measure was above its reference,
+     * -1 when at or below it, 0 when not yet seen. A crossing needs a known previous side.
+     */
+    val indicatorSide: Int = 0,
 )
 
 /** One alert that fired, with the quote that fired it and a measured percent when relevant. */

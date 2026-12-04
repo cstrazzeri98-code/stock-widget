@@ -58,6 +58,7 @@ object Codec {
                         .putOpt("ls", it.ladderStep?.takeIf { value -> value.isFinite() && value > 0.0 })
                         .putOpt("lp", it.lastPrice?.takeIf { value -> value.isFinite() && value > 0.0 })
                         .putOpt("lts", it.lastSampleAt.takeIf { at -> at > 0L })
+                        .putOpt("is", it.indicatorSide.takeIf { side -> side != 0 })
                 )
             }
             u.unknownAlerts.forEach { put(JSONObject(it.json)) }
@@ -171,6 +172,7 @@ object Codec {
                 ladderStep = if (a.isNull("ls")) null else a.optDouble("ls", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
                 lastPrice = if (a.isNull("lp")) null else a.optDouble("lp", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
                 lastSampleAt = a.optLong("lts", 0L),
+                indicatorSide = a.optInt("is", 0).coerceIn(-1, 1),
             )
         }
         val notes = o.optJSONObject("notes").entries { s, v -> (v as? String)?.let { s to it } }.toMap()

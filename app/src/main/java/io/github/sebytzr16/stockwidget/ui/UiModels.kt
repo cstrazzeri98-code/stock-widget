@@ -424,6 +424,12 @@ object Ui {
             price(q, a.ladderStep ?: 0.0),
         )
         AlertKind.VOLUME_SPIKE -> context.getString(R.string.alert_volume_spike, Fmt.number(a.value, 1))
+        AlertKind.RSI_ABOVE -> context.getString(R.string.alert_rsi_above, Fmt.number(a.value, 0))
+        AlertKind.RSI_BELOW -> context.getString(R.string.alert_rsi_below, Fmt.number(a.value, 0))
+        AlertKind.MACD_BULLISH -> context.getString(R.string.alert_macd_bullish)
+        AlertKind.MACD_BEARISH -> context.getString(R.string.alert_macd_bearish)
+        AlertKind.SMA_ABOVE -> context.getString(R.string.alert_sma_above, a.value.toInt())
+        AlertKind.SMA_BELOW -> context.getString(R.string.alert_sma_below, a.value.toInt())
         AlertKind.PORTFOLIO_ABOVE -> context.getString(R.string.alert_portfolio_above, Fmt.money(a.value, q?.currency.orEmpty()))
         AlertKind.PORTFOLIO_BELOW -> context.getString(R.string.alert_portfolio_below, Fmt.money(a.value, q?.currency.orEmpty()))
         AlertKind.PORTFOLIO_MOVE -> context.getString(R.string.alert_portfolio_move, Fmt.number(a.value, 1))

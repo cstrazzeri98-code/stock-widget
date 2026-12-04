@@ -183,6 +183,18 @@ fun AlertSheet(
     var volumeText by rememberSaveable(key) {
         mutableStateOf(initialValue(AlertKind.VOLUME_SPIKE) ?: Fmt.plain(VOLUME_SPIKE_DEFAULT))
     }
+    var rsiAboveText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.RSI_ABOVE) ?: Fmt.plain(RSI_ABOVE_DEFAULT))
+    }
+    var rsiBelowText by rememberSaveable(key) {
+        mutableStateOf(initialValue(AlertKind.RSI_BELOW) ?: Fmt.plain(RSI_BELOW_DEFAULT))
+    }
+    var smaDays by rememberSaveable(key) {
+        mutableStateOf(
+            initial?.takeIf { it.kind == AlertKind.SMA_ABOVE || it.kind == AlertKind.SMA_BELOW }
+                ?.value?.toInt()?.takeIf { it in SMA_DAY_CHOICES } ?: SMA_DAY_CHOICES.first()
+        )
+    }
     var periodDaysText by rememberSaveable(key) {
         mutableStateOf(if (initialKind == AlertKind.PCT_PERIOD) initial!!.periodDays.toString() else "5")
     }
@@ -229,6 +241,8 @@ fun AlertSheet(
         AlertKind.PCT_PERIOD -> periodMove
         AlertKind.VOLUME_SPIKE -> volumeText
         AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBeforeText
+        AlertKind.RSI_ABOVE -> rsiAboveText
+        AlertKind.RSI_BELOW -> rsiBelowText
         else -> ""
     }
     val value = Fmt.parse(text)
@@ -303,6 +317,11 @@ fun AlertSheet(
             daysBefore == null || daysBefore !in 1..30 -> stringResource(R.string.alert_error_days)
             else -> null
         }
+        kind == AlertKind.RSI_ABOVE || kind == AlertKind.RSI_BELOW -> when {
+            text.isBlank() -> null
+            value == null || value < 1.0 || value > 99.0 -> stringResource(R.string.alert_error_rsi_level)
+            else -> null
+        }
         kind == AlertKind.LADDER -> ladderError
         else -> null
     }
@@ -316,6 +335,8 @@ fun AlertSheet(
         AlertKind.HIGH_52W, AlertKind.LOW_52W -> true
         AlertKind.EARNINGS, AlertKind.DIVIDEND -> daysBefore != null && daysBefore in 1..30
         AlertKind.LADDER -> ladderLevels != null
+        AlertKind.RSI_ABOVE, AlertKind.RSI_BELOW -> value != null && value >= 1.0 && value <= 99.0
+        AlertKind.MACD_BULLISH, AlertKind.MACD_BEARISH, AlertKind.SMA_ABOVE, AlertKind.SMA_BELOW -> true
     }
 
     Sheet(onDismiss) {
@@ -435,6 +456,54 @@ fun AlertSheet(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
             }
+            kind == AlertKind.MACD_BULLISH || kind == AlertKind.MACD_BEARISH -> Text(
+                stringResource(
+                    if (kind == AlertKind.MACD_BULLISH) R.string.alert_hint_macd_bullish else R.string.alert_hint_macd_bearish,
+                ),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+            kind == AlertKind.SMA_ABOVE || kind == AlertKind.SMA_BELOW -> Column(Modifier.padding(top = 12.dp)) {
+                Text(
+                    stringResource(R.string.field_sma_days),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SMA_DAY_CHOICES.forEach { days ->
+                        FilterChip(
+                            selected = smaDays == days,
+                            onClick = { smaDays = days },
+                            label = { Text(stringResource(R.string.sma_days_option, days)) },
+                        )
+                    }
+                }
+                Text(
+                    stringResource(
+                        if (kind == AlertKind.SMA_ABOVE) R.string.alert_hint_sma_above else R.string.alert_hint_sma_below,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            kind == AlertKind.RSI_ABOVE || kind == AlertKind.RSI_BELOW -> OutlinedTextField(
+                value = text,
+                onValueChange = { if (kind == AlertKind.RSI_ABOVE) rsiAboveText = it else rsiBelowText = it },
+                label = { Text(stringResource(R.string.field_rsi_level)) },
+                isError = error != null,
+                supportingText = {
+                    Text(
+                        error ?: stringResource(
+                            if (kind == AlertKind.RSI_ABOVE) R.string.alert_hint_rsi_above else R.string.alert_hint_rsi_below,
+                        ),
+                    )
+                },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
             kind == AlertKind.VOLUME_SPIKE -> OutlinedTextField(
                 value = volumeText,
                 onValueChange = { volumeText = it },
@@ -531,6 +600,8 @@ fun AlertSheet(
                     val savedValue = when {
                         ladder -> 0.0
                         kind == AlertKind.VOLUME_SPIKE -> volumeValue ?: VOLUME_SPIKE_DEFAULT
+                        kind == AlertKind.MACD_BULLISH || kind == AlertKind.MACD_BEARISH -> 0.0
+                        kind == AlertKind.SMA_ABOVE || kind == AlertKind.SMA_BELOW -> smaDays.toDouble()
                         else -> value ?: 0.0
                     }
                     // A negative id marks a brand-new alert; the repository assigns a real id.
@@ -580,6 +651,11 @@ internal const val VOLUME_SPIKE_DEFAULT = 2.0
 internal const val VOLUME_SPIKE_MIN = 1.5
 internal const val VOLUME_SPIKE_MAX = 10.0
 
+/** The default RSI levels and the moving-average lengths the indicator alerts offer. */
+internal const val RSI_ABOVE_DEFAULT = 70.0
+internal const val RSI_BELOW_DEFAULT = 30.0
+internal val SMA_DAY_CHOICES = listOf(50, 200)
+
 @Composable
 internal fun alertKindLabel(kind: AlertKind): String = stringResource(
     when (kind) {
@@ -593,6 +669,12 @@ internal fun alertKindLabel(kind: AlertKind): String = stringResource(
         AlertKind.DIVIDEND -> R.string.alert_kind_dividend
         AlertKind.LADDER -> R.string.alert_kind_ladder
         AlertKind.VOLUME_SPIKE -> R.string.alert_kind_volume_spike
+        AlertKind.RSI_ABOVE -> R.string.alert_kind_rsi_above
+        AlertKind.RSI_BELOW -> R.string.alert_kind_rsi_below
+        AlertKind.MACD_BULLISH -> R.string.alert_kind_macd_bullish
+        AlertKind.MACD_BEARISH -> R.string.alert_kind_macd_bearish
+        AlertKind.SMA_ABOVE -> R.string.alert_kind_sma_above
+        AlertKind.SMA_BELOW -> R.string.alert_kind_sma_below
         AlertKind.PORTFOLIO_ABOVE -> R.string.alert_kind_portfolio_above
         AlertKind.PORTFOLIO_BELOW -> R.string.alert_kind_portfolio_below
         AlertKind.PORTFOLIO_MOVE -> R.string.alert_kind_portfolio_move

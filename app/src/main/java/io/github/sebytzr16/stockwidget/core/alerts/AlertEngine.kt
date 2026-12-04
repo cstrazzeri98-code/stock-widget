@@ -10,6 +10,7 @@ import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.MarketHours
 import io.github.sebytzr16.stockwidget.core.MarketPhase
 import io.github.sebytzr16.stockwidget.core.eventCalendarDate
+import io.github.sebytzr16.stockwidget.core.chart.ChartIndicators
 import io.github.sebytzr16.stockwidget.core.exchangeZone
 import java.math.RoundingMode
 import kotlin.math.abs
@@ -118,9 +119,70 @@ object AlertEngine {
             AlertKind.DIVIDEND -> reminder(alert, q.dividendDate, q, now)
             AlertKind.LADDER -> ladder(alert, q.price, q.marketTime, now)
             AlertKind.VOLUME_SPIKE -> volumeSpike(alert, q, now)
+            AlertKind.RSI_ABOVE, AlertKind.RSI_BELOW, AlertKind.MACD_BULLISH, AlertKind.MACD_BEARISH,
+            AlertKind.SMA_ABOVE, AlertKind.SMA_BELOW -> indicator(alert, q, closes, now)
             // Portfolio kinds need the whole portfolio, not one quote; see [evaluatePortfolio].
             AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE -> Outcome(alert, false)
         }
+
+    /**
+     * Daily closes the indicator alerts may use. While the exchange-local day is still being
+     * traded (or never closes, like crypto) the last bar is provisional and is dropped, so a
+     * crossing is judged on completed daily closes only and cannot flap with the live price.
+     */
+    internal fun completedCloses(closes: List<PricePoint>, q: Quote, now: Long): List<Double> {
+        val sorted = closes.filter { it.price.isFinite() && it.price > 0.0 }.sortedBy { it.time }
+        val phase = MarketHours.status(q, now).phase
+        if (sorted.isEmpty() || (phase != MarketPhase.OPEN && phase != MarketPhase.ALWAYS)) {
+            return sorted.map { it.price }
+        }
+        val zone = exchangeZone(q)
+        val today = eventCalendarDate(now, zone)
+        val last = sorted.last()
+        val trimmed = if (eventCalendarDate(last.time, zone) >= today) sorted.dropLast(1) else sorted
+        return trimmed.map { it.price }
+    }
+
+    /**
+     * The side of an indicator kind on the latest of [closes]: 1 above its reference, -1 at or
+     * below it, null when there is too little history. RSI(14) compares with `alert.value`,
+     * MACD(12,26,9) its line with its signal, SMA the close with the `alert.value`-day average.
+     */
+    internal fun indicatorSide(kind: AlertKind, level: Double, closes: List<Double>): Int? {
+        val reference: Pair<Double, Double> = when (kind) {
+            AlertKind.RSI_ABOVE, AlertKind.RSI_BELOW -> {
+                val rsi = ChartIndicators.rsi(closes).lastOrNull() ?: return null
+                rsi to level
+            }
+            AlertKind.MACD_BULLISH, AlertKind.MACD_BEARISH -> {
+                val macd = ChartIndicators.macd(closes).lastOrNull() ?: return null
+                val signal = macd.signal ?: return null
+                macd.line to signal
+            }
+            AlertKind.SMA_ABOVE, AlertKind.SMA_BELOW -> {
+                val n = level.toInt()
+                if (!level.isFinite() || n <= 0 || closes.size < n) return null
+                closes.last() to closes.takeLast(n).average()
+            }
+            else -> return null
+        }
+        if (!reference.first.isFinite() || !reference.second.isFinite()) return null
+        return if (reference.first > reference.second) 1 else -1
+    }
+
+    /**
+     * Fires once per crossing: the side is stored on the alert, the first sight only seeds it,
+     * and the alert fires when the side flips in the direction the kind watches.
+     */
+    private fun indicator(alert: PriceAlert, q: Quote, closes: List<PricePoint>, now: Long): Outcome {
+        val side = indicatorSide(alert.kind, alert.value, completedCloses(closes, q, now))
+            ?: return Outcome(alert, false)
+        val tracked = if (alert.indicatorSide == side) alert else alert.copy(indicatorSide = side)
+        val up = alert.kind == AlertKind.RSI_ABOVE || alert.kind == AlertKind.MACD_BULLISH || alert.kind == AlertKind.SMA_ABOVE
+        val crossed = alert.indicatorSide != 0 && alert.indicatorSide != side && (side == 1) == up
+        if (!crossed) return Outcome(tracked, false)
+        return Outcome(tracked.copy(lastFiredAt = now, lastFiredDay = localDay(q)), true)
+    }
 
     /**
      * Fires when today's [Quote.volume] is at least `value × [Quote.averageVolume]`, at most

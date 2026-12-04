@@ -45,6 +45,12 @@ internal fun chartAlertKindResource(kind: AlertKind): Int = when (kind) {
     AlertKind.LADDER -> R.string.alert_kind_ladder
     // The kinds below are never drawn on the price scale; only ABOVE/BELOW/LADDER reach here.
     AlertKind.VOLUME_SPIKE -> R.string.alert_kind_volume_spike
+    AlertKind.RSI_ABOVE -> R.string.alert_kind_rsi_above
+    AlertKind.RSI_BELOW -> R.string.alert_kind_rsi_below
+    AlertKind.MACD_BULLISH -> R.string.alert_kind_macd_bullish
+    AlertKind.MACD_BEARISH -> R.string.alert_kind_macd_bearish
+    AlertKind.SMA_ABOVE -> R.string.alert_kind_sma_above
+    AlertKind.SMA_BELOW -> R.string.alert_kind_sma_below
     AlertKind.PORTFOLIO_ABOVE -> R.string.alert_kind_portfolio_above
     AlertKind.PORTFOLIO_BELOW -> R.string.alert_kind_portfolio_below
     AlertKind.PORTFOLIO_MOVE -> R.string.alert_kind_portfolio_move

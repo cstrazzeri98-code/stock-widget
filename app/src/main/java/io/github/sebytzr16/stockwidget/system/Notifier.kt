@@ -81,6 +81,12 @@ object Notifier {
                 q.displaySymbol,
                 Fmt.number(hit.volumeRatio ?: a.value, 1),
             )
+            AlertKind.RSI_ABOVE -> context.getString(R.string.alert_title_rsi_above, q.displaySymbol, Fmt.number(a.value, 0))
+            AlertKind.RSI_BELOW -> context.getString(R.string.alert_title_rsi_below, q.displaySymbol, Fmt.number(a.value, 0))
+            AlertKind.MACD_BULLISH -> context.getString(R.string.alert_title_macd_bullish, q.displaySymbol)
+            AlertKind.MACD_BEARISH -> context.getString(R.string.alert_title_macd_bearish, q.displaySymbol)
+            AlertKind.SMA_ABOVE -> context.getString(R.string.alert_title_sma_above, q.displaySymbol, a.value.toInt())
+            AlertKind.SMA_BELOW -> context.getString(R.string.alert_title_sma_below, q.displaySymbol, a.value.toInt())
             AlertKind.PORTFOLIO_ABOVE, AlertKind.PORTFOLIO_BELOW, AlertKind.PORTFOLIO_MOVE -> ""
         }
         val at = if (q.marketTime > 0L) q.marketTime else q.fetchedAt

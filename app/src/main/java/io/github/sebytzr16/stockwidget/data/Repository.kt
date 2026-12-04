@@ -250,6 +250,8 @@ class Repository internal constructor(
         (provider as? YahooProvider)?.let { yahoo -> YahooEventsProvider(yahoo.client) }
     /** When each symbol's daily closes were last fetched, so a period alert cannot spam. */
     private val dailyClosesAt = ConcurrentHashMap<String, Long>()
+    /** Symbols whose cached daily closes are the one-year series needed by indicator alerts. */
+    private val dailyClosesLong: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Last time a movers fetch was started; throttles foreground retries while offline. */
     private var moversAttemptAt = 0L
@@ -621,6 +623,9 @@ class Repository internal constructor(
                 // A re-enabled portfolio crossing seeds again from its next valuation, so a total
                 // already past the threshold is not announced as a new crossing.
                 lastSampleAt = if (enabled && (ladder || it.kind.isPortfolio)) 0L else it.lastSampleAt,
+                // A re-enabled indicator seeds its side again, so a crossing that happened while
+                // it was off is not announced late.
+                indicatorSide = if (enabled) 0 else it.indicatorSide,
             )
         })
     }
@@ -670,6 +675,7 @@ class Repository internal constructor(
                     lastFiredAt = if (alert.kind == AlertKind.VOLUME_SPIKE) existing.lastFiredAt else 0L,
                     lastPrice = null,
                     lastSampleAt = 0L,
+                    indicatorSide = 0,
                     // Editing a reminder's lead time must not forget the events already notified.
                     remindedEventDays = if (reminder) existing.remindedEventDays else emptySet(),
                     baseline = baselineFor(alert.kind, _market.value.quotes[alert.symbol]),
@@ -1053,7 +1059,7 @@ class Repository internal constructor(
         // Daily closes are pruned to the symbols that still have an enabled period alert, so
         // histories of deleted alerts or removed symbols do not stay in market.json forever.
         val periodSymbols = _user.value.alerts
-            .filter { it.enabled && it.kind == AlertKind.PCT_PERIOD }
+            .filter { it.enabled && (it.kind == AlertKind.PCT_PERIOD || it.kind.isIndicator) }
             .map { it.symbol }
             .toSet()
         _market.update { current ->
@@ -1572,10 +1578,12 @@ class Repository internal constructor(
         if (!u.settings.alertsEnabled || u.alerts.none { it.enabled }) return
         val now = System.currentTimeMillis()
         val periodSymbols = u.alerts
-            .filter { it.enabled && it.kind == AlertKind.PCT_PERIOD }
+            .filter { it.enabled && (it.kind == AlertKind.PCT_PERIOD || it.kind.isIndicator) }
             .map { it.symbol }
             .distinct()
-        ensureDailyCloses(periodSymbols)
+        // Indicators (SMA 200, MACD warm-up) need about a year of daily bars, not three months.
+        val longSymbols = u.alerts.filter { it.enabled && it.kind.isIndicator }.map { it.symbol }.toSet()
+        ensureDailyCloses(periodSymbols, longSymbols)
         // Evaluate every kind that needs no extra request first, so a volume-spike fundamentals
         // lookup cannot delay price, period and reminder alerts.
         val independent = AlertEngine.evaluate(
@@ -1695,18 +1703,20 @@ class Repository internal constructor(
      * Loads daily closes for period-move alerts from the provider, at most every
      * [DAILY_CLOSES_TTL], and keeps them in market.json so a restart can still evaluate them.
      */
-    private suspend fun ensureDailyCloses(symbols: List<String>) {
+    private suspend fun ensureDailyCloses(symbols: List<String>, long: Set<String> = emptySet()) {
         if (symbols.isEmpty()) return
         val now = System.currentTimeMillis()
         val cached = _market.value.dailyCloses
-        // Retry at once when the cache has no history (e.g. pruned while the alert was off).
+        // Retry at once when the cache has no history (e.g. pruned while the alert was off), or
+        // when an indicator alert needs the one-year series and only the short one was fetched.
         val todo = symbols.filter {
-            now - (dailyClosesAt[it] ?: 0L) >= DAILY_CLOSES_TTL || it !in cached
+            now - (dailyClosesAt[it] ?: 0L) >= DAILY_CLOSES_TTL || it !in cached ||
+                (it in long && it !in dailyClosesLong)
         }
         if (todo.isEmpty()) return
         val gate = Semaphore(MAX_PARALLEL)
         val fetched = coroutineScope {
-            todo.map { symbol -> async { symbol to gate.withPermit { provider.history(symbol, ChartRange.M3) } } }.awaitAll()
+            todo.map { symbol -> async { symbol to gate.withPermit { provider.history(symbol, if (symbol in long) ChartRange.Y1 else ChartRange.M3) } } }.awaitAll()
         }
         val closes = LinkedHashMap<String, List<PricePoint>>()
         for ((symbol, result) in fetched) {
@@ -1714,6 +1724,7 @@ class Repository internal constructor(
             if (result is ProviderResult.Success) {
                 closes[symbol] = result.value.points
                 dailyClosesAt[symbol] = now
+                if (symbol in long) dailyClosesLong += symbol else dailyClosesLong -= symbol
             }
         }
         if (closes.isEmpty()) return
