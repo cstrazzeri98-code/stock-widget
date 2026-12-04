@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.SideEffect
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -236,19 +238,26 @@ fun StockChart(
     // The option is offered for a one-day chart and when the series carries such bars at all.
     val extendedAvailable = range == ChartRange.D1 || series.bars.any { it.extended }
 
+    // The inline chart shows the scrub readout in its own strip above the plot, so the open,
+    // high, low and close never sit on top of the line and grid.
+    val readoutAbove = navigation == null
+    var readoutBar by remember { mutableStateOf<ChartBar?>(null) }
+    var readoutBands by remember { mutableStateOf<BollingerBands?>(null) }
     Column(modifier) {
-        // The inline chart shows the last price as small trend-coloured text above its top-right
-        // corner, over the options button, so nothing covers the end of the line.
-        if (navigation == null && style.lastPriceLabel && lastPrice != null && !comparing) {
-            val palette = LocalPalette.current
-            Text(
-                Fmt.price(lastPrice, quote?.currency ?: series.currency, quote?.priceHint ?: -1),
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                color = if (up) palette.upLine else palette.downLine,
-                maxLines = 1,
-                textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                modifier = Modifier.fillMaxWidth().padding(end = 4.dp, bottom = 2.dp),
-            )
+        if (readoutAbove) {
+            Box(Modifier.fillMaxWidth().height(30.dp)) {
+                readoutBar?.let { b ->
+                    ChartReadout(
+                        bar = b,
+                        range = range,
+                        currency = quote?.currency.orEmpty(),
+                        priceHint = quote?.priceHint ?: -1,
+                        bands = readoutBands,
+                        showBands = bollingerEnabled,
+                        modifier = Modifier.align(Alignment.BottomStart),
+                    )
+                }
+            }
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f).semantics { contentDescription = description }) {
             val widthPx = with(LocalDensity.current) { maxWidth.toPx() }
@@ -385,8 +394,13 @@ fun StockChart(
             val bar = selected?.let { shown.getOrNull(it) }
             // The options button sits at the top-right of the plot; the readout stops short of it.
             val readoutEnd = (if (controls) optionsInset else 0.dp) + (if (alertAxis) priceAxisWidth else 0.dp)
+            val bands = selected?.let { technicals.bollinger?.getOrNull(it) }
+            SideEffect {
+                readoutBar = bar
+                readoutBands = bands
+            }
             when {
-                bar != null -> ChartReadout(
+                bar != null && !readoutAbove -> ChartReadout(
                     bar = bar,
                     range = range,
                     currency = quote?.currency.orEmpty(),
