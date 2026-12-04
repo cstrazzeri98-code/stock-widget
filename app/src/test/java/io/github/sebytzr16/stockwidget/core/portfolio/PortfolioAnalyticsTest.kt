@@ -251,9 +251,19 @@ class PortfolioAnalyticsTest {
         val trade = buy("1", "AAPL", "1", "100", "USD")
         val reversal = Transaction("2", "AAPL", TransactionType.CORRECTION, 1L, reversedId = "1")
         val restored = Transaction("3", "AAPL", TransactionType.CORRECTION, 2L, reversedId = "2")
-        val summary = PortfolioAnalytics.summary(listOf(trade, reversal, restored), emptyMap(), emptyMap(), "USD")
+        val transactions = listOf(trade, reversal, restored)
+        val summary = PortfolioAnalytics.summary(transactions, emptyMap(), emptyMap(), "USD")
         assertEquals(0, BigDecimal("100").compareTo(summary.netContributions))
         assertEquals(BigDecimal.ONE, summary.holdings.single().quantity)
+
+        val start = LocalDate.ofEpochDay(0)
+        val history = PortfolioAnalytics.history(
+            transactions, mapOf("AAPL" to listOf(PricePoint(0L, 100.0), PricePoint(365 * 86_400_000L, 110.0))),
+            emptyMap(), emptyMap(), "USD", start, start.plusDays(365), chartCurrency = mapOf("AAPL" to "USD"),
+        )
+        assertEquals(0, BigDecimal("100").compareTo(history.points.last().contributions))
+        assertEquals(0, BigDecimal("0.10").compareTo(history.performance.twr))
+        assertEquals(0.10, history.performance.xirr!!, 1e-10)
     }
 
     @Test

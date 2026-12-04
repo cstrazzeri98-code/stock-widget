@@ -222,9 +222,9 @@ object Codec {
         return UserData(
             listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
             widgetConfigs, rawConfigs, watchlists, activeWatchlistId, detachedIds.intersect(rawConfigs.keys),
+            dripSymbols = dripSymbols,
             portfolioBenchmark = o.optString("portfolioBenchmark").takeIf(DeepLinks::isValidSymbol),
             portfolioTargets = targets,
-            dripSymbols = dripSymbols,
         )
     }
 
