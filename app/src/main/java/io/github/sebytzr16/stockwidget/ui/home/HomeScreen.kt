@@ -485,19 +485,13 @@ private fun ListHeader(count: Int, sort: SortMode, canEdit: Boolean, onSort: () 
 private fun ListActions(sort: SortMode, canEdit: Boolean, onSort: () -> Unit, onEdit: () -> Unit, onScreen: () -> Unit = {}) {
     val sortText = stringResource(sortLabel(sort))
     val sortDescription = stringResource(R.string.sort_by, sortText)
-    TextButton(
-        onClick = onSort,
-        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurfaceVariant),
-        modifier = Modifier.semantics { contentDescription = sortDescription },
-    ) {
-        AppIcon(R.drawable.ic_sort, null, Modifier.size(16.dp), tint = LocalContentColor.current)
-        Spacer(Modifier.width(6.dp))
-        Text(sortText, maxLines = 1)
+    IconButton(onClick = onSort, modifier = Modifier.size(40.dp)) {
+        AppIcon(R.drawable.ic_sort, sortDescription, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    IconButton(onClick = onScreen) {
+    IconButton(onClick = onScreen, modifier = Modifier.size(40.dp)) {
         AppIcon(R.drawable.ic_filter, stringResource(R.string.screen_open), Modifier.size(20.dp))
     }
-    if (canEdit) TextButton(onClick = onEdit) { Text(stringResource(R.string.edit), maxLines = 1) }
+    if (canEdit) TextButton(onClick = onEdit, contentPadding = PaddingValues(horizontal = 8.dp)) { Text(stringResource(R.string.edit), maxLines = 1) }
 }
 
 @Composable

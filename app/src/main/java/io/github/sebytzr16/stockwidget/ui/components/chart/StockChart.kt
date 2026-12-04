@@ -1393,13 +1393,10 @@ private fun buildAxisLabels(
     }
     if (lastY != null) {
         val label = measure(Fmt.price(lastPrice, currency, priceHint))
-        // The full-screen chart puts the tag in its axis gutter; the inline chart lays it over the
-        // end of the series so no empty space is reserved on the right. A tag that would reach
-        // into the options button at the plot's top-right is nudged left to clear it.
-        val top = lastY - label.size.height / 2f
-        val clear = if (!axes && endInset > 0f && top < endInset) endInset else 0f
-        val x = if (axes) priceX else (drawing.plotRight - label.size.width - 3f - clear).coerceAtLeast(drawing.plotLeft)
-        add(AxisLabel(label, x, top, tag = true))
+        // Plain trend-coloured text at the plot's top-right, left of the options button, so the
+        // dashed last-price line stays fully visible.
+        val x = (drawing.plotRight - label.size.width - 3f - endInset).coerceAtLeast(drawing.plotLeft)
+        add(AxisLabel(label, x, drawing.plotTop + 2f, tag = true))
     }
 }
 
@@ -1557,9 +1554,7 @@ private fun DrawScope.drawChart(
         val label = axisLabels[i]
         when {
             label.tag -> {
-                val tag = lineColor
-                drawRoundRect(tag, Offset(label.x - 3f, label.y - 1f), Size(label.text.size.width + 6f, label.text.size.height + 2f), labelCorner)
-                drawText(label.text, color = tagText, topLeft = Offset(label.x, label.y))
+                drawText(label.text, color = lineColor, topLeft = Offset(label.x, label.y))
             }
             // A time tick's own bar moves with the pan, so the tick slides with it, kept on the axis.
             label.center != null -> {
