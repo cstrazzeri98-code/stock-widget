@@ -106,7 +106,7 @@ class AlertCodecCompatTest {
         assertTrue(alerts.single().enabled)
         val roundTrip = Codec.decodeUser(Codec.encodeUser(decoded))
         assertEquals(alerts, roundTrip.alerts)
-        val raw = org.json.JSONObject(roundTrip.unknownAlerts.getValue(4L))
+        val raw = org.json.JSONObject(roundTrip.unknownAlerts.single { it.id == 4L }.json)
         assertEquals("SOME_FUTURE_KIND", raw.getString("k"))
         assertEquals("kept", raw.getString("futureOption"))
         assertTrue(raw.getBoolean("on"))

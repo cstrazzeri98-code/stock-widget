@@ -223,7 +223,9 @@ class ImportFileTest {
     @Test
     fun legacyTradeCostColumnStillImportsAsACharge() {
         val table = CsvTables.parse("Date,Symbol,Type,Quantity,Price,Cost,Currency\n2026-01-10,AAPL,BUY,10,150,2,USD\n")
-        val mapping = CsvMappingRules.suggest(table.headers)
+        val suggested = CsvMappingRules.suggest(table.headers)
+        // A bare Cost beside a unit price is ambiguous; the user picks "fees" in the preview.
+        val mapping = CsvMappingRules.assignColumn(suggested, CsvField.FEES, suggested.column(CsvField.COST))
         val draft = planImport(Ledger(), table, mapping, DecimalStyle.DOT).importable.single().draft!!
         assertEquals(0, BigDecimal("150").compareTo(draft.unitPrice))
         assertEquals(0, BigDecimal("2").compareTo(draft.fees))

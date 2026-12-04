@@ -57,8 +57,12 @@ class BackupTest {
             """{"alerts":[{"id":1,"s":"MSFT","k":"FUTURE","v":20},{"id":2,"s":"MSFT","k":"BELOW","v":300},{"id":3,"s":"MSFT","k":"FUTURE","v":30}]}""",
         )
         val merged = mergeBackupUsers(current, incoming)
-        assertEquals(current.alerts, merged.alerts)
-        assertEquals(current.unknownAlerts + (3L to incoming.unknownAlerts.getValue(3L)), merged.unknownAlerts)
+        // Local rules win id conflicts: the incoming BELOW rule (id 2 clashed with a local unknown
+        // rule) is imported under a fresh id, and the local ABOVE rule is untouched.
+        assertEquals(current.alerts.single(), merged.alerts.first())
+        assertEquals(listOf("AAPL", "MSFT"), merged.alerts.map { it.symbol })
+        assertEquals(merged.alerts.size, merged.alerts.map { it.id }.distinct().size)
+        assertEquals(current.unknownAlerts + incoming.unknownAlerts, merged.unknownAlerts)
         assertEquals(merged.unknownAlerts, Codec.decodeUser(Codec.encodeUser(merged)).unknownAlerts)
     }
 
