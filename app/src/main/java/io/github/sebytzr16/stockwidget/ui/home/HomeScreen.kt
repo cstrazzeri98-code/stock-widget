@@ -554,7 +554,6 @@ fun StockCard(row: StockRow, selected: Boolean, onClick: () -> Unit, modifier: M
                 }
                 Column(Modifier.width(sparkWidth), horizontalAlignment = Alignment.CenterHorizontally) {
                     Sparkline(row.spark, row.up, Modifier.fillMaxWidth().height(44.dp))
-                    Text(row.source, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 // The price column is capped too, so a wide quote cannot squeeze the text column.
                 Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 96.dp, max = priceCap)) {
