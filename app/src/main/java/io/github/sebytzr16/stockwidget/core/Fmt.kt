@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.core
 
+import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.util.Locale
@@ -133,6 +134,17 @@ object Fmt {
         if (signed && !negative) "+$body" else body
     }
 
+    fun moneyExact(value: BigDecimal, currency: String, locale: Locale = Locale.getDefault()): String {
+        val code = Currencies.unit(currency).major
+        val decimals = if (code in Currencies.ZERO_DECIMALS) 0 else 2
+        val rounded = value.setScale(decimals, RoundingMode.HALF_UP)
+        val number = NumberFormat.getNumberInstance(locale).apply {
+            minimumFractionDigits = decimals
+            maximumFractionDigits = decimals
+        }.format(rounded.abs())
+        return withCurrency(number, code, rounded.signum() < 0)
+    }
+
     /** Large counts such as volume: "48.2M", "1.1B", "950K". */
     fun compact(value: Long?, locale: Locale = Locale.getDefault()): String = available(value) { count ->
         val a = abs(count.toDouble())
@@ -184,34 +196,68 @@ object Fmt {
     }
 
     fun parseDecimal(text: String, locale: Locale = Locale.getDefault()): java.math.BigDecimal? {
-        val s = text.trim().filterNot { it == ' ' || it == ' ' || it == ' ' || it == '\'' }
+        val s = text.trim().filterNot { it == ' ' || it == ' ' || it == ' ' || it == '\'' }
         if (s.isEmpty() || '-' in s) return null
         val symbols = java.text.DecimalFormatSymbols.getInstance(locale)
         val decimalSeparator = symbols.decimalSeparator
+        val groupingSeparator = symbols.groupingSeparator
+        // Accept the locale's own separators too: some locales (e.g. Arabic) use neither '.' nor ','.
+        if (!s.all {
+                it.isDigit() || it == '.' || it == ',' || it == decimalSeparator || it == groupingSeparator
+            }
+        ) {
+            return null
+        }
         val dots = s.count { it == '.' }
         val commas = s.count { it == ',' }
-        val normalized = when {
+        // Which character separates the fraction from the integer part, and which groups it.
+        // Only a single separator can be the decimal point; everything else must be a valid
+        // thousands grouping, so "1..2" and "1.2.3" are rejected instead of being concatenated.
+        val decimal: Char?
+        val grouping: Char?
+        when {
             decimalSeparator !in ".," && decimalSeparator in s -> {
                 if (dots > 0 || commas > 0) return null
-                s.replace(decimalSeparator, '.')
+                decimal = decimalSeparator
+                grouping = null
             }
             dots > 0 && commas > 0 -> {
-                val decimal = if (s.lastIndexOf('.') > s.lastIndexOf(',')) '.' else ','
-                val grouping = if (decimal == '.') ',' else '.'
-                if (s.count { it == decimal } > 1) return null
-                s.replace(grouping.toString(), "").replace(decimal, '.')
+                decimal = if (s.lastIndexOf('.') > s.lastIndexOf(',')) '.' else ','
+                grouping = if (decimal == '.') ',' else '.'
             }
-            dots > 1 || commas > 1 -> s.replace(".", "").replace(",", "")
             dots == 1 || commas == 1 -> {
                 val sep = if (dots == 1) '.' else ','
-                val (int, frac) = s.split(sep)
-                val isGrouping = sep != decimalSeparator && sep == symbols.groupingSeparator &&
-                    frac.length == 3 && int.isNotEmpty() && !int.startsWith("0")
-                if (isGrouping) int + frac else "$int.$frac"
+                val (whole, frac) = s.split(sep)
+                val isGrouping = sep != decimalSeparator && sep == groupingSeparator &&
+                    frac.length == 3 && whole.isNotEmpty() && !whole.startsWith("0")
+                decimal = if (isGrouping) null else sep
+                grouping = if (isGrouping) sep else null
             }
-            else -> s
+            dots > 1 || commas > 1 -> {
+                decimal = null
+                grouping = if (dots > 1) '.' else ','
+            }
+            else -> {
+                decimal = null
+                grouping = null
+            }
         }
-        if (!normalized.all { it.isDigit() || it == '.' } || normalized == ".") return null
+        val split = if (decimal == null) s.length else s.indexOf(decimal)
+        if (decimal != null && (split < 0 || s.count { it == decimal } != 1)) return null
+        val whole = if (decimal == null) s else s.substring(0, split)
+        val frac = if (decimal == null) "" else s.substring(split + 1)
+        if (decimal != null && (frac.isEmpty() || frac.any { !it.isDigit() })) return null
+        val integer = if (grouping != null && grouping in whole) {
+            val groups = whole.split(grouping)
+            if (groups.size == 1) whole else {
+                if (groups[0].isEmpty() || groups[0].length > 3) return null
+                if (groups.drop(1).any { it.length != 3 }) return null
+                if (groups.any { group -> group.any { !it.isDigit() } }) return null
+                groups.joinToString("")
+            }
+        } else whole
+        if (integer.any { !it.isDigit() }) return null
+        val normalized = integer.ifEmpty { "0" } + if (decimal == null) "" else ".$frac"
         return normalized.toBigDecimalOrNull()
     }
 

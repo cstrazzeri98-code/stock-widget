@@ -348,7 +348,12 @@ object Ui {
                 // Reminders are date-based: the engine evaluates them even when the price is
                 // stale, so they must not claim to be waiting for a fresh price.
                 val reminder = a.kind == AlertKind.EARNINGS || a.kind == AlertKind.DIVIDEND
-                val waiting = a.enabled && !reminder && (q == null || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
+                // A volume spike needs both today's volume and the average; without either it
+                // cannot be evaluated, so it is waiting rather than armed.
+                val volumeMissing = a.kind == AlertKind.VOLUME_SPIKE &&
+                    q != null && (q.volume == null || q.averageVolume == null)
+                val waiting = a.enabled && !reminder &&
+                    (q == null || volumeMissing || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
                 val ladder = a.kind == AlertKind.LADDER
                 val daily = !ladder && a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
                 AlertUi(
@@ -405,6 +410,10 @@ object Ui {
             price(q, a.ladderTo ?: 0.0),
             price(q, a.ladderStep ?: 0.0),
         )
+        AlertKind.VOLUME_SPIKE -> context.getString(R.string.alert_volume_spike, Fmt.number(a.value, 1))
+        AlertKind.PORTFOLIO_ABOVE -> context.getString(R.string.alert_portfolio_above, Fmt.money(a.value, q?.currency.orEmpty()))
+        AlertKind.PORTFOLIO_BELOW -> context.getString(R.string.alert_portfolio_below, Fmt.money(a.value, q?.currency.orEmpty()))
+        AlertKind.PORTFOLIO_MOVE -> context.getString(R.string.alert_portfolio_move, Fmt.number(a.value, 1))
     }
 
     /** "10 shares", "0.05 BTC". */

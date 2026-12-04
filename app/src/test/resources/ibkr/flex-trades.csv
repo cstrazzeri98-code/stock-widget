@@ -1,0 +1,5 @@
+Account ID,Account Alias,Asset Class,Currency,Symbol,Description,ListingExchange,Trade Date,Trade Time,Transaction Type,Quantity,Trade Price,Proceeds,IB Commission,Net Cash,Buy/Sell,Level of Detail
+U0000000,Test Account,STK,CAD,XEQT,iShares Core Equity ETF Portfolio,TSE,2024-01-15,09:31:00,Buy,10,33.50,-335.00,-1.00,-336.00,BUY,EXECUTION
+U0000000,Test Account,STK,USD,AAPL,Apple Inc.,NASDAQ,2024-02-20,10:05:00,Buy,5,185.00,-925.00,-1.00,-926.00,BUY,EXECUTION
+U0000000,Test Account,STK,CAD,XEQT,iShares Core Equity ETF Portfolio,TSE,2024-03-15,14:20:00,Sell,-4,36.00,144.00,-1.00,143.00,SELL,EXECUTION
+U0000000,Test Account,STK,USD,MSFT,Microsoft Corp.,NASDAQ,2024-03-20,11:00:00,Other,0,0.00,0.00,0.00,-5.00,,OTHER

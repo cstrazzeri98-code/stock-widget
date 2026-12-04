@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:id="@android:id/background"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -51,7 +52,7 @@
                 android:contentDescription="@string/refresh"
                 android:padding="10dp"
                 android:src="@drawable/ic_refresh"
-                android:tint="@color/widget_text2" />
+                android:tint="@color/widget_text2" tools:ignore="UseAppTint" />
         </LinearLayout>
 
         <FrameLayout

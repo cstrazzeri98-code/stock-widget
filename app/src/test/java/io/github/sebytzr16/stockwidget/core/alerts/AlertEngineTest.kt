@@ -1,6 +1,7 @@
 package io.github.sebytzr16.stockwidget.core.alerts
 
 import io.github.sebytzr16.stockwidget.core.AlertKind
+import io.github.sebytzr16.stockwidget.core.PORTFOLIO_SYMBOL
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Quote
@@ -28,6 +29,8 @@ class AlertEngineTest {
         yearLowPrior: Double? = null,
         earnings: Long? = null,
         dividend: Long? = null,
+        volume: Long? = null,
+        averageVolume: Long? = null,
     ) = Quote(
         symbol = "AAPL",
         price = price,
@@ -40,6 +43,8 @@ class AlertEngineTest {
         yearLowPrior = yearLowPrior,
         earningsDate = earnings,
         dividendDate = dividend,
+        volume = volume,
+        averageVolume = averageVolume,
     )
 
     private fun run(
@@ -521,5 +526,142 @@ class AlertEngineTest {
         val alert = ladder(lastPrice = 98.0).copy(lastFiredAt = now + day)
         val result = run(alert, quote(price = 102.0))
         assertEquals(1, result.hits.size)
+    }
+
+    // ---- Volume spike ----------------------------------------------------------------------
+
+    @Test
+    fun volumeSpikeFiresAtOrAboveTheMultipleOncePerTradingDay() {
+        val alert = PriceAlert(60, "AAPL", AlertKind.VOLUME_SPIKE, 2.0)
+        // 2.5× the average: fires and records the ratio.
+        val first = run(alert, quote(volume = 2_500_000L, averageVolume = 1_000_000L))
+        assertEquals(1, first.hits.size)
+        assertEquals(2.5, first.hits.single().volumeRatio!!, 1e-9)
+        assertEquals(AlertEngine.localDay(quote()), first.updated.single().lastFiredDay)
+
+        // A second spike the same day is silent.
+        val same = run(first.updated.single(), quote(volume = 3_000_000L, averageVolume = 1_000_000L))
+        assertTrue(same.hits.isEmpty())
+
+        // The next trading day fires again.
+        val nextQuote = quote(
+            volume = 2_000_000L, averageVolume = 1_000_000L,
+            marketTime = now + day, fetchedAt = now + day,
+        )
+        assertEquals(1, run(first.updated.single(), nextQuote, at = now + day).hits.size)
+    }
+
+    @Test
+    fun volumeSpikeBelowTheMultipleDoesNotFire() {
+        val alert = PriceAlert(61, "AAPL", AlertKind.VOLUME_SPIKE, 2.0)
+        val result = run(alert, quote(volume = 1_900_000L, averageVolume = 1_000_000L))
+        assertTrue(result.hits.isEmpty())
+        assertNull(result.updated.single().lastFiredDay)
+    }
+
+    @Test
+    fun volumeSpikeWithMissingVolumeOrAverageNeverFires() {
+        val alert = PriceAlert(62, "AAPL", AlertKind.VOLUME_SPIKE, 2.0)
+        assertTrue(run(alert, quote(volume = null, averageVolume = 1_000_000L)).hits.isEmpty())
+        assertTrue(run(alert, quote(volume = 5_000_000L, averageVolume = null)).hits.isEmpty())
+        assertTrue(run(alert, quote(volume = 0L, averageVolume = 1_000_000L)).hits.isEmpty())
+        assertTrue(run(alert, quote(volume = 5_000_000L, averageVolume = 0L)).hits.isEmpty())
+    }
+
+    @Test
+    fun volumeSpikeDoesNotFireForAPriorSessionsVolumeOnAWeekend() {
+        val alert = PriceAlert(63, "AAPL", AlertKind.VOLUME_SPIKE, 2.0)
+        // Friday, 2026-12-04, is still "fresh" under the closed-market window on Sunday, but its
+        // volume must not trigger a newly created alert on a non-trading day.
+        val fridayClose = java.time.LocalDate.of(2026, 12, 4)
+            .atTime(20, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        val sunday = java.time.LocalDate.of(2026, 12, 6)
+            .atTime(12, 0).toInstant(java.time.ZoneOffset.UTC).toEpochMilli()
+        val staleSession = quote(
+            volume = 5_000_000L, averageVolume = 1_000_000L,
+            marketTime = fridayClose, fetchedAt = sunday,
+        )
+        assertTrue(run(alert, staleSession, at = sunday).hits.isEmpty())
+    }
+
+    // ---- Portfolio alerts ------------------------------------------------------------------
+
+    private fun portfolio(
+        alerts: List<PriceAlert>,
+        value: Double?,
+        changePercent: Double?,
+        at: Long = now,
+        sessionDay: String? = null,
+    ) = AlertEngine.evaluatePortfolio(alerts, value, changePercent, "USD", at, sessionDay)
+
+    @Test
+    fun portfolioAboveSeedsFromTheFirstSampleThenFiresOnACrossing() {
+        val alert = PriceAlert(70, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_ABOVE, 10_000.0)
+        // The first sample already sits past the threshold: seed, do not announce a crossing.
+        val seeded = portfolio(listOf(alert), 10_500.0, null)
+        assertTrue(seeded.hits.isEmpty())
+        assertFalse(seeded.updated.single().armed)
+
+        // Still above: no repeat, no re-arm.
+        val still = portfolio(seeded.updated, 10_400.0, null)
+        assertTrue(still.hits.isEmpty())
+        assertFalse(still.updated.single().armed)
+
+        // Back below threshold less the margin: re-arms but does not fire.
+        val rearmed = portfolio(still.updated, 9_900.0, null)
+        assertTrue(rearmed.hits.isEmpty())
+        assertTrue(rearmed.updated.single().armed)
+
+        val fired = portfolio(rearmed.updated, 10_100.0, null)
+        assertEquals(listOf(70L), fired.hits.map { it.alert.id })
+        assertEquals(10_100.0, fired.hits.single().portfolioValue!!, 1e-9)
+        assertFalse(fired.updated.single().armed)
+    }
+
+    @Test
+    fun portfolioBelowSeedsFromTheFirstSampleThenFiresOnACrossing() {
+        val alert = PriceAlert(71, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_BELOW, 5_000.0)
+        val seeded = portfolio(listOf(alert), 4_800.0, null)
+        assertTrue(seeded.hits.isEmpty())
+        assertFalse(seeded.updated.single().armed)
+
+        val rearmed = portfolio(seeded.updated, 5_100.0, null)
+        assertTrue(rearmed.hits.isEmpty())
+        assertTrue(rearmed.updated.single().armed)
+
+        val fired = portfolio(rearmed.updated, 4_900.0, null)
+        assertEquals(1, fired.hits.size)
+        assertFalse(fired.updated.single().armed)
+    }
+
+    @Test
+    fun portfolioMoveFiresAtMostOncePerDay() {
+        val alert = PriceAlert(72, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_MOVE, 3.0)
+        val first = portfolio(listOf(alert), 10_000.0, -3.5)
+        assertEquals(1, first.hits.size)
+        assertEquals(-3.5, first.hits.single().percent!!, 1e-9)
+
+        // A further move the same day stays quiet.
+        assertTrue(portfolio(first.updated, 10_000.0, -4.0).hits.isEmpty())
+    }
+
+    @Test
+    fun portfolioMoveDeduplicatesByTheMarketSessionNotTheDeviceDate() {
+        val alert = PriceAlert(75, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_MOVE, 3.0)
+        // Friday's close, evaluated just after midnight into Saturday: the session is unchanged.
+        val first = portfolio(listOf(alert), 10_000.0, -4.0, at = now, sessionDay = "2026-12-04")
+        assertEquals(1, first.hits.size)
+        val afterMidnight = portfolio(first.updated, 10_000.0, -4.0, at = now + day, sessionDay = "2026-12-04")
+        assertTrue(afterMidnight.hits.isEmpty())
+    }
+
+    @Test
+    fun portfolioAlertsWithUnknownValueOrChangeNeverFire() {
+        val above = PriceAlert(73, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_ABOVE, 1.0)
+        val move = PriceAlert(74, PORTFOLIO_SYMBOL, AlertKind.PORTFOLIO_MOVE, 1.0)
+        val result = portfolio(listOf(above, move), null, null)
+        assertTrue(result.hits.isEmpty())
+        assertEquals(setOf(73L, 74L), result.waiting)
+        assertTrue(result.updated.all { it.enabled })
     }
 }

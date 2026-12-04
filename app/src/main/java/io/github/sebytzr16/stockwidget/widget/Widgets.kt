@@ -15,14 +15,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
-/** The six widgets and how many stocks each one is set up with (0: no setup needed). */
+/** The seven widgets and how many stocks each one is set up with (0: no setup needed). */
 enum class WidgetKind(val picks: Int) {
     LIST(0),
     SINGLE(1),
     TWO(2),
     STRIP(4),
     PORTFOLIO(0),
-    CHART(1);
+    CHART(1),
+    TILE(1);
 
     val provider: Class<out AppWidgetProvider>
         get() = when (this) {
@@ -32,6 +33,7 @@ enum class WidgetKind(val picks: Int) {
             STRIP -> StripWidget::class.java
             PORTFOLIO -> PortfolioWidget::class.java
             CHART -> ChartWidget::class.java
+            TILE -> TileWidget::class.java
         }
 
     companion object {
@@ -123,6 +125,7 @@ class TwoWidget : StockWidget(WidgetKind.TWO)
 class StripWidget : StockWidget(WidgetKind.STRIP)
 class PortfolioWidget : StockWidget(WidgetKind.PORTFOLIO)
 class ChartWidget : StockWidget(WidgetKind.CHART)
+class TileWidget : StockWidget(WidgetKind.TILE)
 
 /** Redraws every placed widget from the repository's current data. */
 object WidgetUpdater {

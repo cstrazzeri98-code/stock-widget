@@ -100,8 +100,9 @@ object QuoteSummaryParser {
         val industry = text(profile, "industry")
         val website = text(profile, "website")
         val employees = rawLong(profile, "fullTimeEmployees")
-        if (listOf(description, sector, industry, website, employees).all { it == null }) return null
-        return Fundamentals.Company(description, sector, industry, website, employees)
+        val country = text(profile, "country")
+        if (listOf(description, sector, industry, website, employees, country).all { it == null }) return null
+        return Fundamentals.Company(description, sector, industry, website, employees, country)
     }
 
     private fun financials(
@@ -275,6 +276,7 @@ object QuoteSummaryParser {
             yield = yield,
             topHoldings = holdings,
             sectorWeights = sectors,
+            stockWeight = raw(top, "stockPosition"),
         )
     }
 

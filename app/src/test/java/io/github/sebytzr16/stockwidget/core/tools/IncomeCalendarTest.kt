@@ -236,6 +236,178 @@ class IncomeCalendarTest {
     )
 
     @Test
+    fun yieldOnCostIsPerLineAndPortfolioWide() {
+        val projection = IncomeCalendar.project(
+            histories = mapOf("KO" to history()),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            today = today,
+            averageCosts = mapOf("KO" to BigDecimal("40")),
+        )
+        val line = projection.lines.first()
+        // $2.00 a year ÷ $40 cost = 5.00%.
+        assertEquals(0, line.yieldOnCost!!.compareTo(BigDecimal("5.00")))
+        assertEquals(0, line.costBasis!!.compareTo(BigDecimal("400.00")))
+        assertEquals(0, projection.yieldOnCost!!.compareTo(BigDecimal("5.00")))
+    }
+
+    @Test
+    fun yieldOnCostIsUnknownWithoutAnAverageCost() {
+        val projection = IncomeCalendar.project(
+            histories = mapOf("KO" to history()),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            today = today,
+        )
+        assertNull(projection.lines.first().yieldOnCost)
+        assertNull(projection.yieldOnCost)
+    }
+
+    @Test
+    fun announcedDateReplacesTheEstimateAndIsLabeled() {
+        val upcoming = IncomeCalendar.upcoming(
+            histories = mapOf("KO" to history()),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            from = LocalDate.of(2026, 1, 16),
+            months = 12,
+            // Yahoo announced the March payment for the 20th.
+            announced = mapOf("KO" to LocalDate.of(2026, 3, 20)),
+        )
+        val march = upcoming.filter { it.date.monthValue == 3 }
+        assertEquals(1, march.size)
+        assertEquals(LocalDate.of(2026, 3, 20), march.first().date)
+        assertTrue(march.first().announced)
+        // The other months keep their repeated-cadence estimates.
+        assertTrue(upcoming.filter { it.date.monthValue != 3 }.none { it.announced })
+    }
+
+    @Test
+    fun announcedDateOutsideTheWindowFallsBackToTheEstimate() {
+        val upcoming = IncomeCalendar.upcoming(
+            histories = mapOf("KO" to history()),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            from = LocalDate.of(2026, 1, 16),
+            months = 12,
+            announced = mapOf("KO" to LocalDate.of(2027, 6, 1)),
+        )
+        assertTrue(upcoming.none { it.announced })
+        assertEquals(4, upcoming.size)
+    }
+
+    @Test
+    fun announcedDateLaterInTheSameMonthReplacesTheEstimate() {
+        val upcoming = IncomeCalendar.upcoming(
+            histories = mapOf("KO" to history()),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            from = LocalDate.of(2026, 1, 16),
+            months = 12,
+            // The March estimate lands on the 14th; the announced date is the 25th, 11 days later.
+            announced = mapOf("KO" to LocalDate.of(2026, 3, 25)),
+        )
+        assertEquals(1, upcoming.count { it.date.monthValue == 3 })
+        assertEquals(LocalDate.of(2026, 3, 25), upcoming.single { it.date.monthValue == 3 }.date)
+    }
+
+    @Test
+    fun nonDividendHoldingsContributeTheirCostBasisToThePortfolioYield() {
+        val projection = IncomeCalendar.project(
+            histories = mapOf(
+                "PAY" to quarterly("PAY", "USD", "5", listOf("2025-06-01")),
+                "NOPAY" to quarterly("NOPAY", "USD", "1", listOf("2024-06-01")),
+            ),
+            shares = mapOf("PAY" to BigDecimal.ONE, "NOPAY" to BigDecimal("900")),
+            home = "USD",
+            fx = emptyMap(),
+            today = today,
+            averageCosts = mapOf("PAY" to BigDecimal("100"), "NOPAY" to BigDecimal.ONE),
+        )
+        assertEquals(0, projection.annualTotal!!.compareTo(BigDecimal("5.00")))
+        // $5 income over $1000 of cost = 0.50%, not the 5% a payer-only denominator would give.
+        assertEquals(0, projection.yieldOnCost!!.compareTo(BigDecimal("0.50")))
+        assertEquals(2, projection.lines.size)
+    }
+
+    @Test
+    fun missingHistorySuppressesThePortfolioYield() {
+        val projection = IncomeCalendar.project(
+            histories = mapOf("KO" to history()),
+            shares = mapOf("KO" to BigDecimal("10"), "MSFT" to BigDecimal("5")),
+            home = "USD",
+            fx = emptyMap(),
+            today = today,
+            averageCosts = mapOf("KO" to BigDecimal("40"), "MSFT" to BigDecimal("100")),
+        )
+        // The KO line alone cannot stand in for the whole portfolio.
+        assertNull(projection.yieldOnCost)
+        assertFalse(projection.complete)
+    }
+
+    @Test
+    fun portfolioYieldUsesUnroundedValuesSoTinyPositionsStillCount() {
+        val projection = IncomeCalendar.project(
+            histories = mapOf(
+                "A" to quarterly("A", "USD", "0.004", listOf("2025-06-01")),
+                "B" to quarterly("B", "USD", "0.004", listOf("2025-06-01")),
+            ),
+            shares = mapOf("A" to BigDecimal.ONE, "B" to BigDecimal.ONE),
+            home = "USD",
+            fx = emptyMap(),
+            today = today,
+            averageCosts = mapOf("A" to BigDecimal.ONE, "B" to BigDecimal.ONE),
+        )
+        // Each line's income rounds to 0.00, but 0.008 over 2 of cost is 0.40%.
+        assertEquals(0, projection.lines.first().annual!!.compareTo(BigDecimal("0.00")))
+        assertEquals(0, projection.yieldOnCost!!.compareTo(BigDecimal("0.40")))
+    }
+
+    @Test
+    fun announcedDateShowsWithoutAHistoryAndWithAnUnavailableAmount() {
+        val upcoming = IncomeCalendar.upcoming(
+            histories = emptyMap(),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            from = LocalDate.of(2026, 1, 16),
+            months = 12,
+            announced = mapOf("KO" to LocalDate.of(2026, 3, 20)),
+        )
+        val entry = upcoming.single()
+        assertEquals(LocalDate.of(2026, 3, 20), entry.date)
+        assertTrue(entry.announced)
+        assertNull(entry.amount)
+    }
+
+    @Test
+    fun announcedDateMovedAcrossAMonthBoundaryReplacesTheEstimate() {
+        val endOfMarch = DividendHistory(
+            symbol = "KO",
+            currency = "USD",
+            dividends = listOf(DividendEvent("KO", utc("2025-03-31"), BigDecimal("2"))),
+        )
+        val upcoming = IncomeCalendar.upcoming(
+            histories = mapOf("KO" to endOfMarch),
+            shares = mapOf("KO" to BigDecimal("10")),
+            home = "USD",
+            fx = emptyMap(),
+            from = LocalDate.of(2026, 1, 16),
+            months = 12,
+            // The projected 31 March occurrence moved to 1 April; only the announced entry remains.
+            announced = mapOf("KO" to LocalDate.of(2026, 4, 1)),
+        )
+        assertEquals(1, upcoming.size)
+        assertEquals(LocalDate.of(2026, 4, 1), upcoming.single().date)
+        assertTrue(upcoming.single().announced)
+    }
+
+    @Test
     fun monthGridStartsOnSundayAndCoversTheMonth() {
         val grid = IncomeCalendar.monthGrid(java.time.YearMonth.of(2026, 2))
         assertEquals(0, grid.size % 7)

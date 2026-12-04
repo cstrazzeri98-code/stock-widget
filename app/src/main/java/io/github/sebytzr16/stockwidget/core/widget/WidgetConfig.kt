@@ -5,14 +5,14 @@ import io.github.sebytzr16.stockwidget.core.WidgetTheme
 /**
  * What a widget shows, in a form the data layer can save and test without Android.
  *
- * This mirrors the six RemoteViews providers in `widget/Widgets.kt` (same names, mapped by
+ * This mirrors the seven RemoteViews providers in `widget/Widgets.kt` (same names, mapped by
  * name) but lives in `core` so it is plain Kotlin. [LEGACY_UNKNOWN] is only used for configs
  * migrated from the pre-config data, where the provider that owns an app widget id is not
  * known while decoding: the widget host resolves the real kind from AppWidgetManager when it
  * updates that id and upgrades the config then ([upgradeLegacyWidgetConfig]). No other kind is
  * ever guessed at decode time.
  */
-enum class WidgetKind { LIST, SINGLE, TWO, STRIP, PORTFOLIO, CHART, LEGACY_UNKNOWN }
+enum class WidgetKind { LIST, SINGLE, TWO, STRIP, PORTFOLIO, CHART, TILE, LEGACY_UNKNOWN }
 
 /** The pieces of data a widget can display. */
 enum class WidgetField {

@@ -62,6 +62,14 @@ class YahooProvider(
         ProviderResult.Success(chart.bars.map { PricePoint(it.time, it.close) })
     }
 
+    suspend fun dailySeries(symbol: String, from: Long, until: Long) = request {
+        val chart = client.dailyHistory(symbol, from, until)
+        chart.failure()?.let { return@request it }
+        val series = YahooParser.toRangeSeries(chart, maxPoints = Int.MAX_VALUE, minBars = 1)
+            ?: return@request ProviderResult.Failure(ProviderError.Unavailable)
+        ProviderResult.Success(series)
+    }
+
     override suspend fun history(symbol: String, range: ChartRange) = request {
         // Only a one-day chart carries pre- and post-market bars worth drawing.
         val intraday = range == ChartRange.D1

@@ -46,6 +46,7 @@ class QuoteSummaryParserTest {
 
         val company = f.company!!
         assertEquals("Technology", company.sector)
+        assertEquals("United States", company.country)
         assertEquals("Consumer Electronics", company.industry)
         assertEquals("https://www.apple.com", company.website)
         assertEquals(167_000L, company.employees)
@@ -140,6 +141,7 @@ class QuoteSummaryParserTest {
         assertEquals(0.0770069, etf.topHoldings.first().weight!!, 1e-9)
         assertEquals("technology", etf.sectorWeights.first().sector)
         assertEquals(0.3823, etf.sectorWeights.first().weight!!, 1e-9)
+        assertEquals(0.9994, etf.stockWeight!!, 1e-9)
 
         // A fund has a profile summary but no company facts, analyst coverage or insider filings.
         assertNotNull(f.company)

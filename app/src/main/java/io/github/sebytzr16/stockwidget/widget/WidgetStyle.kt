@@ -131,6 +131,8 @@ internal class WidgetStyle(
         val rtl = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         when {
             kind == WidgetKind.SINGLE && (widthDp < 150 || compact) -> padding(views, R.id.widget_body, 8, 2, 8, 2)
+            kind == WidgetKind.TILE && compact -> padding(views, R.id.widget_body, 6, 1, 6, 1)
+            kind == WidgetKind.TILE -> Unit
             compact && kind == WidgetKind.STRIP -> padding(views, R.id.widget_body, 4, 0, 4, 0)
             compact -> padding(views, R.id.widget_body, 8, 4, 8, 4)
             kind == WidgetKind.STRIP -> padding(views, R.id.widget_body, if (rtl) 10 else 6, 0, if (rtl) 6 else 10, 0)

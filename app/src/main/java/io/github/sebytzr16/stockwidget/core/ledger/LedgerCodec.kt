@@ -73,7 +73,14 @@ object LedgerCodec {
 
     private fun knownTransaction(row: JSONObject?): Boolean {
         val type = row?.opt("type")
-        return type !is String || TransactionType.entries.any { it.name == type }
+        if (type is String && TransactionType.entries.none { it.name == type }) return false
+        // A newer build may write a source or status this version does not know. Treat that row as
+        // unknown so it is preserved raw instead of failing the whole restore.
+        val source = row?.opt("source")
+        if (source is String && TransactionSource.entries.none { it.name == source }) return false
+        val status = row?.opt("status")
+        if (status is String && TransactionStatus.entries.none { it.name == status }) return false
+        return true
     }
 
     private fun knownPlan(row: JSONObject?): Boolean {
@@ -101,7 +108,9 @@ object LedgerCodec {
         .putOpt("occurrenceId", t.occurrenceId)
         .putOpt("note", t.note)
         .putOpt("reversedId", t.reversedId)
+        .putOpt("linkedId", t.linkedId)
         .putOpt("hasInconsistency", true.takeIf { t.hasInconsistency })
+        .putOpt("brokerRef", t.brokerRef)
 
     private fun decodeTransaction(o: JSONObject): Transaction {
         val transaction = Transaction(
@@ -120,6 +129,8 @@ object LedgerCodec {
             note = o.optionalString("note"),
             reversedId = o.optionalString("reversedId"),
             hasInconsistency = o.optBoolean("hasInconsistency"),
+            brokerRef = o.optionalString("brokerRef"),
+            linkedId = o.optionalString("linkedId"),
         )
         require(transaction.fees.signum() >= 0)
         require(transaction.fxRate == null || transaction.fxRate.signum() > 0)

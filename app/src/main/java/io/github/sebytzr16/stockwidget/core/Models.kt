@@ -4,6 +4,7 @@ import io.github.sebytzr16.stockwidget.core.chart.ChartBar
 import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.fundamentals.Fundamentals
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
+import java.math.BigDecimal
 
 /** A point in a price series: epoch millis and price. */
 data class PricePoint(val time: Long, val price: Double)
@@ -26,6 +27,8 @@ data class Quote(
     val dayHigh: Double? = null,
     val dayLow: Double? = null,
     val volume: Long? = null,
+    /** Average daily volume the source reports, when known; used by volume-spike alerts. */
+    val averageVolume: Long? = null,
     val yearHigh: Double? = null,
     val yearLow: Double? = null,
     /** The 52-week high from before this refresh, so a genuine new high can be detected. */
@@ -125,7 +128,25 @@ enum class AlertKind {
      * [PriceAlert.ladderTo] in steps of [PriceAlert.ladderStep].
      */
     LADDER,
+    /**
+     * Today's [Quote.volume] is at least [PriceAlert.value] times [Quote.averageVolume].
+     * Fires at most once per exchange-local trading day.
+     */
+    VOLUME_SPIKE,
+    /** Total portfolio value in the home currency at or above [PriceAlert.value]. */
+    PORTFOLIO_ABOVE,
+    /** Total portfolio value in the home currency at or below [PriceAlert.value]. */
+    PORTFOLIO_BELOW,
+    /** Absolute portfolio change from the previous close of at least [PriceAlert.value] percent. */
+    PORTFOLIO_MOVE;
+
+    /** True for the whole-portfolio kinds, which are stored against [PORTFOLIO_SYMBOL]. */
+    val isPortfolio: Boolean
+        get() = this == PORTFOLIO_ABOVE || this == PORTFOLIO_BELOW || this == PORTFOLIO_MOVE
 }
+
+/** The placeholder [PriceAlert.symbol] for portfolio-wide alerts; never a quote symbol. */
+const val PORTFOLIO_SYMBOL = "__portfolio__"
 
 data class PriceAlert(
     val id: Long,
@@ -173,9 +194,16 @@ data class AlertHit(
     val percent: Double? = null,
     /** The crossed ladder level for [AlertKind.LADDER]; null for other kinds. */
     val level: Double? = null,
+    /** The portfolio value in the home currency for the portfolio kinds; null otherwise. */
+    val portfolioValue: Double? = null,
+    /** Today's volume divided by the average volume, for [AlertKind.VOLUME_SPIKE]. */
+    val volumeRatio: Double? = null,
 )
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
+
+/** How often an automatic backup is written to the folder the user picked. */
+enum class AutoBackupFrequency { OFF, DAILY, WEEKLY }
 
 /** A widget's own look: follow the app (SYSTEM) or force light, dark or pure black. */
 enum class WidgetTheme { SYSTEM, LIGHT, DARK, BLACK }
@@ -212,6 +240,18 @@ data class Settings(
     /** Last CSV column mapping: CsvField name to header name. */
     val csvMapping: Map<String, String> = emptyMap(),
     val chartStyle: ChartStyle = ChartStyle(),
+    /** Automatic backups: off by default, so no new storage is written without consent. */
+    val autoBackup: AutoBackupFrequency = AutoBackupFrequency.OFF,
+    /** Content URI of the folder auto-backups are written to; empty until the user picks one. */
+    val autoBackupFolder: String = "",
+    /** Epoch millis of the last auto-backup attempt; 0 when it never ran. */
+    val autoBackupLastAt: Long = 0L,
+    /** Whether the last auto-backup attempt succeeded. */
+    val autoBackupLastOk: Boolean = false,
+    /** File name of the last successful auto-backup; empty when there is none. */
+    val autoBackupLastName: String = "",
+    val appLockEnabled: Boolean = false,
+    val hideAppContent: Boolean = false,
 ) {
     companion object {
         val DEFAULT_INDICES = listOf("^GSPC", "^IXIC", "^DJI")
@@ -259,6 +299,13 @@ data class UserData(
     val activeWatchlistId: String = DEFAULT_WATCHLIST_ID,
     /** Raw widget configs waiting for an installed id or an explicit launcher remap. */
     val detachedWidgetIds: Set<Int> = emptySet(),
+    /**
+     * Symbols whose dividends are reinvested automatically (DRIP). Kept here rather than on
+     * [Holding] because holdings are rebuilt from the ledger on every save. Empty by default.
+     */
+    val dripSymbols: Set<String> = emptySet(),
+    val portfolioBenchmark: String? = null,
+    val portfolioTargets: Map<String, BigDecimal> = emptyMap(),
 )
 
 /** The last fetched market data. Rebuilt on every refresh. */
@@ -266,6 +313,8 @@ data class MarketData(
     val quotes: Map<String, Quote> = emptyMap(),
     /** Exchange rates keyed like "USDEUR": how many EUR one USD buys. */
     val fx: Map<String, Double> = emptyMap(),
+    /** When each [fx] pair was cached (epoch millis); a key missing here has no known time. */
+    val fxAt: Map<String, Long> = emptyMap(),
     val lastSuccess: Long = 0L,
     val lastAttempt: Long = 0L,
     val lastError: String? = null,

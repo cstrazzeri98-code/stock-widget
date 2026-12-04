@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -46,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,13 +77,15 @@ import io.github.sebytzr16.stockwidget.core.widget.supportedFields
 import io.github.sebytzr16.stockwidget.core.widget.symbolLimit
 import io.github.sebytzr16.stockwidget.core.widget.widgetConfigFor
 import io.github.sebytzr16.stockwidget.repository
+import io.github.sebytzr16.stockwidget.system.AppLockActivity
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.SearchUi
+import io.github.sebytzr16.stockwidget.ui.settings.AppLockScreen
 import io.github.sebytzr16.stockwidget.ui.theme.StockTheme
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-class WidgetSetupActivity : ComponentActivity() {
+class WidgetSetupActivity : AppLockActivity() {
     private val vm: AppViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -107,14 +109,22 @@ class WidgetSetupActivity : ComponentActivity() {
         val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 }
         val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 }
         setContent {
-            val user by vm.user.collectAsStateWithLifecycle()
-            val market by repository.market.collectAsStateWithLifecycle()
-            StockTheme(user.settings) {
-                SetupScreen(vm, kind, user, market, initial, original, readOnly, width, height, onClose = ::finish) { config ->
-                    repository.setWidgetConfig(config)
-                    WidgetRenderer.render(this, manager, kind, id)
-                    setResult(RESULT_OK, result)
-                    finish()
+            val states = rememberSaveableStateHolder()
+            AppLockContent { user, locked ->
+                StockTheme(user.settings) {
+                    if (locked) {
+                        AppLockScreen(::unlockApp)
+                    } else {
+                        val market by repository.market.collectAsStateWithLifecycle()
+                        states.SaveableStateProvider(id) {
+                            SetupScreen(vm, kind, user, market, initial, original, readOnly, width, height, onClose = ::finish) { config ->
+                                repository.setWidgetConfig(config)
+                                WidgetRenderer.render(this, manager, kind, id)
+                                setResult(RESULT_OK, result)
+                                finish()
+                            }
+                        }
+                    }
                 }
             }
         }
