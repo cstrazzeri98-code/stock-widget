@@ -80,6 +80,36 @@ class FundamentalsCodecTest {
     }
 
     @Test
+    fun earningsSectionRoundTripsAndOlderEntriesDecodeWithoutIt() {
+        val snapshot = parsed("aapl", "AAPL")
+        assertEquals(snapshot, FundamentalsCodec.decode("AAPL", FundamentalsCodec.encode(snapshot)))
+
+        // An entry cached before the earnings section existed simply carries none.
+        val older = FundamentalsCodec.decodeAll(
+            JSONObject("""{"AAPL":{"t":$now,"cur":"USD","ty":"EQUITY"}}"""),
+        ).getValue("AAPL")
+        assertNull(older.earnings)
+    }
+
+    @Test
+    fun quarterCurrencyRoundTripsAndOlderQuartersDecodeWithoutIt() {
+        val snapshot = Fundamentals(
+            symbol = "X",
+            fetchedAt = now,
+            earnings = Fundamentals.Earnings(
+                history = listOf(Fundamentals.Quarter("2025-09-30", 1.2, 1.1, 9.09, "GBP")),
+            ),
+        )
+        assertEquals(snapshot, FundamentalsCodec.decode("X", FundamentalsCodec.encode(snapshot)))
+
+        // A quarter written before the field existed simply has no currency of its own.
+        val older = FundamentalsCodec.decodeAll(
+            JSONObject("""{"X":{"t":$now,"ea":{"q":[{"l":"Q","a":1.0}]}}}"""),
+        ).getValue("X").earnings!!.history.single()
+        assertEquals("", older.currency)
+    }
+
+    @Test
     fun missingFieldsDecodeAsNullAndAreNotWrittenAsZero() {
         val snapshot = Fundamentals(symbol = "X", fetchedAt = now)
         val encoded = FundamentalsCodec.encode(snapshot)

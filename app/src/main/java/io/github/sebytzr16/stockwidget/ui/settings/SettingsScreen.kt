@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -61,8 +62,11 @@ import io.github.sebytzr16.stockwidget.core.Currencies
 import io.github.sebytzr16.stockwidget.core.IndexTickerSpeed
 import io.github.sebytzr16.stockwidget.core.Indices
 import io.github.sebytzr16.stockwidget.core.MoverCategory
+import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.ThemeMode
+import io.github.sebytzr16.stockwidget.core.WatchColumn
+import io.github.sebytzr16.stockwidget.core.displaySymbol
 import io.github.sebytzr16.stockwidget.system.Notifier
 import io.github.sebytzr16.stockwidget.ui.AppViewModel
 import io.github.sebytzr16.stockwidget.ui.Routes
@@ -74,6 +78,7 @@ import io.github.sebytzr16.stockwidget.ui.components.Segmented
 import io.github.sebytzr16.stockwidget.ui.components.SwitchRow
 import io.github.sebytzr16.stockwidget.ui.components.ValueRow
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import kotlinx.coroutines.CancellationException
 import java.util.Currency
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,6 +86,8 @@ import java.util.Currency
 fun SettingsScreen(
     vm: AppViewModel,
     onBack: () -> Unit,
+    onAppLockChange: (Boolean) -> Unit,
+    onHideAppContentChange: (Boolean) -> Unit,
     onBackup: () -> Unit = {},
     onOpen: (String) -> Unit = {},
     onLicenses: () -> Unit = {},
@@ -154,35 +161,34 @@ fun SettingsScreen(
                     )
                     RowDivider()
                     ValueRow(
-                        stringResource(R.string.indices),
+                        stringResource(R.string.default_indices),
+                        stringResource(R.string.default_indices_hint),
                         s.indices.joinToString(", ") { Indices.short(it) ?: it.removePrefix("^") }.ifEmpty { stringResource(R.string.indices_hidden) },
-                        null,
                         onClick = { dialog = "indices" },
                     )
                     RowDivider()
                     SwitchRow(stringResource(R.string.index_ticker), stringResource(R.string.index_ticker_hint), s.indexTickerEnabled) { on ->
                         update { it.copy(indexTickerEnabled = on) }
                     }
-                    if (s.indexTickerEnabled) {
-                        RowDivider()
-                        Column(Modifier.padding(16.dp)) {
-                            Text(stringResource(R.string.ticker_speed), style = MaterialTheme.typography.bodyLarge)
-                            Segmented(
-                                options = listOf(
-                                    IndexTickerSpeed.SLOW to stringResource(R.string.ticker_speed_slow),
-                                    IndexTickerSpeed.NORMAL to stringResource(R.string.ticker_speed_normal),
-                                    IndexTickerSpeed.FAST to stringResource(R.string.ticker_speed_fast),
-                                ),
-                                selected = s.indexTickerSpeed,
-                                onSelect = { speed -> update { it.copy(indexTickerSpeed = speed) } },
-                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
-                            )
-                        }
-                    }
                     RowDivider()
                     SwitchRow(stringResource(R.string.extended_hours), stringResource(R.string.extended_hours_hint), s.extendedHours) { on ->
                         update { it.copy(extendedHours = on) }
                     }
+                    RowDivider()
+                    ValueRow(
+                        stringResource(R.string.watch_column_title),
+                        stringResource(R.string.watch_column_hint),
+                        stringResource(watchColumnLabel(s.watchColumn)),
+                        onClick = { dialog = "watchColumn" },
+                    )
+                    RowDivider()
+                    ValueRow(
+                        stringResource(R.string.converter_title),
+                        stringResource(R.string.converter_settings_hint),
+                        null,
+                        icon = R.drawable.ic_refresh,
+                        onClick = { onOpen(Routes.CONVERTER) },
+                    )
                 }
 
                 Group(stringResource(R.string.group_movers)) {
@@ -198,6 +204,22 @@ fun SettingsScreen(
                             onClick = { dialog = "moversCategories" },
                         )
                     }
+                    if (s.moversEnabled || s.indexTickerEnabled) {
+                        RowDivider()
+                        Column(Modifier.padding(16.dp)) {
+                            Text(stringResource(R.string.ticker_speed), style = MaterialTheme.typography.bodyLarge)
+                            Segmented(
+                                options = listOf(
+                                    IndexTickerSpeed.SLOW to stringResource(R.string.ticker_speed_slow),
+                                    IndexTickerSpeed.NORMAL to stringResource(R.string.ticker_speed_normal),
+                                    IndexTickerSpeed.FAST to stringResource(R.string.ticker_speed_fast),
+                                ),
+                                selected = s.indexTickerSpeed,
+                                onSelect = { speed -> update { it.copy(indexTickerSpeed = speed) } },
+                                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                            )
+                        }
+                    }
                 }
 
                 Group(stringResource(R.string.group_refresh)) {
@@ -205,14 +227,16 @@ fun SettingsScreen(
                         Text(stringResource(R.string.refresh_every), style = MaterialTheme.typography.bodyLarge)
                         Text(stringResource(R.string.refresh_every_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Segmented(
-                            options = listOf(
-                                15 to stringResource(R.string.minutes_15),
-                                30 to stringResource(R.string.minutes_30),
-                                60 to stringResource(R.string.hour_1),
-                            ),
+                            options = RefreshSchedule.CHOICES.map { it to stringResource(refreshLabel(it)) },
                             selected = s.refreshMinutes,
                             onSelect = { m -> update { it.copy(refreshMinutes = m) } },
                             modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                        Text(
+                            stringResource(R.string.refresh_battery_note),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
                         )
                     }
                     RowDivider()
@@ -236,6 +260,22 @@ fun SettingsScreen(
                             onClick = { openNotificationSettings(context) },
                         )
                     }
+                }
+
+                Group(stringResource(R.string.privacy)) {
+                    SwitchRow(
+                        stringResource(R.string.app_lock),
+                        stringResource(R.string.app_lock_hint),
+                        checked = s.appLockEnabled,
+                        onChange = onAppLockChange,
+                    )
+                    RowDivider()
+                    SwitchRow(
+                        stringResource(R.string.hide_app_content),
+                        stringResource(R.string.hide_app_content_hint),
+                        checked = s.hideAppContent,
+                        onChange = onHideAppContentChange,
+                    )
                 }
 
                 Group(stringResource(R.string.group_portfolio_tools)) {
@@ -284,12 +324,19 @@ fun SettingsScreen(
         )
         "indices" -> IndexPickerDialog(
             current = s.indices,
+            nameFor = { symbol -> Indices.POPULAR.firstOrNull { it.symbol == symbol }?.name ?: displaySymbol(symbol) },
+            lookup = { symbol -> validateIndexSymbol(vm, symbol) },
             onSave = { list -> update { it.copy(indices = list) }; dialog = null },
             onDismiss = { dialog = null },
         )
         "moversCategories" -> MoversCategoriesDialog(
             current = s.moversCategories,
             onSave = { list -> update { it.copy(moversCategories = list) }; dialog = null },
+            onDismiss = { dialog = null },
+        )
+        "watchColumn" -> WatchColumnDialog(
+            current = s.watchColumn,
+            onPick = { column -> update { it.copy(watchColumn = column) }; dialog = null },
             onDismiss = { dialog = null },
         )
     }
@@ -376,6 +423,56 @@ private fun MoversCategoriesDialog(current: List<MoverCategory>, onSave: (List<M
     )
 }
 
+@Composable
+private fun WatchColumnDialog(current: WatchColumn, onPick: (WatchColumn) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.watch_column_title)) },
+        text = {
+            Column(Modifier.selectableGroup()) {
+                Text(
+                    stringResource(R.string.watch_column_hint),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                WatchColumn.entries.forEach { column ->
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                            .selectable(selected = column == current, onClick = { onPick(column) }, role = Role.RadioButton),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(selected = column == current, onClick = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(watchColumnLabel(column)), style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
+    )
+}
+
+@StringRes
+private fun watchColumnLabel(column: WatchColumn): Int = when (column) {
+    WatchColumn.DAY_CHANGE -> R.string.watch_column_day_change
+    WatchColumn.MARKET_CAP -> R.string.watch_column_market_cap
+    WatchColumn.PE -> R.string.watch_column_pe
+    WatchColumn.DIVIDEND_YIELD -> R.string.watch_column_yield
+    WatchColumn.VOLUME -> R.string.watch_column_volume
+    WatchColumn.RANGE_52W -> R.string.watch_column_range
+}
+
+@StringRes
+private fun refreshLabel(minutes: Int): Int = when (minutes) {
+    RefreshSchedule.LIVE -> R.string.refresh_live
+    RefreshSchedule.FIVE_MINUTES -> R.string.minutes_5
+    RefreshSchedule.FIFTEEN_MINUTES -> R.string.minutes_15
+    RefreshSchedule.THIRTY_MINUTES -> R.string.minutes_30
+    else -> R.string.hour_1
+}
+
 @StringRes
 private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
     MoverCategory.TRENDING -> R.string.movers_trending
@@ -386,6 +483,20 @@ private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
 
 private fun open(context: Context, url: String) {
     runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+/**
+ * Confirms a typed symbol through a quote lookup: a priced quote means the symbol exists, so the
+ * card can show it. Network and parse failures are distinguished so the dialog can say which.
+ */
+private suspend fun validateIndexSymbol(vm: AppViewModel, symbol: String): IndexLookupResult = try {
+    val quote = vm.data.lookupQuote(symbol)
+    if (quote != null && quote.hasPrice) IndexLookupResult.Valid(quote.name.ifBlank { displaySymbol(symbol) })
+    else IndexLookupResult.Invalid
+} catch (e: CancellationException) {
+    throw e
+} catch (_: Exception) {
+    IndexLookupResult.Failed
 }
 
 private fun openNotificationSettings(context: Context) {

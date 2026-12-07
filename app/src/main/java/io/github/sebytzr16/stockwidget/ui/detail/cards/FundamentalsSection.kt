@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsCard
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsRules
+import io.github.sebytzr16.stockwidget.core.exchangeZone
 import io.github.sebytzr16.stockwidget.core.fundamentals.statementCurrency
 import io.github.sebytzr16.stockwidget.ui.DetailUi
 import io.github.sebytzr16.stockwidget.ui.FundamentalsLoad
@@ -47,6 +48,7 @@ import io.github.sebytzr16.stockwidget.ui.components.GroupLabel
 import io.github.sebytzr16.stockwidget.ui.components.RowDivider
 import io.github.sebytzr16.stockwidget.ui.components.trendColor
 import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
+import java.time.ZoneId
 import kotlinx.coroutines.delay
 
 /** One label/value pair; [explanation] makes the label tappable for a short glossary dialog. */
@@ -91,6 +93,9 @@ internal enum class Term(@StringRes val title: Int, @StringRes val explanation: 
     REVENUE_GROWTH(R.string.fund_revenue_growth, R.string.fund_ex_growth),
     EARNINGS_GROWTH(R.string.fund_earnings_growth, R.string.fund_ex_growth),
     NEXT_EARNINGS(R.string.fund_next_earnings, R.string.fund_ex_next_earnings),
+    NEXT_REPORT(R.string.fund_next_report, R.string.fund_ex_next_earnings),
+    NEXT_REPORT_ESTIMATE(R.string.fund_next_report_estimated, R.string.fund_ex_next_earnings),
+    EPS_ESTIMATE(R.string.fund_eps_estimate, R.string.fund_ex_eps),
     DIVIDEND_YIELD(R.string.fund_dividend_yield, R.string.fund_ex_dividend),
     DIVIDEND_RATE(R.string.fund_dividend_rate, R.string.fund_ex_dividend),
     DIVIDEND_FREQUENCY(R.string.fund_dividend_frequency, R.string.fund_ex_frequency),
@@ -99,6 +104,9 @@ internal enum class Term(@StringRes val title: Int, @StringRes val explanation: 
     PAY_DATE(R.string.fund_pay_date, R.string.fund_ex_dividend_dates),
     PAYOUT(R.string.fund_payout, R.string.fund_ex_dividend),
     ESTIMATED_INCOME(R.string.fund_estimated_income, R.string.fund_ex_estimated_income),
+    DIVIDEND_CAGR(R.string.fund_dividend_cagr, R.string.fund_ex_dividend_cagr),
+    DIVIDEND_STREAK(R.string.fund_dividend_streak, R.string.fund_ex_dividend_streak),
+    DIVIDEND_CUTS(R.string.fund_dividend_cuts, R.string.fund_ex_dividend_cuts),
     REC_MEAN(R.string.fund_rec_mean, R.string.fund_ex_recommendation),
     REC_KEY(R.string.fund_rec_key, R.string.fund_ex_recommendation),
     ANALYST_COUNT(R.string.fund_analyst_count, R.string.fund_ex_recommendation),
@@ -150,14 +158,17 @@ fun FundamentalsSection(detail: DetailUi, load: FundamentalsLoad) {
             // GBp, ZAc and ILA listings.
             val statements = f.statementCurrency
             val shares = detail.holding?.shares
+            // Reported dates are exchange-local, so format them in the quote's own zone.
+            val zone = exchangeZone(detail.quote)
             FundamentalsRules.cards(FundamentalsRules.instrument(detail.symbol, type)).forEach { card ->
                 when (card) {
                     // The key statistics are one card of their own; see [KeyStatisticsCard].
                     FundamentalsCard.KEY_STATS -> Unit
                     FundamentalsCard.COMPANY -> f.company?.let { CompanyCard(it) }
-                    FundamentalsCard.FINANCIALS -> f.financials?.let { FinancialsCard(it, f.currency, statements) }
-                    FundamentalsCard.DIVIDENDS -> f.dividends?.let { DividendsCard(it, f.currency, shares) }
+                    FundamentalsCard.FINANCIALS -> f.financials?.let { FinancialsCard(it, f.currency, statements, zone, now) }
+                    FundamentalsCard.DIVIDENDS -> f.dividends?.let { DividendsCard(it, f.currency, shares, zone) }
                     FundamentalsCard.ANALYSTS -> f.analysts?.let { AnalystsCard(it, f.currency) }
+                    FundamentalsCard.EARNINGS -> f.earnings?.let { EarningsCard(it, f.currency, zone, now) }
                     FundamentalsCard.OWNERSHIP -> if (f.ownership != null || f.insiderTransactions.isNotEmpty()) {
                         OwnershipCard(f.ownership, f.insiderTransactions, f.currency)
                     }
@@ -324,3 +335,15 @@ internal fun dateText(context: Context, millis: Long): String = DateUtils.format
     millis,
     DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_YEAR,
 )
+
+/**
+ * A reported calendar day (an earnings date, ex-date or pay date) as the source states it. Yahoo
+ * sends these as exchange-local instants, so formatting them in the phone's zone can shift the
+ * day (a 15:00Z report is the next day in Tokyo). The quote's own exchange zone keeps the
+ * source's calendar day.
+ */
+internal fun reportedDateText(context: Context, millis: Long, zone: ZoneId): String {
+    val format = android.text.format.DateFormat.getMediumDateFormat(context)
+    format.timeZone = java.util.TimeZone.getTimeZone(zone)
+    return format.format(java.util.Date(millis))
+}

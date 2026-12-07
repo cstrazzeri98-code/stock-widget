@@ -1,5 +1,6 @@
 package io.github.sebytzr16.stockwidget.core
 
+import java.math.BigDecimal
 import java.math.RoundingMode
 import java.text.NumberFormat
 import java.util.Locale
@@ -58,6 +59,10 @@ object Fmt {
             roundingMode = RoundingMode.HALF_UP
         }.format(abs(value))
 
+    /** A signed number with exactly [decimals] decimals: a negative P/E must not read as positive. */
+    fun signedNumber(value: Double, decimals: Int, locale: Locale = Locale.getDefault()): String =
+        (if (isNegative(value, decimals)) MINUS else "") + number(value, decimals, locale)
+
     /** A price in its quote currency: "$227.48", "€702.40", "70.42p", "1.0852". */
     fun price(
         value: Double?,
@@ -67,6 +72,23 @@ object Fmt {
     ): String = available(value?.takeIf { it.isFinite() }) { price ->
         val decimals = priceDecimals(price, priceHint)
         withCurrency(number(price, decimals, locale), currency, isNegative(price, decimals))
+    }
+
+    /**
+     * A price that must stay distinguishable from its neighbours, such as a ladder level: as many
+     * decimals as the step needs, so 100.005 and 100.010 never both render as 100.00.
+     */
+    fun priceWithStep(
+        value: Double?,
+        step: Double?,
+        currency: String,
+        priceHint: Int = -1,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val base = priceDecimals(value ?: 0.0, priceHint)
+        val stepScale = step?.takeIf { it.isFinite() && it > 0.0 }
+            ?.let { java.math.BigDecimal.valueOf(it).scale() } ?: 0
+        return price(value, currency, maxOf(base, stepScale).coerceIn(0, 10), locale)
     }
 
     /** A signed amount with the given decimals: "+$2.79", "−0.84p". */
@@ -116,6 +138,17 @@ object Fmt {
         if (signed && !negative) "+$body" else body
     }
 
+    fun moneyExact(value: BigDecimal, currency: String, locale: Locale = Locale.getDefault()): String {
+        val code = Currencies.unit(currency).major
+        val decimals = if (code in Currencies.ZERO_DECIMALS) 0 else 2
+        val rounded = value.setScale(decimals, RoundingMode.HALF_UP)
+        val number = NumberFormat.getNumberInstance(locale).apply {
+            minimumFractionDigits = decimals
+            maximumFractionDigits = decimals
+        }.format(rounded.abs())
+        return withCurrency(number, code, rounded.signum() < 0)
+    }
+
     /** Large counts such as volume: "48.2M", "1.1B", "950K". */
     fun compact(value: Long?, locale: Locale = Locale.getDefault()): String = available(value) { count ->
         val a = abs(count.toDouble())
@@ -144,6 +177,14 @@ object Fmt {
         }.format(value)
 
     /**
+     * Every significant digit of a stored value for an input field, so a tiny step such as
+     * 0.000001 never rounds to zero and a value never changes silently on save. [plain]'s eight
+     * digits are not enough for the smallest triggers.
+     */
+    fun plainExact(value: Double, locale: Locale = Locale.getDefault()): String =
+        plainDecimal(java.math.BigDecimal.valueOf(value), locale)
+
+    /**
      * Reads a number typed by the user, accepting either decimal separator: "1.5", "1,5",
      * "1,250.50", "1.250,50". A lone separator followed by exactly three digits counts as
      * grouping only when it is the locale's grouping character ("1,250" in English, "1.250"
@@ -152,6 +193,19 @@ object Fmt {
     fun parse(text: String, locale: Locale = Locale.getDefault()): Double? =
         parseDecimal(text, locale)?.toDouble()?.takeIf { it.isFinite() }
 
+    /**
+     * Like [parse], but a leading minus is kept: day-change filters accept "−2" as well as "2".
+     * The unicode minus the app renders and a typed "+" are accepted too.
+     */
+    fun parseSigned(text: String, locale: Locale = Locale.getDefault()): Double? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return null
+        val negative = trimmed.startsWith("-") || trimmed.startsWith(MINUS)
+        val body = if (negative || trimmed.startsWith("+")) trimmed.substring(1) else trimmed
+        val value = parse(body, locale) ?: return null
+        return if (negative) -value else value
+    }
+
     /** Exact, ungrouped input that round trips even with a three-digit fractional part. */
     fun plainDecimal(value: java.math.BigDecimal, locale: Locale = Locale.getDefault()): String {
         val separator = java.text.DecimalFormatSymbols.getInstance(locale).decimalSeparator
@@ -159,34 +213,72 @@ object Fmt {
     }
 
     fun parseDecimal(text: String, locale: Locale = Locale.getDefault()): java.math.BigDecimal? {
-        val s = text.trim().filterNot { it == ' ' || it == ' ' || it == ' ' || it == '\'' }
+        val s = text.trim().filterNot { it == ' ' || it == ' ' || it == ' ' || it == '\'' }
         if (s.isEmpty() || '-' in s) return null
         val symbols = java.text.DecimalFormatSymbols.getInstance(locale)
         val decimalSeparator = symbols.decimalSeparator
+        val groupingSeparator = symbols.groupingSeparator
+        // Accept the locale's own separators too: some locales (e.g. Arabic) use neither '.' nor ','.
+        if (!s.all {
+                it.isDigit() || it == '.' || it == ',' || it == decimalSeparator || it == groupingSeparator
+            }
+        ) {
+            return null
+        }
         val dots = s.count { it == '.' }
         val commas = s.count { it == ',' }
-        val normalized = when {
+        // Which character separates the fraction from the integer part, and which groups it.
+        // Only a single separator can be the decimal point; everything else must be a valid
+        // thousands grouping, so "1..2" and "1.2.3" are rejected instead of being concatenated.
+        val decimal: Char?
+        val grouping: Char?
+        when {
             decimalSeparator !in ".," && decimalSeparator in s -> {
                 if (dots > 0 || commas > 0) return null
-                s.replace(decimalSeparator, '.')
+                decimal = decimalSeparator
+                grouping = null
             }
             dots > 0 && commas > 0 -> {
-                val decimal = if (s.lastIndexOf('.') > s.lastIndexOf(',')) '.' else ','
-                val grouping = if (decimal == '.') ',' else '.'
-                if (s.count { it == decimal } > 1) return null
-                s.replace(grouping.toString(), "").replace(decimal, '.')
+                decimal = if (s.lastIndexOf('.') > s.lastIndexOf(',')) '.' else ','
+                grouping = if (decimal == '.') ',' else '.'
             }
-            dots > 1 || commas > 1 -> s.replace(".", "").replace(",", "")
             dots == 1 || commas == 1 -> {
                 val sep = if (dots == 1) '.' else ','
-                val (int, frac) = s.split(sep)
-                val isGrouping = sep != decimalSeparator && sep == symbols.groupingSeparator &&
-                    frac.length == 3 && int.isNotEmpty() && !int.startsWith("0")
-                if (isGrouping) int + frac else "$int.$frac"
+                val (whole, frac) = s.split(sep)
+                val isGrouping = sep != decimalSeparator && sep == groupingSeparator &&
+                    frac.length == 3 && whole.isNotEmpty() && !whole.startsWith("0")
+                decimal = if (isGrouping) null else sep
+                grouping = if (isGrouping) sep else null
             }
-            else -> s
+            dots > 1 || commas > 1 -> {
+                decimal = null
+                grouping = if (dots > 1) '.' else ','
+            }
+            else -> {
+                decimal = null
+                grouping = null
+            }
         }
-        if (!normalized.all { it.isDigit() || it == '.' } || normalized == ".") return null
+        val split = if (decimal == null) s.length else s.indexOf(decimal)
+        if (decimal != null && (split < 0 || s.count { it == decimal } != 1)) return null
+        val whole = if (decimal == null) s else s.substring(0, split)
+        val frac = if (decimal == null) "" else s.substring(split + 1)
+        if (decimal != null && (frac.isEmpty() || frac.any { !it.isDigit() })) return null
+        val integer = if (grouping != null && grouping in whole) {
+            val groups = whole.split(grouping)
+            if (groups.size == 1) whole else {
+                val first = groups.first().length
+                val western = first in 1..3 && groups.drop(1).all { it.length == 3 }
+                val indian = locale.country == "IN" && grouping == groupingSeparator &&
+                    first in 1..2 && groups.last().length == 3 &&
+                    groups.subList(1, groups.lastIndex).all { it.length == 2 }
+                if (!western && !indian) return null
+                if (groups.any { group -> group.any { !it.isDigit() } }) return null
+                groups.joinToString("")
+            }
+        } else whole
+        if (integer.any { !it.isDigit() }) return null
+        val normalized = integer.ifEmpty { "0" } + if (decimal == null) "" else ".$frac"
         return normalized.toBigDecimalOrNull()
     }
 

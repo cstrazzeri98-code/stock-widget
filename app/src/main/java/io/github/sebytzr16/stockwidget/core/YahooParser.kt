@@ -148,6 +148,7 @@ object YahooParser {
             symbol = symbol,
             name = name?.takeIf { it.isNotBlank() } ?: chart.longName ?: chart.shortName
                 ?: previous?.name ?: symbol,
+            shortName = chart.shortName ?: previous?.shortName,
             price = price,
             previousClose = chart.previousClose ?: chart.chartPreviousClose
                 ?: cachedSession?.previousClose,
@@ -217,7 +218,7 @@ object YahooParser {
      * pre- and post-market segment, and the extended-hours price comes from meta when Yahoo
      * reports it or from the last of those bars when it doesn't.
      */
-    fun toRangeSeries(chart: Chart, maxPoints: Int = 400, intraday: Boolean = false): RangeSeries? {
+    fun toRangeSeries(chart: Chart, maxPoints: Int = 400, intraday: Boolean = false, minBars: Int = 2): RangeSeries? {
         // Before today's open the response still holds the last session, which is not extended.
         val window = if (intraday) Series.sessionOf(chart.bars.map { PricePoint(it.time, it.close) }, chart.regular) else null
         val bars = chart.bars.map { bar ->
@@ -232,7 +233,7 @@ object YahooParser {
                 extended = window != null && bar.time !in window,
             )
         }
-        if (bars.size < 2) return null
+        if (bars.size < minBars) return null
         val reference = chart.chartPreviousClose?.takeIf { it > 0.0 } ?: bars.first().close
         // Only a one-day chart plots extended hours, so only it keeps an extended-hours price;
         // a daily response carries the same meta field, which is not part of its own range.

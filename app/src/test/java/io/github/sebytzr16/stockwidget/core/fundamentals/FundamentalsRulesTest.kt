@@ -19,6 +19,7 @@ class FundamentalsRulesTest {
                 FundamentalsCard.FINANCIALS,
                 FundamentalsCard.DIVIDENDS,
                 FundamentalsCard.ANALYSTS,
+                FundamentalsCard.EARNINGS,
                 FundamentalsCard.OWNERSHIP,
             ),
             FundamentalsRules.cards(InstrumentKind.EQUITY),

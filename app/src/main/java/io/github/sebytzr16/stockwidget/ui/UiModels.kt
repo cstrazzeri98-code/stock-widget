@@ -2,6 +2,7 @@ package io.github.sebytzr16.stockwidget.ui
 
 import android.content.Context
 import android.text.format.DateUtils
+import androidx.annotation.StringRes
 import io.github.sebytzr16.stockwidget.R
 import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.Currencies
@@ -19,9 +20,13 @@ import io.github.sebytzr16.stockwidget.core.Portfolio
 import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.Privacy
 import io.github.sebytzr16.stockwidget.core.Quote
+import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.WatchColumn
+import io.github.sebytzr16.stockwidget.core.WatchColumns
 import io.github.sebytzr16.stockwidget.core.WatchItem
+import io.github.sebytzr16.stockwidget.core.WatchSecondary
 import io.github.sebytzr16.stockwidget.core.activeWatchItems
 import io.github.sebytzr16.stockwidget.core.activeWatchlist
 import io.github.sebytzr16.stockwidget.core.displaySymbol
@@ -38,12 +43,14 @@ data class StockRow(
     val symbol: String,
     val display: String,
     val name: String,
-    val subtitle: String,
+    val source: String,
     val pinned: Boolean,
     val hasPrice: Boolean,
     val price: String,
     val change: String,
     val up: Boolean,
+    /** The secondary metric under the price, chosen in settings; null before a quote arrives. */
+    val secondary: WatchSecondary? = null,
     val extLabel: String?,
     val extChange: String?,
     val extUp: Boolean,
@@ -64,7 +71,6 @@ data class IndexChip(
     /** False while the quote is missing: the card shows dashes and a neutral background. */
     val hasPrice: Boolean = true,
     val spark: List<Double> = emptyList(),
-    /** True when this exchange's holiday calendar is only weekends, so statuses may be off. */
     val holidayHint: Boolean = false,
 )
 
@@ -89,13 +95,21 @@ data class MoversUi(
 data class PortfolioUi(
     val currency: String,
     val total: String,
+    /** Today's change as an amount, e.g. "+$151.06"; the percent has its own line. */
     val day: String,
+    /** Today's percent on its own, so the card can put it on a line of its own. */
+    val dayPercent: String,
     val dayUp: Boolean,
+    /** All-time gain as an amount, e.g. "+$1,204.10". */
     val gain: String,
+    /** All-time percent on its own, next to [gain]. */
+    val gainPercent: String,
     val gainUp: Boolean,
     val series: List<Double>,
     val partial: Boolean,
     val warning: String?,
+    /** Open positions counted in the totals. */
+    val holdings: Int = 0,
 )
 
 data class HomeUi(
@@ -103,8 +117,8 @@ data class HomeUi(
     /** The list in its saved order (pinned first), for edit mode. */
     val editRows: List<EditItem> = emptyList(),
     val indices: List<IndexChip> = emptyList(),
-    val tickerEnabled: Boolean = true,
-    val tickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
+    val indexTickerEnabled: Boolean = false,
+    val indexTickerSpeed: IndexTickerSpeed = IndexTickerSpeed.SLOW,
     val portfolio: PortfolioUi? = null,
     val portfolioWarning: String? = null,
     val status: String? = null,
@@ -151,6 +165,8 @@ sealed interface FundamentalsLoad {
 }
 
 data class AlertUi(
+    /** The stored alert, so the edit sheet can be pre-filled and save the same id. */
+    val alert: PriceAlert,
     val id: Long,
     val title: String,
     val subtitle: String,
@@ -183,6 +199,8 @@ data class DetailUi(
     val unitLabel: String,
     val alerts: List<AlertUi>,
     val note: String,
+    /** Where the quote comes from and its exchange, e.g. "Yahoo · NASDAQ". */
+    val source: String,
     /** True when the exchange only models weekends, so the status may be shown as open on holidays. */
     val holidayHint: Boolean = false,
 )
@@ -212,13 +230,13 @@ object Ui {
         val settings = u.settings
         val listed = u.activeWatchItems()
         val rows = sorted(u, m).map {
-            row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, settings.privacyMask, now)
+            row(context, it, m.quotes[it.symbol], u.holdings[it.symbol], settings.extendedHours, settings.privacyMask, now, settings.watchColumn, m.fundamentals[it.symbol])
         }
         val editRows = (listed.filter { it.pinned } + listed.filterNot { it.pinned })
             .map { EditItem(it.symbol, displaySymbol(it.symbol), it.name, it.pinned) }
         // One chip per chosen index, even before its quote arrives: dropping it would make the
         // row appear or disappear and shift the whole list.
-        val indices = settings.indices.map { s ->
+        val indices = settings.indices.distinct().map { s ->
             val q = m.quotes[s]?.takeIf { it.hasPrice }
             IndexChip(
                 symbol = s,
@@ -238,13 +256,18 @@ object Ui {
             PortfolioUi(
                 currency = it.currency,
                 total = Privacy.money(it.value, it.currency, enabled = mask),
-                day = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(it.dayChange, it.currency, signed = true), it.dayChangePercent)),
+                day = Privacy.masked(mask, Fmt.money(it.dayChange, it.currency, signed = true)),
+                dayPercent = Privacy.percent(it.dayChangePercent, enabled = mask),
                 dayUp = it.dayChange?.let { change -> change >= 0.0 } ?: true,
-                gain = Privacy.masked(mask, Fmt.amountAndPercent(Fmt.money(it.gain, it.currency, signed = true), it.gainPercent)),
+                gain = Privacy.masked(mask, Fmt.money(it.gain, it.currency, signed = true)),
+                gainPercent = Privacy.percent(it.gainPercent, enabled = mask),
                 gainUp = it.gain >= 0.0,
                 series = it.series,
                 partial = !it.complete,
                 warning = portfolioWarning,
+                // Count the positions that made it into the summary, so the figure matches the
+                // totals that exclude unpriced holdings.
+                holdings = it.countedHoldingCount,
             )
         }
         val primary = primaryQuote(u.items, m)
@@ -274,8 +297,8 @@ object Ui {
             rows = rows,
             editRows = editRows,
             indices = indices,
-            tickerEnabled = settings.indexTickerEnabled,
-            tickerSpeed = settings.indexTickerSpeed,
+            indexTickerEnabled = settings.indexTickerEnabled,
+            indexTickerSpeed = settings.indexTickerSpeed,
             portfolio = portfolio,
             portfolioWarning = portfolioWarning,
             status = primary?.let { q -> status?.let { statusText(context, q, it.phase, it.until, now, withExchange = true) } },
@@ -317,7 +340,6 @@ object Ui {
             display = displaySymbol(symbol),
             subtitle = listOfNotNull(
                 name,
-                q?.exchange?.takeIf { it.isNotBlank() },
                 q?.currency?.takeIf { it.isNotBlank() }?.let { if (it == "GBp") "GBX" else it },
             ).joinToString(" · "),
             inList = u.activeWatchlist().symbols.contains(symbol),
@@ -339,19 +361,28 @@ object Ui {
                 // Reminders are date-based: the engine evaluates them even when the price is
                 // stale, so they must not claim to be waiting for a fresh price.
                 val reminder = a.kind == AlertKind.EARNINGS || a.kind == AlertKind.DIVIDEND
-                val waiting = a.enabled && !reminder && (q == null || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
-                val daily = a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
+                // A volume spike needs both today's volume and the average; without either it
+                // cannot be evaluated, so it is waiting rather than armed.
+                val volumeMissing = a.kind == AlertKind.VOLUME_SPIKE &&
+                    q != null && (q.volume == null || q.averageVolume == null)
+                val waiting = a.enabled && !reminder &&
+                    (q == null || volumeMissing || !AlertEngine.hasFreshTrade(q, now, u.settings.refreshMinutes))
+                val ladder = a.kind == AlertKind.LADDER
+                val daily = !ladder && a.kind != AlertKind.ABOVE && a.kind != AlertKind.BELOW
                 AlertUi(
+                    alert = a,
                     id = a.id,
                     title = alertTitle(context, q, a),
                     subtitle = when {
                         !a.enabled -> context.getString(R.string.alert_off)
                         waiting -> context.getString(R.string.alert_waiting)
+                        a.fireOnce && firedAt != null -> context.getString(R.string.alert_fired_once, firedAt)
                         !a.armed && firedAt != null -> context.getString(R.string.alert_fired_rearm, firedAt)
                         !a.armed -> context.getString(R.string.alert_fired_rearm_short)
                         firedAt != null && daily -> context.getString(R.string.alert_fired_daily, firedAt)
                         firedAt != null -> context.getString(R.string.alert_fired, firedAt)
                         daily -> context.getString(R.string.alert_armed_daily)
+                        ladder -> context.getString(R.string.alert_armed_ladder)
                         else -> context.getString(R.string.alert_armed_crossing)
                     },
                     enabled = a.enabled,
@@ -361,8 +392,19 @@ object Ui {
                 )
             },
             note = u.notes[symbol].orEmpty(),
+            source = sourceLabel(context, q),
             holidayHint = q != null && !q.isCrypto && !q.isCurrency && !MarketHours.holidaysCovered(q),
         )
+    }
+
+    /**
+     * The line under a symbol's ticker: the data source and the exchange, e.g. "Yahoo · NASDAQ".
+     * Before a quote arrives only the source is known, so the line stays "Yahoo".
+     */
+    private fun sourceLabel(context: Context, q: Quote?): String {
+        val exchange = q?.exchange?.takeIf { it.isNotBlank() }
+        return if (exchange == null) context.getString(R.string.data_source_yahoo)
+        else context.getString(R.string.data_source_yahoo_exchange, exchange)
     }
 
     /** The list label for an alert kind, with its price or percentage when relevant. */
@@ -375,6 +417,22 @@ object Ui {
         AlertKind.LOW_52W -> context.getString(R.string.alert_low)
         AlertKind.EARNINGS -> context.getString(R.string.alert_earnings, a.periodDays)
         AlertKind.DIVIDEND -> context.getString(R.string.alert_dividend, a.periodDays)
+        AlertKind.LADDER -> context.getString(
+            R.string.alert_ladder,
+            price(q, a.ladderFrom ?: 0.0),
+            price(q, a.ladderTo ?: 0.0),
+            price(q, a.ladderStep ?: 0.0),
+        )
+        AlertKind.VOLUME_SPIKE -> context.getString(R.string.alert_volume_spike, Fmt.number(a.value, 1))
+        AlertKind.RSI_ABOVE -> context.getString(R.string.alert_rsi_above, Fmt.number(a.value, 0))
+        AlertKind.RSI_BELOW -> context.getString(R.string.alert_rsi_below, Fmt.number(a.value, 0))
+        AlertKind.MACD_BULLISH -> context.getString(R.string.alert_macd_bullish)
+        AlertKind.MACD_BEARISH -> context.getString(R.string.alert_macd_bearish)
+        AlertKind.SMA_ABOVE -> context.getString(R.string.alert_sma_above, a.value.toInt())
+        AlertKind.SMA_BELOW -> context.getString(R.string.alert_sma_below, a.value.toInt())
+        AlertKind.PORTFOLIO_ABOVE -> context.getString(R.string.alert_portfolio_above, Fmt.money(a.value, q?.currency.orEmpty()))
+        AlertKind.PORTFOLIO_BELOW -> context.getString(R.string.alert_portfolio_below, Fmt.money(a.value, q?.currency.orEmpty()))
+        AlertKind.PORTFOLIO_MOVE -> context.getString(R.string.alert_portfolio_move, Fmt.number(a.value, 1))
     }
 
     /** "10 shares", "0.05 BTC". */
@@ -394,20 +452,26 @@ object Ui {
         extHours: Boolean,
         privacyMask: Boolean,
         now: Long,
+        column: WatchColumn,
+        fundamentals: Fundamentals?,
     ): StockRow {
         val has = q != null && q.hasPrice
         val ext = if (has && extHours) ext(context, q!!, now, true, detailed = false) else null
-        val subtitle = listOfNotNull(item.name.takeIf { it.isNotBlank() }, q?.exchange?.takeIf { it.isNotBlank() }).joinToString(" · ")
         return StockRow(
             symbol = item.symbol,
             display = displaySymbol(item.symbol),
             name = item.name,
-            subtitle = subtitle,
+            source = sourceLabel(context, q),
             pinned = item.pinned,
             hasPrice = has,
             price = if (has) Fmt.price(q!!.price, q.currency, q.priceHint) else Fmt.UNAVAILABLE,
             change = if (has) Fmt.quoteChange(q!!) else Fmt.UNAVAILABLE,
             up = q?.isUp ?: true,
+            secondary = if (has) WatchColumns.secondary(column, q, fundamentals)?.let { sec ->
+                // The day change is self-explanatory; the other columns carry a short label.
+                if (column == WatchColumn.DAY_CHANGE) sec
+                else sec.copy(text = context.getString(watchColumnLabel(column)) + " " + sec.text)
+            } else null,
             extLabel = ext?.let { context.getString(if (isPre(q!!)) R.string.pre_market else R.string.after_hours) },
             extChange = ext?.first,
             extUp = ext?.second ?: true,
@@ -572,6 +636,17 @@ object Ui {
 
     private fun price(q: Quote?, value: Double): String =
         if (q == null) Fmt.number(value, 2) else Fmt.price(value, q.currency, q.priceHint)
+
+    /** A short label prefix for a non-default watch column, so the metric reads unambiguously. */
+    @StringRes
+    private fun watchColumnLabel(column: WatchColumn): Int = when (column) {
+        WatchColumn.DAY_CHANGE -> R.string.watch_column_day_change
+        WatchColumn.MARKET_CAP -> R.string.watch_column_market_cap
+        WatchColumn.PE -> R.string.watch_column_pe
+        WatchColumn.DIVIDEND_YIELD -> R.string.watch_column_yield
+        WatchColumn.VOLUME -> R.string.watch_column_volume
+        WatchColumn.RANGE_52W -> R.string.watch_column_range
+    }
 
     private fun moverCategoryLabel(category: MoverCategory): Int = when (category) {
         MoverCategory.TRENDING -> R.string.movers_trending

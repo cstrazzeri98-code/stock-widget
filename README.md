@@ -2,6 +2,16 @@
 
 A light, ios ported from android app and set of home-screen widgets for keeping an eye on stocks, ETFs, indices and crypto. No account, no ads, no tracking.
 
+## What's new in 2.1
+
+- **Editable alerts.** Edit an alert after you create it, set it to fire once and then switch itself off, or make it a ladder of rising or falling levels.
+- **Alert lines on the chart.** Long-press the full-screen chart to add an alert line, drag it to move the price, tap it to edit the alert behind it.
+- **Trading chart.** The full-screen chart pans and pinch-zooms, its axes can be dragged to rescale, and it offers Auto, candle sizes from 1 minute to 1 month and chart styles you save for later.
+- **Default indices.** Pick the indices shown on the home screen in Settings, with any Yahoo symbol, ordered however you like.
+- **Sector heatmap**, a "Yahoo · exchange" source label under prices, and a compact home portfolio card with day change, total gain and holdings count.
+- **Refresh choices** of Live, 5, 15, 30 and 60 minutes, and `stockwidget://symbol/<ticker>` links that open a stock from another app or a browser.
+- **Import and export.** CSV import is fixed; JSON, CSV, TSV and TXT files are detected by their content, including Wealthsimple holdings and activity CSVs. Export holdings and transactions as CSV from the portfolio's compact tools menu. Restoring a backup refreshes prices straight away, so charts are not left flat.
+
 ## What's new in 2.0
 
 - **Named watchlists.** Keep several lists (for example long-term, crypto, Europe) and switch between them with one tap. Widgets can follow any list.
@@ -77,7 +87,7 @@ app/src/main/java/io/github/sebytzr16/stockwidget/
   data/      Repository: the single source of truth, refresh logic and caching.
   ui/        Jetpack Compose screens: home, watchlists, search, detail, portfolio,
              transactions, recurring plans, tools, news, backup, settings.
-  widget/    The six widgets, their rendering, the editor and the setup screen.
+  widget/    The seven widgets, their rendering, the editor and the setup screen.
   work/      WorkManager background refresh.
   system/    Notifications, app-icon shortcuts, share card.
 ```

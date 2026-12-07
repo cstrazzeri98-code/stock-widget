@@ -1,6 +1,10 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.chart.CandleColors
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
+
 import io.github.sebytzr16.stockwidget.core.fundamentals.FundamentalsCodec
+import io.github.sebytzr16.stockwidget.core.portfolio.Rebalance
 import io.github.sebytzr16.stockwidget.core.tools.DividendEvent
 import io.github.sebytzr16.stockwidget.core.tools.EventsSnapshot
 import io.github.sebytzr16.stockwidget.core.tools.SplitEvent
@@ -48,14 +52,28 @@ object Codec {
                         .putOpt("t", it.lastFiredAt.takeIf { at -> at > 0L })
                         .putOpt("b", it.baseline?.takeIf { value -> value.isFinite() && value > 0.0 })
                         .putOpt("eventDays", it.remindedEventDays.takeIf { days -> days.isNotEmpty() }?.let { days -> JSONArray(days.sorted()) })
+                        .putOpt("fo", true.takeIf { _ -> it.fireOnce })
+                        .putOpt("lf", it.ladderFrom?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("lt", it.ladderTo?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("ls", it.ladderStep?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("lp", it.lastPrice?.takeIf { value -> value.isFinite() && value > 0.0 })
+                        .putOpt("lts", it.lastSampleAt.takeIf { at -> at > 0L })
+                        .putOpt("is", it.indicatorSide.takeIf { side -> side != 0 })
                 )
             }
+            u.unknownAlerts.forEach { put(JSONObject(it.json)) }
         })
         put("notes", JSONObject().apply { u.notes.forEach { (s, n) -> put(s, n) } })
         put("widgets", JSONObject().apply {
             u.widgets.forEach { (id, symbols) -> put(id.toString(), JSONArray().apply { symbols.forEach { put(it) } }) }
         })
         put("settings", encodeSettings(u.settings))
+        putOpt("portfolioBenchmark", u.portfolioBenchmark)
+        if (u.portfolioTargets.isNotEmpty()) {
+            put("portfolioTargets", JSONObject().apply {
+                u.portfolioTargets.forEach { (symbol, target) -> put(symbol, target.toString()) }
+            })
+        }
         put("wthemes", JSONObject().apply { u.widgetThemes.forEach { (id, t) -> put(id.toString(), t.name) } })
         // Versioned configs supersede "widgets"/"wthemes"; both legacy keys are still written
         // above for one release so a downgrade keeps showing the same widgets. Raw entries from
@@ -66,6 +84,10 @@ object Codec {
         })
         if (u.detachedWidgetIds.isNotEmpty()) {
             put("widgetConfigsDetached", JSONArray().apply { u.detachedWidgetIds.forEach { put(it) } })
+        }
+        // Additive and optional: a file without "drip" simply has no reinvesting holdings.
+        if (u.dripSymbols.isNotEmpty()) {
+            put("drip", JSONArray().apply { u.dripSymbols.sorted().forEach { put(it) } })
         }
     }
 
@@ -110,20 +132,23 @@ object Codec {
             }
                 ?.takeIf { it.isSnapshotHolding }?.let { s to it }
         }.toMap()
+        val unknownAlerts = mutableListOf<UnknownAlert>()
         val alerts = o.optJSONArray("alerts").objects().mapNotNull { a ->
             val kind = alertKind(a.optString("k"))
-            val known = kind != null
+            if (kind == null) {
+                val id = a.opt("id")?.toString()?.toLongOrNull()?.takeIf { it > 0L }
+                unknownAlerts += UnknownAlert(a.toString(), id)
+                return@mapNotNull null
+            }
             val s = a.optString("s").takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val value = a.optDouble("v", 0.0)
             val storedDays = a.optInt("n", 0)
             PriceAlert(
                 id = a.optLong("id", 0L),
                 symbol = s,
-                // An unknown kind (a newer build, a downgrade or a spec-shaped file) must never
-                // become a live "above <value>" alert: keep it, but disabled, so it cannot fire.
-                kind = kind ?: AlertKind.ABOVE,
+                kind = kind,
                 value = value,
-                enabled = a.optBoolean("on", true) && known,
+                enabled = a.optBoolean("on", true),
                 lastFiredDay = if (a.isNull("d")) null else a.optString("d"),
                 periodDays = when {
                     storedDays > 0 -> storedDays
@@ -133,12 +158,21 @@ object Codec {
                     else -> 0
                 }.coerceIn(0, 30),
                 // Old files have no "a": a saved alert is armed unless it was switched off.
-                armed = (if (a.has("a")) a.optBoolean("a", false) else a.optBoolean("on", true)) && known,
+                armed = if (a.has("a")) a.optBoolean("a", false) else a.optBoolean("on", true),
                 lastFiredAt = a.optLong("t", 0L),
                 remindedEventDays = a.optJSONArray("eventDays")?.let { days ->
                     (0 until days.length()).mapNotNull { i -> days.optLong(i, 0L).takeIf { it > 0L } }.toSet()
                 }.orEmpty(),
                 baseline = if (a.isNull("b")) null else a.optDouble("b", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                // Files written before these fields existed load with the repeating behaviour and
+                // no ladder inputs, so every older alert still behaves exactly as before.
+                fireOnce = a.optBoolean("fo", false),
+                ladderFrom = if (a.isNull("lf")) null else a.optDouble("lf", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                ladderTo = if (a.isNull("lt")) null else a.optDouble("lt", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                ladderStep = if (a.isNull("ls")) null else a.optDouble("ls", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                lastPrice = if (a.isNull("lp")) null else a.optDouble("lp", Double.NaN).takeIf { it.isFinite() && it > 0.0 },
+                lastSampleAt = a.optLong("lts", 0L),
+                indicatorSide = a.optInt("is", 0).coerceIn(-1, 1),
             )
         }
         val notes = o.optJSONObject("notes").entries { s, v -> (v as? String)?.let { s to it } }.toMap()
@@ -186,9 +220,19 @@ object Codec {
         // widgets were placed before configs existed) are backfilled instead of lost.
         val legacy = WidgetConfigCodec.migrateLegacy(widgets, widgetThemes)
         val widgetConfigs = legacy.filterKeys { it !in decodedConfigs && it !in rawConfigs } + decodedConfigs
+        val targets = o.optJSONObject("portfolioTargets").entries { symbol, value ->
+            value.toString().toBigDecimalOrNull()?.takeIf(Rebalance::isTarget)?.let { symbol to it }
+        }.toMap()
+        val dripSymbols = o.optJSONArray("drip")?.let { a ->
+            (0 until a.length()).mapNotNull { a.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+        }.orEmpty()
         return UserData(
             listedItems, holdings, alerts, notes, widgets, decodeSettings(o.optJSONObject("settings")), widgetThemes,
             widgetConfigs, rawConfigs, watchlists, activeWatchlistId, detachedIds.intersect(rawConfigs.keys),
+            dripSymbols = dripSymbols,
+            portfolioBenchmark = o.optString("portfolioBenchmark").takeIf(DeepLinks::isValidSymbol),
+            portfolioTargets = targets,
+            unknownAlerts = unknownAlerts,
         )
     }
 
@@ -199,6 +243,8 @@ object Codec {
         put("v", 4)
         put("quotes", JSONObject().apply { m.quotes.forEach { (s, q) -> put(s, encodeQuote(q)) } })
         put("fx", JSONObject().apply { m.fx.forEach { (k, r) -> if (r.isFinite()) put(k, r) } })
+        // Per-pair fetch times; a file without this key predates them and decodes with none.
+        put("fxAt", JSONObject().apply { m.fxAt.forEach { (k, t) -> if (t > 0L) put(k, t) } })
         put("ok", m.lastSuccess)
         put("try", m.lastAttempt)
         putOpt("err", m.lastError)
@@ -227,6 +273,7 @@ object Codec {
             }
         }.toMap()
         val fx = o.optJSONObject("fx").entries { k, v -> (v as? Number)?.toDouble()?.let { k to it } }.toMap()
+        val fxAt = o.optJSONObject("fxAt").entries { k, v -> (v as? Number)?.toLong()?.takeIf { it > 0L }?.let { k to it } }.toMap()
         val movers = o.optJSONObject("movers").entries { _, v ->
             val snap = v as? JSONObject ?: return@entries null
             try {
@@ -260,6 +307,7 @@ object Codec {
         return MarketData(
             quotes = quotes,
             fx = fx,
+            fxAt = fxAt,
             lastSuccess = o.optLong("ok", 0L),
             lastAttempt = o.optLong("try", 0L),
             lastError = if (o.isNull("err")) null else o.optString("err"),
@@ -361,6 +409,7 @@ object Codec {
         .put("alerts", s.alertsEnabled)
         .put("home", s.homeCurrency)
         .put("sort", s.sort.name)
+        .put("watchColumn", s.watchColumn.name)
         .put("indices", JSONArray().apply { s.indices.forEach { put(it) } })
         .put("ticker", s.indexTickerEnabled)
         .put("tickerSpeed", s.indexTickerSpeed.name)
@@ -368,7 +417,15 @@ object Codec {
         .put("moversRegion", s.moversRegion.name)
         .put("moversCategories", JSONArray().apply { s.moversCategories.forEach { put(it.name) } })
         .put("privacyMask", s.privacyMask)
+        .put("appLockEnabled", s.appLockEnabled)
+        .put("hideAppContent", s.hideAppContent)
+        .put("chartStyle", encodeChartStyle(s.chartStyle))
         .put("csvMapping", JSONObject().apply { s.csvMapping.forEach { (field, header) -> put(field, header) } })
+        .put("autoBackup", s.autoBackup.name)
+        .put("autoBackupFolder", s.autoBackupFolder)
+        .put("autoBackupLastAt", s.autoBackupLastAt)
+        .put("autoBackupLastOk", s.autoBackupLastOk)
+        .put("autoBackupLastName", s.autoBackupLastName)
 
     private fun decodeSettings(o: JSONObject?): Settings {
         if (o == null) return Settings()
@@ -379,14 +436,17 @@ object Codec {
             theme = enumOr(o.optString("theme"), d.theme),
             pureBlack = o.optBoolean("black", d.pureBlack),
             dynamicColor = o.optBoolean("dynamic", d.dynamicColor),
-            refreshMinutes = o.optInt("every", d.refreshMinutes).coerceIn(15, 240),
+            refreshMinutes = RefreshSchedule.decode(o.optInt("every", d.refreshMinutes)),
             onlyWhenOpen = o.optBoolean("open", d.onlyWhenOpen),
             extendedHours = o.optBoolean("ext", d.extendedHours),
             alertsEnabled = o.optBoolean("alerts", d.alertsEnabled),
             homeCurrency = o.optString("home", d.homeCurrency),
             sort = enumOr(o.optString("sort"), d.sort),
+            // Files written before the setting existed show the original day change.
+            watchColumn = enumOr(o.optString("watchColumn"), d.watchColumn),
             indices = if (indices == null) d.indices
-            else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } },
+            else (0 until indices.length()).mapNotNull { indices.optString(it).takeIf { s -> s.isNotBlank() } }
+                .distinct(),
             indexTickerEnabled = o.optBoolean("ticker", d.indexTickerEnabled),
             indexTickerSpeed = enumOr(o.optString("tickerSpeed"), d.indexTickerSpeed),
             moversEnabled = o.optBoolean("movers", d.moversEnabled),
@@ -402,6 +462,9 @@ object Codec {
                 }.distinct().ifEmpty { d.moversCategories }
             },
             privacyMask = o.optBoolean("privacyMask", d.privacyMask),
+            appLockEnabled = o.optBoolean("appLockEnabled", d.appLockEnabled),
+            hideAppContent = o.optBoolean("hideAppContent", d.hideAppContent),
+            chartStyle = decodeChartStyle(o.optJSONObject("chartStyle")),
             csvMapping = o.optJSONObject("csvMapping")?.let { m ->
                 val keys = m.keys()
                 buildMap {
@@ -412,17 +475,64 @@ object Codec {
                     }
                 }
             } ?: d.csvMapping,
+            autoBackup = enumOr(o.optString("autoBackup"), d.autoBackup),
+            autoBackupFolder = o.optString("autoBackupFolder", d.autoBackupFolder),
+            autoBackupLastAt = o.optLong("autoBackupLastAt", d.autoBackupLastAt),
+            autoBackupLastOk = o.optBoolean("autoBackupLastOk", d.autoBackupLastOk),
+            autoBackupLastName = o.optString("autoBackupLastName", d.autoBackupLastName),
+        )
+    }
+
+    private fun encodeChartStyle(s: ChartStyle) = JSONObject()
+        .put("bodyUp", s.body.up).put("bodyDown", s.body.down)
+        .put("borderUp", s.border.up).put("borderDown", s.border.down)
+        .put("wickUp", s.wick.up).put("wickDown", s.wick.down)
+        .put("hollowUp", s.hollowUp)
+        .putOpt("background", s.background)
+        .put("grid", s.grid.name)
+        .putOpt("crosshair", s.crosshair)
+        .put("lastPriceLine", s.lastPriceLine)
+        .put("lastPriceLabel", s.lastPriceLabel)
+        .put("bollinger", s.bollinger)
+        .put("rsi", s.rsi)
+        .put("macd", s.macd)
+        .put("logarithmic", s.logarithmic)
+        .put("adjustedPrices", s.adjustedPrices)
+
+    private fun decodeChartStyle(o: JSONObject?): ChartStyle {
+        val defaults = ChartStyle()
+        if (o == null) return defaults
+        fun colors(key: String, fallback: CandleColors) = CandleColors(
+            o.optInt("${key}Up", fallback.up), o.optInt("${key}Down", fallback.down),
+        )
+        return ChartStyle(
+            body = colors("body", defaults.body),
+            border = colors("border", defaults.border),
+            wick = colors("wick", defaults.wick),
+            hollowUp = o.optBoolean("hollowUp", defaults.hollowUp),
+            background = (o.opt("background") as? Number)?.toInt(),
+            grid = enumOr(o.optString("grid"), defaults.grid),
+            crosshair = (o.opt("crosshair") as? Number)?.toInt(),
+            lastPriceLine = o.optBoolean("lastPriceLine", defaults.lastPriceLine),
+            lastPriceLabel = o.optBoolean("lastPriceLabel", defaults.lastPriceLabel),
+            bollinger = o.optBoolean("bollinger", defaults.bollinger),
+            rsi = o.optBoolean("rsi", defaults.rsi),
+            macd = o.optBoolean("macd", defaults.macd),
+            logarithmic = o.optBoolean("logarithmic", defaults.logarithmic),
+            adjustedPrices = o.optBoolean("adjustedPrices", defaults.adjustedPrices),
         )
     }
 
     private fun encodeQuote(q: Quote) = JSONObject().apply {
         put("n", q.name)
+        putOpt("shortName", q.shortName)
         putOpt("p", q.price.takeIf { q.hasPrice })
         putOpt("pc", q.previousClose)
         putOpt("o", q.open)
         putOpt("h", q.dayHigh)
         putOpt("l", q.dayLow)
         putOpt("vol", q.volume)
+        putOpt("avgVol", q.averageVolume)
         putOpt("yh", q.yearHigh)
         putOpt("yl", q.yearLow)
         put("cur", q.currency)
@@ -460,12 +570,14 @@ object Codec {
         val quote = Quote(
             symbol = symbol,
             name = o.optString("n", symbol),
+            shortName = o.optString("shortName", "").takeIf { it.isNotBlank() },
             price = number("p") ?: 0.0,
             previousClose = number("pc"),
             open = number("o"),
             dayHigh = number("h"),
             dayLow = number("l"),
             volume = if (o.isNull("vol")) null else o.getLong("vol").takeUnless { legacy && it == 0L },
+            averageVolume = if (o.isNull("avgVol")) null else o.getLong("avgVol").takeUnless { it <= 0L },
             yearHigh = number("yh"),
             yearLow = number("yl"),
             currency = o.optString("cur"),
@@ -514,6 +626,10 @@ object Codec {
         "NEW_52W_LOW" -> AlertKind.LOW_52W
         "EARNINGS_REMINDER" -> AlertKind.EARNINGS
         "DIVIDEND_REMINDER" -> AlertKind.DIVIDEND
+        "VOLUME_SPIKE" -> AlertKind.VOLUME_SPIKE
+        "PORTFOLIO_VALUE_ABOVE" -> AlertKind.PORTFOLIO_ABOVE
+        "PORTFOLIO_VALUE_BELOW" -> AlertKind.PORTFOLIO_BELOW
+        "PORTFOLIO_DAILY_MOVE" -> AlertKind.PORTFOLIO_MOVE
         else -> enumValues<AlertKind>().firstOrNull { it.name == name }
     }
 

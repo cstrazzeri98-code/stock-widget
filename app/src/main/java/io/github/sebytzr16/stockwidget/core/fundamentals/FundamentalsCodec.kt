@@ -47,6 +47,7 @@ object FundamentalsCodec {
             f.ownership?.let { o.put("ow", encodeOwnership(it)) }
             f.etf?.let { o.put("et", encodeEtf(it)) }
             f.crypto?.let { o.put("cr", encodeCrypto(it)) }
+            f.earnings?.let { o.put("ea", encodeEarnings(it)) }
             if (f.insiderTransactions.isNotEmpty()) {
                 o.put("in", JSONArray().apply {
                     f.insiderTransactions.forEach { put(encodeInsider(it)) }
@@ -73,6 +74,7 @@ object FundamentalsCodec {
             insiderTransactions = decodeInsiders(o.optJSONArray("in")),
             etf = o.optJSONObject("et")?.let(::decodeEtf),
             crypto = o.optJSONObject("cr")?.let(::decodeCrypto),
+            earnings = o.optJSONObject("ea")?.let(::decodeEarnings),
         )
     }
 
@@ -109,6 +111,7 @@ object FundamentalsCodec {
         .putText("industry", c.industry)
         .putText("web", c.website)
         .putCount("emp", c.employees)
+        .putText("country", c.country)
 
     private fun decodeCompany(o: JSONObject) = Fundamentals.Company(
         description = text(o, "desc"),
@@ -116,6 +119,7 @@ object FundamentalsCodec {
         industry = text(o, "industry"),
         website = text(o, "web"),
         employees = count(o, "emp"),
+        country = text(o, "country"),
     )
 
     private fun encodeFinancials(f: Fundamentals.Financials) = JSONObject()
@@ -265,6 +269,7 @@ object FundamentalsCodec {
         .putNum("er", e.expenseRatio)
         .putNum("aum", e.totalAssets)
         .putNum("yield", e.yield)
+        .putNum("stocks", e.stockWeight)
         .also { o ->
             if (e.topHoldings.isNotEmpty()) {
                 o.put("hold", JSONArray().apply {
@@ -284,6 +289,7 @@ object FundamentalsCodec {
         yield = num(o, "yield"),
         topHoldings = holdings(o.optJSONArray("hold")),
         sectorWeights = sectorWeights(o.optJSONArray("sectors")),
+        stockWeight = num(o, "stocks"),
     )
 
     private fun holdings(array: JSONArray?): List<Fundamentals.HoldingWeight> {
@@ -318,6 +324,43 @@ object FundamentalsCodec {
         marketCap = num(o, "cap"),
         volume24h = num(o, "vol24"),
     )
+
+    private fun encodeEarnings(e: Fundamentals.Earnings) = JSONObject()
+        .putCount("next", e.nextDate)
+        .putOpt("est", true.takeIf { e.nextDateEstimate })
+        .putNum("eps", e.nextEpsEstimate)
+        .also { o ->
+            if (e.history.isNotEmpty()) {
+                o.put("q", JSONArray().apply { e.history.forEach { put(encodeQuarter(it)) } })
+            }
+        }
+
+    private fun decodeEarnings(o: JSONObject) = Fundamentals.Earnings(
+        nextDate = timestamp(o, "next"),
+        nextDateEstimate = o.optBoolean("est", false),
+        nextEpsEstimate = num(o, "eps"),
+        history = decodeQuarters(o.optJSONArray("q")),
+    )
+
+    private fun encodeQuarter(q: Fundamentals.Quarter) = JSONObject()
+        .put("l", q.label)
+        .putNum("a", q.actualEps)
+        .putNum("e", q.estimateEps)
+        .putNum("s", q.surprisePercent)
+        // Absent for older snapshots and for quarters without a currency of their own.
+        .putText("cur", q.currency)
+
+    private fun decodeQuarters(array: JSONArray?): List<Fundamentals.Quarter> {
+        if (array == null) return emptyList()
+        val out = ArrayList<Fundamentals.Quarter>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            out += Fundamentals.Quarter(
+                item.optString("l"), num(item, "a"), num(item, "e"), num(item, "s"), text(item, "cur").orEmpty(),
+            )
+        }
+        return out
+    }
 
     private fun JSONObject.putNum(key: String, value: Double?): JSONObject {
         if (value != null && value.isFinite()) put(key, value)

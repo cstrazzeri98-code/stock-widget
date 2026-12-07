@@ -1,0 +1,6 @@
+Transaction Date,Settlement Date,Action,Symbol,Description,Currency,Quantity,Price,Gross Amount,Commission,Net Amount,Activity Type
+2024-01-15,2024-01-17,Buy,XEQT,iShares Core Equity ETF Portfolio,CAD,10,33.50,-335.00,-4.95,-339.95,Trades
+2024-02-20,2024-02-22,Buy,AAPL,Apple Inc.,USD,5,185.00,-925.00,-1.00,-926.00,Trades
+2024-03-01,2024-03-01,Dividend,XEQT,iShares Core Equity ETF Portfolio,CAD,,,12.34,0.00,12.34,Dividends
+2024-03-15,2024-03-18,Sell,XEQT,iShares Core Equity ETF Portfolio,CAD,-4,36.00,144.00,-4.95,139.05,Trades
+2024-04-01,2024-04-01,Deposit,,,,CAD,,,,500.00,Deposits

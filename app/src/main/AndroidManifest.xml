@@ -27,6 +27,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- stockwidget://symbol/<ticker> opens that stock's detail screen. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="symbol"
+                    android:scheme="stockwidget" />
+            </intent-filter>
         </activity>
 
         <!-- Picks the stocks a widget shows, when it's placed or reconfigured. -->
@@ -111,6 +120,18 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_chart_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TileWidget"
+            android:exported="false"
+            android:label="@string/widget_name_tile">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_tile_info" />
         </receiver>
 
         <service

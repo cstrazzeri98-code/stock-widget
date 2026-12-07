@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.1.0 — 2026-12-03
+
+- Alerts can be edited after they are created, can fire once and then switch themselves off, and can be set as a ladder of rising or falling levels.
+- Alert lines are drawn on the full-screen chart: long-press the chart to add one, drag it to move it, tap it to edit the alert.
+- Full-screen trading chart with pan, pinch zoom, dragging the axes to rescale, Auto, candle sizes from 1 minute to 1 month, and saved chart styles.
+- The default indices chosen in Settings now appear on the home screen, accept any Yahoo symbol and can be reordered.
+- Sector heatmap, and a "Yahoo · exchange" source label on stock detail pages.
+- Compact home portfolio card showing day change, total gain and the number of holdings.
+- Refresh choices of Live, 5, 15, 30 and 60 minutes.
+- `stockwidget://symbol/<ticker>` links open a stock's detail page from other apps or a browser.
+- CSV import fixed. Import JSON, CSV, TSV or TXT detected by its content, including Wealthsimple holdings and activity CSV files, and export holdings and transactions as CSV from a compact portfolio tools menu.
+- Restoring a backup refreshes market data straight away, so charts are no longer flat after a restore.
+- Alerts for volume spikes, portfolio value levels and daily portfolio moves, and technical alerts when RSI crosses a level, MACD crosses its signal line, or the price crosses its 50- or 200-day average.
+- Chart indicators: Bollinger Bands, RSI with 30/70 guides, MACD, a log scale and dividend-adjusted prices.
+- Portfolio: time-weighted return and XIRR, a benchmark overlay, sector and country exposure, rebalancing targets, yield on cost, dividend growth, announced dividend dates and DRIP.
+- Broker CSV presets for Questrade, Interactive Brokers, TD, RBC and Yahoo Finance.
+- Choose the metric shown under each home row's price: day change, market cap, P/E, dividend yield, volume or a 52-week range bar.
+- "Screen your lists" filters all your watchlists by day change, P/E, dividend yield, market cap and sector.
+- Detail pages show earnings estimates and a "Why is it moving?" card with recent relevant headlines.
+- Currency converter, a 2x1 quote tile widget, and a shareable portfolio snapshot card.
+- App lock with fingerprint, face or device PIN, and an option to hide app content in the recent-apps screen.
+- Automatic backups to a folder you choose, keeping the last five.
+- The scrolling index ticker and its speed setting are back in Settings.
+- Existing data and widgets are kept.
+
 ## 2.0.0
 
 - Named watchlists, an auto-scrolling index strip, and a market movers band on the home screen.

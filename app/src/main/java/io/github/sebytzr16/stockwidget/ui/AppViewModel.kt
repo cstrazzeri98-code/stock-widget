@@ -5,17 +5,19 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.sebytzr16.stockwidget.R
-import io.github.sebytzr16.stockwidget.core.AlertKind
 import io.github.sebytzr16.stockwidget.core.ChartRange
 import io.github.sebytzr16.stockwidget.core.MarketData
 import io.github.sebytzr16.stockwidget.core.NewsItem
+import io.github.sebytzr16.stockwidget.core.PriceAlert
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.RangeSeries
+import io.github.sebytzr16.stockwidget.core.RefreshSchedule
 import io.github.sebytzr16.stockwidget.core.SearchResult
 import io.github.sebytzr16.stockwidget.core.Settings
 import io.github.sebytzr16.stockwidget.core.SortMode
 import io.github.sebytzr16.stockwidget.core.StorageNoticeKind
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.activeWatchItems
 import io.github.sebytzr16.stockwidget.core.chart.ChartMath
 import io.github.sebytzr16.stockwidget.core.chart.CompareLine
 import io.github.sebytzr16.stockwidget.core.displaySymbol
@@ -24,6 +26,8 @@ import io.github.sebytzr16.stockwidget.core.ledger.Ledger
 import io.github.sebytzr16.stockwidget.core.ledger.ledgerPositions
 import io.github.sebytzr16.stockwidget.core.ledger.Transaction
 import io.github.sebytzr16.stockwidget.core.ledger.TransactionDraft
+import io.github.sebytzr16.stockwidget.core.ledger.TransactionType
+import io.github.sebytzr16.stockwidget.core.ledger.resolvedLedgerTransactions
 import io.github.sebytzr16.stockwidget.core.news.NewsFeed
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioAnalytics
 import io.github.sebytzr16.stockwidget.core.portfolio.PortfolioHistory
@@ -58,6 +62,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.transformLatest
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 data class ChartRequest(val symbol: String, val range: ChartRange = ChartRange.D1)
 
@@ -142,10 +147,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             selectionRefresh = symbol to viewModelScope.launch { repo.refresh(force = false, only = setOf(symbol)) }
         }
         if (_selection.value?.symbol != symbol) _selection.value = ChartRequest(symbol)
+        detailSymbol = symbol
     }
 
     fun setRange(range: ChartRange) {
         _selection.value = _selection.value?.copy(range = range)
+    }
+
+    /** The home list is on screen; its quotes are part of the Live loop's visible set. */
+    fun setHomeVisible(visible: Boolean) {
+        homeVisible = visible
+    }
+
+    /** The detail screen was closed; stop live-refreshing its symbol unless home still shows it. */
+    fun clearDetail(symbol: String) {
+        if (detailSymbol == symbol) detailSymbol = null
+    }
+
+    /** The quotes on screen right now, read fresh each tick so list edits are picked up. */
+    private fun visibleSymbols(): Set<String> {
+        val listed = if (homeVisible) repo.user.value.activeWatchItems().map { it.symbol } else emptyList()
+        return (listed + listOfNotNull(detailSymbol)).toSet()
     }
 
     val detail: StateFlow<DetailUi?> = combine(selected, repo.user, repo.market, ticker) { s, u, m, now ->
@@ -184,7 +206,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            NewsLoad.Failed
+            // A failed refresh must not blank the screen while yesterday's headlines are cached.
+            repo.cachedNews(symbol).takeIf { it.isNotEmpty() }?.let { NewsLoad.Ready(it) } ?: NewsLoad.Failed
         }
         emit(DetailLoad(symbol, load))
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -194,6 +217,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _feed = MutableStateFlow(FeedUi())
     val feed: StateFlow<FeedUi> = _feed.asStateFlow()
     private var feedJob: Job? = null
+
+    /** The Live screen loop, running only while the app is in the foreground. */
+    private var foreground = false
+    private var liveJob: Job? = null
+
+    /** What the Live loop may refresh: the active list while home is shown, plus the open detail. */
+    private var homeVisible = false
+    private var detailSymbol: String? = null
 
     /**
      * Loads the feed once when its screen opens, or again on pull to refresh. A forced refresh
@@ -341,6 +372,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch {
+            repo.user.map { it.settings.refreshMinutes }.distinctUntilChanged().collect { minutes ->
+                syncLiveRefresh(minutes)
+            }
+        }
+        viewModelScope.launch {
             var shown = 0
             repo.storageNotices.collect { notices ->
                 for (notice in notices.drop(shown)) {
@@ -372,11 +408,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onForeground() {
+        foreground = true
+        syncLiveRefresh(repo.settings.refreshMinutes)
         viewModelScope.launch { repo.runRecurringCheck() }
         viewModelScope.launch {
             repo.refresh(force = false)
             repo.refreshMovers()
         }
+    }
+
+    /** Leaves the Live loop for the background chain; called when the app is no longer visible. */
+    fun onBackground() {
+        foreground = false
+        stopLiveRefresh()
+    }
+
+    /** Starts or stops the Live loop as the setting and foreground state change. */
+    private fun syncLiveRefresh(minutes: Int) {
+        if (foreground && RefreshSchedule.mode(minutes) == RefreshSchedule.Mode.LIVE) {
+            startLiveRefresh()
+        } else {
+            stopLiveRefresh()
+        }
+    }
+
+    /**
+     * Refreshes only the quotes on screen every [RefreshSchedule.LIVE_INTERVAL_MS] while the app
+     * is open: the active watchlist and the open detail. Full refreshes, FX and the movers stay
+     * on the normal cadence, which the background five-minute chain drives once the app is gone.
+     */
+    private fun startLiveRefresh() {
+        if (liveJob?.isActive == true) return
+        liveJob = viewModelScope.launch {
+            while (true) {
+                delay(RefreshSchedule.LIVE_INTERVAL_MS)
+                if (!repo.shouldRefreshInBackground(System.currentTimeMillis())) continue
+                val symbols = visibleSymbols()
+                if (symbols.isNotEmpty()) repo.refreshVisible(symbols)
+            }
+        }
+    }
+
+    private fun stopLiveRefresh() {
+        liveJob?.cancel()
+        liveJob = null
     }
 
     fun isTracked(symbol: String): Boolean = repo.isTracked(symbol)
@@ -457,6 +532,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val save = repo.importTransactions(rows, reconcileEstimateIds)
             if (save.result == TransactionSaveResult.SAVED) {
                 _messages.trySend(UiMessage.Text(R.string.msg_import_done, rows.size.toString()))
+                // Refetch quotes and day charts for the symbols the import just added.
+                repo.refreshAfterImport()
             } else {
                 reportSave(save)
             }
@@ -477,9 +554,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _messages.trySend(UiMessage.Text(resource))
     }
 
-    fun addAlert(symbol: String, kind: AlertKind, value: Double, periodDays: Int = 0) {
-        repo.addAlert(symbol, kind, value, periodDays)
-        _messages.trySend(UiMessage.Text(R.string.msg_alert_created, displaySymbol(symbol)))
+    fun saveAlert(alert: PriceAlert, expected: PriceAlert? = null) {
+        val created = repo.user.value.alerts.none { it.id == alert.id }
+        val saved = repo.saveAlert(alert, expected)
+        if (expected != null && saved.alerts.none { it.id == alert.id && it.value == alert.value && it.enabled }) return
+        _messages.trySend(
+            UiMessage.Text(
+                if (created) R.string.msg_alert_created else R.string.msg_alert_updated,
+                displaySymbol(alert.symbol),
+            )
+        )
     }
 
     fun setAlertEnabled(id: Long, enabled: Boolean) {
@@ -494,6 +578,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         repo.setNote(symbol, note)
     }
 
+    /** Turns automatic dividend reinvestment on or off for a holding. */
+    fun setDrip(symbol: String, enabled: Boolean) {
+        repo.setDrip(symbol, enabled)
+    }
+
     fun updateSettings(transform: (Settings) -> Settings) = repo.updateSettings(transform)
 
     // ---- Portfolio ----------------------------------------------------------------------
@@ -501,45 +590,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun ledger(): Ledger? = repo.ledgerSnapshot()
 
     /**
-     * Rebuilds the dashboard history from the cached daily charts. A symbol whose chart cannot
-     * be loaded is simply absent, so its days stay unpriced and the series is marked partial.
+     * Rebuilds the dashboard history from the cached daily charts. Partial fetches leave the
+     * affected holdings unpriced. A failed batch is surfaced to the history screen.
      */
     suspend fun portfolioHistory(range: ChartRange): PortfolioHistory? {
-        val ledger = repo.ledgerSnapshot() ?: return null
-        val symbols = ledgerPositions(ledger.transactions)
-            .filterValues { it.quantity.signum() > 0 }
-            .keys.take(30)
-        if (symbols.isEmpty()) return null
-        val closes = LinkedHashMap<String, List<PricePoint>>()
-        val chartCurrency = LinkedHashMap<String, String>()
-        for (symbol in symbols) {
-            try {
-                repo.range(symbol, range)?.let {
-                    closes[symbol] = it.points
-                    chartCurrency[symbol] = it.currency
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Partial data is honest: the day is left unpriced and the series is flagged.
-            }
+        val ledger = repo.ledgerSnapshot()?.takeUnless { it.isReadOnly } ?: return null
+        val active = resolvedLedgerTransactions(ledger.transactions)
+        val today = LocalDate.now(java.time.ZoneOffset.UTC)
+        val dated = active.map { PortfolioAnalytics.utcDate(it.tradeTime) to it }.filter { it.first <= today }
+        val inception = dated.minOfOrNull { it.first } ?: return null
+        val startsWithAdjustment = dated.any { (date, trade) ->
+            date == inception && trade.type == TransactionType.POSITION_ADJUSTMENT
         }
-        if (closes.isEmpty()) return null
-        val to = java.time.LocalDate.now()
+        val firstValuation = if (inception == today || startsWithAdjustment) inception else inception.minusDays(1)
         val from = when (range) {
-            ChartRange.M1 -> to.minusMonths(1)
-            ChartRange.M3 -> to.minusMonths(3)
-            ChartRange.M6 -> to.minusMonths(6)
-            ChartRange.YTD -> to.withDayOfYear(1)
-            ChartRange.Y1 -> to.minusYears(1)
-            ChartRange.Y5 -> to.minusYears(5)
-            else -> to.minusMonths(3)
-        }
+            ChartRange.M1 -> today.minusMonths(1)
+            ChartRange.M3 -> today.minusMonths(3)
+            ChartRange.YTD -> today.withDayOfYear(1)
+            ChartRange.Y1 -> today.minusYears(1)
+            else -> firstValuation
+        }.coerceAtLeast(firstValuation)
+        val opening = ledgerPositions(dated.filter { it.first <= from }.map { it.second })
+        val symbols = opening.filterValues { it.quantity.signum() > 0 }.keys +
+            dated.filter { it.first > from }.map { it.second.symbol }
+        if (symbols.isEmpty()) return null
+        // A split before the selected range can still affect the opening share count.
+        val starts = dated.groupBy { it.second.symbol }.mapValues { (_, trades) -> trades.minOf { it.first } }
+        val series = repo.portfolioDailySeries(symbols.associateWith { starts.getValue(it) }, today)
+        val chartCurrency = series.mapValues { it.value.currency }
         val market = repo.market.value
+        val home = repo.settings.homeCurrency
+        val currencies = chartCurrency.values + dated.mapNotNull { market.quotes[it.second.symbol]?.currency } +
+            dated.map { it.second.currency }
+        val fx = repo.portfolioHistoryFx(currencies, home, inception, today)
         return kotlinx.coroutines.withContext(Dispatchers.Default) {
             PortfolioAnalytics.history(
-                ledger.transactions, closes, market.quotes, market.fx, repo.settings.homeCurrency, from, to,
+                ledger.transactions, series.mapValues { it.value.points }, market.quotes, fx, home, from, today,
+                maxPoints = 0,
                 chartCurrency = chartCurrency,
+                chartSplits = series.mapValues { it.value.splits },
+                provisionalLastBars = series.mapNotNull { (symbol, chart) ->
+                    chart.provisionalLastBarAt?.let { symbol to it }
+                }.toMap(),
+                liveFx = market.fx,
             )
         }
     }

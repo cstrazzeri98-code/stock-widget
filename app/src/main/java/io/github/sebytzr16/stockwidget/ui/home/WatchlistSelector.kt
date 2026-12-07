@@ -41,7 +41,12 @@ import io.github.sebytzr16.stockwidget.ui.components.AppIcon
  * menu to switch lists, create one, rename it or delete it. No extra screen or navigation.
  */
 @Composable
-fun WatchlistSelector(vm: AppViewModel, count: Int = 0, trailing: @Composable RowScope.() -> Unit = {}) {
+fun WatchlistSelector(
+    vm: AppViewModel,
+    count: Int = 0,
+    onConverter: (() -> Unit)? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
     val user by vm.user.collectAsStateWithLifecycle()
     val lists = user.watchlists
     if (lists.isEmpty()) return
@@ -59,54 +64,66 @@ fun WatchlistSelector(vm: AppViewModel, count: Int = 0, trailing: @Composable Ro
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box {
-            TextButton(onClick = { menuOpen = true }) {
-                Text(
-                    label(active),
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.widthIn(max = 150.dp),
-                )
-                if (count > 0) Text("  $count", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                Spacer(Modifier.width(4.dp))
-                AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                lists.forEach { list ->
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f, fill = false)) {
+                TextButton(onClick = { menuOpen = true }) {
+                    Text(
+                        label(active),
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).widthIn(max = 150.dp),
+                    )
+                    if (count > 0) Text("  $count", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    Spacer(Modifier.width(4.dp))
+                    AppIcon(R.drawable.ic_arrow_down, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    lists.forEach { list ->
+                        DropdownMenuItem(
+                            text = { Text(label(list)) },
+                            trailingIcon = if (list.id == active.id) {
+                                { AppIcon(R.drawable.ic_check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
+                            } else null,
+                            onClick = {
+                                menuOpen = false
+                                vm.setActiveWatchlist(list.id)
+                            },
+                        )
+                    }
+                    HorizontalDivider()
                     DropdownMenuItem(
-                        text = { Text(label(list)) },
-                        trailingIcon = if (list.id == active.id) {
-                            { AppIcon(R.drawable.ic_check, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary) }
-                        } else null,
+                        text = { Text(stringResource(R.string.watchlist_rename)) },
                         onClick = {
                             menuOpen = false
-                            vm.setActiveWatchlist(list.id)
+                            renaming = true
                         },
                     )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.watchlist_delete)) },
+                        enabled = active.id != DEFAULT_WATCHLIST_ID,
+                        onClick = {
+                            menuOpen = false
+                            deleting = true
+                        },
+                    )
+                    onConverter?.let { open ->
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.converter_title)) },
+                            onClick = {
+                                menuOpen = false
+                                open()
+                            },
+                        )
+                    }
                 }
-                HorizontalDivider()
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.watchlist_rename)) },
-                    onClick = {
-                        menuOpen = false
-                        renaming = true
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.watchlist_delete)) },
-                    enabled = active.id != DEFAULT_WATCHLIST_ID,
-                    onClick = {
-                        menuOpen = false
-                        deleting = true
-                    },
-                )
             }
         }
-        IconButton(onClick = { creating = true }) {
+        // The new-list button sits with the other list actions, just left of sort.
+        IconButton(onClick = { creating = true }, modifier = Modifier.size(40.dp)) {
             AppIcon(R.drawable.ic_add, stringResource(R.string.watchlist_new), Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
         }
-        Spacer(Modifier.weight(1f))
         trailing()
     }
 

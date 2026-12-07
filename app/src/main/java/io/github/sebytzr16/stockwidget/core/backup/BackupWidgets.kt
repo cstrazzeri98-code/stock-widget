@@ -1,6 +1,8 @@
 package io.github.sebytzr16.stockwidget.core.backup
 
 import io.github.sebytzr16.stockwidget.core.UserData
+import io.github.sebytzr16.stockwidget.core.alertIds
+import io.github.sebytzr16.stockwidget.core.nextAlertId
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfigCodec
 import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
@@ -108,14 +110,34 @@ internal fun mergeBackupUsers(local: UserData, incoming: UserData): UserData {
         val key = if (id in localWidgetIds) alias-- else id
         importedRaw[key] = raw
     }
+    // DRIP is a per-symbol choice: keep the local one for a holding that already exists, and
+    // only bring the backup's choice in for a holding this device did not have before.
+    val importedHoldingSymbols = incoming.holdings.keys - local.holdings.keys
+    val dripSymbols = local.dripSymbols + incoming.dripSymbols.intersect(importedHoldingSymbols)
+    val localAlertIds = local.alerts.mapTo(hashSetOf()) { it.id }
+    val localUnknownIds = local.unknownAlerts.mapNotNull { it.id }.toSet()
+    val reservedAlertIds = (local.alertIds() + incoming.alertIds()).toMutableSet()
+    val importedAlerts = incoming.alerts.distinctBy { it.id }.mapNotNull { alert ->
+        when (alert.id) {
+            in localAlertIds -> null
+            in localUnknownIds -> {
+                val id = nextAlertId(reservedAlertIds)
+                reservedAlertIds += id
+                alert.copy(id = id).takeUnless { local.alerts.any { existing -> existing == alert.copy(id = existing.id) } }
+            }
+            else -> alert
+        }
+    }
     return local.copy(
         items = (local.items + incoming.items).distinctBy { it.symbol },
         watchlists = local.watchlists.map { list ->
             list.copy(symbols = (list.symbols + incomingLists[list.id]?.symbols.orEmpty()).distinct())
         } + incoming.watchlists.filter { it.id !in localLists },
         holdings = incoming.holdings + local.holdings,
-        alerts = (local.alerts + incoming.alerts).distinctBy { it.id },
+        alerts = local.alerts + importedAlerts,
+        unknownAlerts = local.unknownAlerts + incoming.unknownAlerts.filterNot { it in local.unknownAlerts },
         notes = incoming.notes + local.notes,
+        dripSymbols = dripSymbols,
         widgetConfigsRaw = local.widgetConfigsRaw + importedRaw,
         detachedWidgetIds = local.detachedWidgetIds + importedRaw.keys,
     )

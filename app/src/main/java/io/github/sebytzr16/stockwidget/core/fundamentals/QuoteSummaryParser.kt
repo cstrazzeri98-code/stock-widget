@@ -14,7 +14,7 @@ object QuoteSummaryParser {
 
     /** The modules one quoteSummary request asks for; see [parse]. */
     const val MODULES = "price,summaryDetail,defaultKeyStatistics,assetProfile,financialData,earnings," +
-        "calendarEvents,recommendationTrend,majorHoldersBreakdown,insiderTransactions,topHoldings,fundProfile"
+        "earningsHistory,calendarEvents,recommendationTrend,majorHoldersBreakdown,insiderTransactions,topHoldings,fundProfile"
 
     /** Epoch millis come from Yahoo's second-precision date fields. */
     private const val MILLIS_PER_SECOND = 1000.0
@@ -31,6 +31,7 @@ object QuoteSummaryParser {
         val profile = data.optJSONObject("assetProfile")
         val financial = data.optJSONObject("financialData")
         val earnings = data.optJSONObject("earnings")
+        val earningsHistory = data.optJSONObject("earningsHistory")
         val calendar = data.optJSONObject("calendarEvents")
         val trend = data.optJSONObject("recommendationTrend")
         val holders = data.optJSONObject("majorHoldersBreakdown")
@@ -43,6 +44,8 @@ object QuoteSummaryParser {
         // Statements are reported in their own currency; for London, Johannesburg and Tel Aviv
         // listings it is the major unit while the quote stays in pence, cents or agorot.
         val financialCurrency = text(financial, "financialCurrency") ?: text(earnings, "financialCurrency").orEmpty()
+        // Compute the next report once, so the financials and earnings cards never disagree.
+        val nextReport = nextReport(earnings, calendar, now)
 
         return Fundamentals(
             symbol = symbol,
@@ -52,13 +55,17 @@ object QuoteSummaryParser {
             type = text(price, "quoteType").orEmpty(),
             stats = stats(price, detail, keys),
             company = company(profile),
-            financials = financials(financial, keys, detail, earnings, nextEarningsDate(earnings) ?: nextEarningsDate(calendar)),
+            financials = financials(
+                financial, keys, detail, earnings,
+                nextReport?.date,
+            ),
             dividends = dividends(detail, keys, calendar),
             analysts = analysts(financial, trend),
             ownership = ownership(holders, keys),
             insiderTransactions = insiderTransactions(insider),
             etf = etf(detail, keys, top, fund),
             crypto = crypto(price, detail),
+            earnings = earnings(earnings, earningsHistory, calendar, nextReport),
         )
     }
 
@@ -100,8 +107,9 @@ object QuoteSummaryParser {
         val industry = text(profile, "industry")
         val website = text(profile, "website")
         val employees = rawLong(profile, "fullTimeEmployees")
-        if (listOf(description, sector, industry, website, employees).all { it == null }) return null
-        return Fundamentals.Company(description, sector, industry, website, employees)
+        val country = text(profile, "country")
+        if (listOf(description, sector, industry, website, employees, country).all { it == null }) return null
+        return Fundamentals.Company(description, sector, industry, website, employees, country)
     }
 
     private fun financials(
@@ -275,6 +283,7 @@ object QuoteSummaryParser {
             yield = yield,
             topHoldings = holdings,
             sectorWeights = sectors,
+            stockWeight = raw(top, "stockPosition"),
         )
     }
 
@@ -317,15 +326,181 @@ object QuoteSummaryParser {
         return Fundamentals.Crypto(circulatingSupply = supply, marketCap = marketCap, volume24h = volume)
     }
 
-    /** The earliest upcoming earnings date Yahoo lists; missing when it has none. */
-    private fun nextEarningsDate(earnings: JSONObject?): Long? {
-        if (earnings == null) return null
-        val fromChart = earnings.optJSONObject("earningsChart")?.optJSONArray("earningsDate")
-        val fromCalendar = earnings.optJSONObject("earnings")?.optJSONArray("earningsDate")
-        return listOfNotNull(dates(fromChart), dates(fromCalendar))
-            .flatten()
-            .filter { it > 0L }
-            .minOrNull()
+    /**
+     * Earnings estimates and surprise history from the earnings, earningsHistory and
+     * calendarEvents modules. ETFs, indices and crypto carry none, so the result is null and
+     * the card stays hidden. The next report date and EPS estimate come from [nextReport], the
+     * same earliest-upcoming rule the financials card uses. History merges earningsChart.quarterly
+     * with earningsHistory.history by quarter-end date, because either module can be partial.
+     */
+    private fun earnings(
+        earnings: JSONObject?,
+        earningsHistory: JSONObject?,
+        calendar: JSONObject?,
+        nextReport: NextReport?,
+    ): Fundamentals.Earnings? {
+        val chart = earnings?.optJSONObject("earningsChart")
+        val calendarEarnings = calendar?.optJSONObject("earnings")
+        val nextDate = nextReport?.date
+        val nextEstimateFlag = nextReport?.estimate ?: false
+        val nextEstimate = raw(calendarEarnings, "earningsAverage")
+            ?: raw(chart, "currentQuarterEstimate")
+        // The two modules describe overlapping quarters: merge by quarter-end date, fill the
+        // figures one source leaves out from the other, and keep the four newest reports.
+        val history = mergeQuarters(
+            quarterHistory(chart?.optJSONArray("quarterly")),
+            historyModule(earningsHistory?.optJSONArray("history")),
+        )
+        if (nextDate == null && nextEstimate == null && history.isEmpty()) return null
+        return Fundamentals.Earnings(
+            nextDate = nextDate,
+            nextDateEstimate = nextEstimateFlag,
+            nextEpsEstimate = nextEstimate,
+            history = history,
+        )
+    }
+
+    /** One quarter while the two modules are merged; [key] is its quarter-end epoch millis. */
+    private data class QuarterRow(
+        val key: Long?,
+        val index: Int,
+        val label: String,
+        val actual: Double?,
+        val estimate: Double?,
+        val surprise: Double?,
+        val currency: String,
+        val fromChart: Boolean,
+    )
+
+    /** earningsChart.quarterly: date label, actual/estimate EPS and a percentage-point surprise. */
+    private fun quarterHistory(array: JSONArray?): List<QuarterRow> {
+        if (array == null) return emptyList()
+        val out = ArrayList<QuarterRow>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val label = text(item, "date") ?: continue
+            out += QuarterRow(
+                key = date(item, "periodEndDate"),
+                index = i,
+                label = label,
+                actual = raw(item, "actual"),
+                estimate = raw(item, "estimate"),
+                // surprisePct is a plain string ("6.34") already in percentage points.
+                surprise = numberOrText(item, "surprisePct"),
+                currency = "",
+                fromChart = true,
+            )
+        }
+        return out
+    }
+
+    /**
+     * earningsHistory.history: quarter-end date, epsActual, epsEstimate, surprisePercent and its
+     * own currency. surprisePercent is a fraction here (0.0452 is 4.52%), unlike earningsChart.
+     */
+    private fun historyModule(array: JSONArray?): List<QuarterRow> {
+        if (array == null) return emptyList()
+        val out = ArrayList<QuarterRow>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val label = textOrFormatted(item, "quarter") ?: textOrFormatted(item, "period") ?: continue
+            out += QuarterRow(
+                key = epochMillis(item.opt("quarter")),
+                index = i,
+                label = label,
+                actual = raw(item, "epsActual"),
+                estimate = raw(item, "epsEstimate"),
+                surprise = raw(item, "surprisePercent")?.times(100.0),
+                currency = text(item, "currency").orEmpty(),
+                fromChart = false,
+            )
+        }
+        return out
+    }
+
+    /** Merges both modules by quarter-end date and returns the four newest reports, oldest first. */
+    private fun mergeQuarters(chart: List<QuarterRow>, history: List<QuarterRow>): List<Fundamentals.Quarter> {
+        val merged = LinkedHashMap<String, QuarterRow>()
+        (chart + history).forEach { row ->
+            val key = row.key?.let { "k$it" } ?: "l${row.label}"
+            val existing = merged[key]
+            merged[key] = if (existing == null) row else combineQuarters(existing, row)
+        }
+        // Rows without a quarter-end date cannot be ordered, so they are only used to fill in
+        // when fewer than four dated quarters exist; they must never evict a dated one.
+        val keyed = merged.values.filter { it.key != null }.sortedBy { it.key!! }
+        val keyless = merged.values.filter { it.key == null }.sortedBy { it.index }
+        val newest = if (keyed.size >= 4) keyed.takeLast(4)
+        else keyed + keyless.take(4 - keyed.size)
+        return newest.map {
+            Fundamentals.Quarter(it.label, it.actual, it.estimate, it.surprise, it.currency)
+        }
+    }
+
+    /** Prefers the chart's figures, fills what it omits from the history row, keeps its currency. */
+    private fun combineQuarters(a: QuarterRow, b: QuarterRow): QuarterRow {
+        val primary = when {
+            a.fromChart -> a
+            b.fromChart -> b
+            else -> a
+        }
+        val secondary = if (primary === a) b else a
+        return primary.copy(
+            key = primary.key ?: secondary.key,
+            actual = primary.actual ?: secondary.actual,
+            estimate = primary.estimate ?: secondary.estimate,
+            surprise = primary.surprise ?: secondary.surprise,
+            currency = primary.currency.ifBlank { secondary.currency },
+        )
+    }
+
+    /** A text field that Yahoo may send as a plain string or as a {raw, fmt} object. */
+    private fun textOrFormatted(o: JSONObject?, key: String): String? {
+        if (o == null || o.isNull(key)) return null
+        return when (val value = o.opt(key)) {
+            is JSONObject -> value.optString("fmt").takeIf { it.isNotBlank() }
+                ?: value.opt("raw")?.toString()?.takeIf { it.isNotBlank() }
+            is String -> value.takeIf { it.isNotBlank() }
+            is Number -> value.toString()
+            else -> null
+        }
+    }
+
+    /** A numeric field that Yahoo sometimes sends as a formatted string: "6.34" or 6.34. */
+    private fun numberOrText(o: JSONObject?, key: String): Double? {
+        if (o == null || o.isNull(key)) return null
+        return when (val value = o.opt(key)) {
+            is JSONObject -> if (value.isNull("raw")) null else value.optDouble("raw", Double.NaN).takeIf { it.isFinite() }
+            is Number -> value.toDouble().takeIf { it.isFinite() }
+            is String -> value.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+            else -> null
+        }
+    }
+
+    /** One upcoming report; the estimate flag belongs to the source that supplied [date]. */
+    private data class NextReport(val date: Long, val estimate: Boolean)
+
+    /**
+     * The earliest upcoming report across the earnings module (earningsChart/earnings) and
+     * calendarEvents. Expired dates are dropped. On a tie calendarEvents wins as the confirmed
+     * source. Both the financials and earnings cards read this one value, so they never show
+     * different dates for the same stock.
+     */
+    private fun nextReport(earnings: JSONObject?, calendar: JSONObject?, now: Long): NextReport? {
+        val chart = earnings?.optJSONObject("earningsChart")
+        val calendarEarnings = calendar?.optJSONObject("earnings")
+        fun report(dates: List<Long>, estimate: Boolean): NextReport? =
+            dates.filter { it > now }.minOrNull()?.let { NextReport(it, estimate) }
+        val fromCalendar = report(
+            dates(calendarEarnings?.optJSONArray("earningsDate")),
+            calendarEarnings?.optBoolean("isEarningsDateEstimate", false) ?: false,
+        )
+        val fromChart = report(
+            dates(chart?.optJSONArray("earningsDate")) +
+                dates(earnings?.optJSONObject("earnings")?.optJSONArray("earningsDate")),
+            chart?.optBoolean("isEarningsDateEstimate", false) ?: false,
+        )
+        return listOfNotNull(fromCalendar, fromChart).minByOrNull { it.date }
     }
 
     private fun dates(array: JSONArray?): List<Long> {

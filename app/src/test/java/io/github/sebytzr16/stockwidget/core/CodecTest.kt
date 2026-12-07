@@ -1,5 +1,8 @@
 package io.github.sebytzr16.stockwidget.core
 
+import io.github.sebytzr16.stockwidget.core.chart.CandleColors
+import io.github.sebytzr16.stockwidget.core.chart.ChartGrid
+import io.github.sebytzr16.stockwidget.core.chart.ChartStyle
 import io.github.sebytzr16.stockwidget.core.widget.WidgetAppearance
 import io.github.sebytzr16.stockwidget.core.widget.WidgetConfig
 import io.github.sebytzr16.stockwidget.core.widget.WidgetKind
@@ -55,6 +58,7 @@ class CodecTest {
             )
         ),
         fx = mapOf("USDEUR" to 0.92),
+        fxAt = mapOf("USDEUR" to 99L),
         lastSuccess = 100L,
         lastAttempt = 101L,
         lastError = null,
@@ -64,7 +68,116 @@ class CodecTest {
     fun userRoundTrip() = assertEquals(user, Codec.decodeUser(Codec.encodeUser(user)))
 
     @Test
+    fun portfolioPreferencesRoundTripAndOlderFilesGetDefaults() {
+        val legacy = Codec.decodeUser("""{"v":1,"holdings":{"AAPL":{"q":10,"c":197.3}}}""")
+        assertEquals(null, legacy.portfolioBenchmark)
+        assertTrue(legacy.portfolioTargets.isEmpty())
+        assertTrue(legacy.dripSymbols.isEmpty())
+        assertEquals(10.0, legacy.holdings.getValue("AAPL").shares, 0.0)
+
+        val updated = user.copy(
+            portfolioBenchmark = "^GSPTSE",
+            portfolioTargets = mapOf("AAPL" to "67.125".toBigDecimal(), "MSFT" to "0".toBigDecimal()),
+            dripSymbols = setOf("AAPL"),
+        )
+        assertEquals(updated, Codec.decodeUser(Codec.encodeUser(updated)))
+        val mixed = Codec.decodeUser("""{"portfolioBenchmark":"", "portfolioTargets":{"A":20,"B":"101","C":"bad"}}""")
+        assertEquals(null, mixed.portfolioBenchmark)
+        assertEquals(mapOf("A" to "20".toBigDecimal()), mixed.portfolioTargets)
+    }
+
+    @Test
+    fun privacySettingsPersistIndependently() {
+        val dir = Files.createTempDirectory("privacy-settings").toFile()
+        try {
+            val store = FileStore(dir)
+            for (locked in listOf(false, true)) {
+                for (hidden in listOf(false, true)) {
+                    val updated = user.copy(settings = user.settings.copy(appLockEnabled = locked, hideAppContent = hidden))
+                    assertTrue(store.saveUser(updated).isEmpty())
+                    assertEquals(updated, FileStore(dir).loadUser())
+                }
+            }
+        } finally {
+            File(dir, "user.json").delete()
+            dir.delete()
+        }
+    }
+
+    @Test
+    fun olderSettingsHaveAppLockAndScreenPrivacyOff() {
+        val settings = Codec.decodeUser("""{"v":1,"settings":{"privacyMask":true}}""").settings
+        assertTrue(settings.privacyMask)
+        assertFalse(settings.appLockEnabled)
+        assertFalse(settings.hideAppContent)
+    }
+
+    @Test
+    fun userFileBeforeChartStylesKeepsSettingsAndWatchlist() {
+        val legacy = Codec.decodeUser(
+            """{"v":1,"items":[{"s":"AAPL","n":"Apple"}],"settings":{"theme":"DARK","home":"EUR"}}""",
+        )
+        assertEquals(listOf("AAPL"), legacy.items.map { it.symbol })
+        assertEquals(ThemeMode.DARK, legacy.settings.theme)
+        assertEquals("EUR", legacy.settings.homeCurrency)
+        assertEquals(ChartStyle(), legacy.settings.chartStyle)
+    }
+
+    @Test
+    fun chartStyleBeforeTechnicalsKeepsCustomAppearanceAndDefaultsNewOptions() {
+        val legacy = Codec.decodeUser(
+            """{"v":1,"settings":{"chartStyle":{"grid":"HORIZONTAL","hollowUp":true,"lastPriceLine":false}}}""",
+        )
+        assertEquals(
+            ChartStyle(grid = ChartGrid.HORIZONTAL, hollowUp = true, lastPriceLine = false),
+            legacy.settings.chartStyle,
+        )
+    }
+
+    @Test
+    fun customChartStyleRoundTrips() {
+        val style = ChartStyle(
+            body = ChartStyle.HIGH_CONTRAST,
+            border = ChartStyle.MONO,
+            wick = CandleColors(0xFFABCDEF.toInt(), 0xFF555555.toInt()),
+            hollowUp = true,
+            background = 0xFF010203.toInt(),
+            crosshair = 0xFF040506.toInt(),
+            grid = ChartGrid.HORIZONTAL,
+            lastPriceLine = false,
+            lastPriceLabel = false,
+            bollinger = true,
+            rsi = true,
+            macd = true,
+            logarithmic = true,
+            adjustedPrices = true,
+        )
+        val customized = user.copy(settings = user.settings.copy(chartStyle = style))
+        assertEquals(customized, Codec.decodeUser(Codec.encodeUser(customized)))
+    }
+
+    @Test
     fun marketRoundTrip() = assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))
+
+    @Test
+    fun shortNameRoundTripsAndDefaultsToNullInOlderMarketFiles() {
+        val quote = Quote("TEST", name = "Example Industrial Holdings Inc.", shortName = "Example Engines")
+        val market = MarketData(quotes = mapOf(quote.symbol to quote))
+        assertEquals(market, Codec.decodeMarket(Codec.encodeMarket(market)))
+
+        val fixture = javaClass.getResource("/market-1.1.2.json")!!.readText()
+        assertEquals(null, Codec.decodeMarket(fixture).quotes.getValue("TEST").shortName)
+    }
+
+    /** Per-pair FX times are new: a market.json written before them must still load, with none. */
+    @Test
+    fun marketFileWithoutFxTimesLoadsWithNoRateTimes() {
+        val legacy = Codec.decodeMarket("""{"v":4,"quotes":{},"fx":{"USDEUR":0.92},"ok":5}""")
+        assertEquals(mapOf("USDEUR" to 0.92), legacy.fx)
+        assertTrue(legacy.fxAt.isEmpty())
+        val encoded = Codec.encodeMarket(MarketData(fx = mapOf("USDEUR" to 0.92), fxAt = mapOf("USDEUR" to 99L)))
+        assertEquals(mapOf("USDEUR" to 99L), Codec.decodeMarket(encoded).fxAt)
+    }
 
     @Test
     fun legacyZerosDecodeAsUnknownAndMalformedQuotesAreSkipped() {
@@ -94,23 +207,74 @@ class CodecTest {
     @Test
     fun missingTickerSettingsUseDefaults() {
         val decoded = Codec.decodeUser("""{"settings":{"theme":"DARK"}}""")
-        assertTrue(decoded.settings.indexTickerEnabled)
-        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
         assertEquals(Settings.DEFAULT_INDICES, decoded.settings.indices)
+        assertFalse(decoded.settings.indexTickerEnabled)
+        assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
     }
 
     @Test
-    fun tickerSettingsRoundTrip() {
-        val settings = Settings(indexTickerEnabled = false, indexTickerSpeed = IndexTickerSpeed.FAST)
+    fun indicesRoundTrip() {
+        val settings = Settings(indices = listOf("GC=F", "BTC-USD", "^FTSE"))
         val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings)))
         assertEquals(settings, decoded.settings)
     }
 
     @Test
-    fun unknownTickerSpeedFallsBackToSlow() {
-        val decoded = Codec.decodeUser("""{"settings":{"ticker":false,"tickerSpeed":"WARP"}}""")
-        assertFalse(decoded.settings.indexTickerEnabled)
+    fun autoBackupSettingsRoundTrip() {
+        val settings = Settings(
+            autoBackup = AutoBackupFrequency.WEEKLY,
+            autoBackupFolder = "content://com.android.externalstorage.documents/tree/primary%3ABackups",
+            autoBackupLastAt = 1_700_000_000_000L,
+            autoBackupLastOk = true,
+            autoBackupLastName = "stock-widget-backup-20261203.json",
+        )
+        val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings)))
+        assertEquals(settings.autoBackup, decoded.settings.autoBackup)
+        assertEquals(settings.autoBackupFolder, decoded.settings.autoBackupFolder)
+        assertEquals(settings.autoBackupLastAt, decoded.settings.autoBackupLastAt)
+        assertEquals(settings.autoBackupLastOk, decoded.settings.autoBackupLastOk)
+        assertEquals(settings.autoBackupLastName, decoded.settings.autoBackupLastName)
+    }
+
+    /** Files written before auto-backup existed must still load with the feature off. */
+    @Test
+    fun settingsWithoutAutoBackupDecodeAsOff() {
+        val decoded = Codec.decodeUser("""{"v":1,"settings":{"theme":"DARK","home":"EUR"}}""")
+        assertEquals(AutoBackupFrequency.OFF, decoded.settings.autoBackup)
+        assertEquals("", decoded.settings.autoBackupFolder)
+        assertEquals(0L, decoded.settings.autoBackupLastAt)
+        assertFalse(decoded.settings.autoBackupLastOk)
+    }
+
+    @Test
+    fun legacyIndexListKeepsEveryDistinctSymbolInOrder() {
+        val symbols = (1..12).map { "^T$it" }
+        val entries = (symbols + symbols.first()).joinToString(",") { "\"$it\"" }
+        val decoded = Codec.decodeUser("""{"settings":{"indices":[$entries]}}""")
+        assertEquals(symbols, decoded.settings.indices)
+        assertEquals(symbols, Codec.decodeUser(Codec.encodeUser(decoded)).settings.indices)
+    }
+
+    @Test
+    fun legacyTickerSettingsRoundTrip() {
+        for (speed in IndexTickerSpeed.entries) {
+            for (enabled in listOf(false, true)) {
+                val decoded = Codec.decodeUser(
+                    """{"settings":{"ticker":$enabled,"tickerSpeed":"${speed.name}","indices":["^GSPC"]}}""",
+                )
+                assertEquals(listOf("^GSPC"), decoded.settings.indices)
+                assertEquals(enabled, decoded.settings.indexTickerEnabled)
+                assertEquals(speed, decoded.settings.indexTickerSpeed)
+                assertEquals(decoded.settings, Codec.decodeUser(Codec.encodeUser(decoded)).settings)
+            }
+        }
+    }
+
+    @Test
+    fun unknownTickerSpeedFallsBackWithoutDroppingTheIndexSelection() {
+        val decoded = Codec.decodeUser("""{"settings":{"tickerSpeed":"WARP","indices":["^GSPC"]}}""")
         assertEquals(IndexTickerSpeed.SLOW, decoded.settings.indexTickerSpeed)
+        assertEquals(listOf("^GSPC"), decoded.settings.indices)
     }
 
     @Test
@@ -161,6 +325,47 @@ class CodecTest {
         ).settings
         assertEquals(MoverRegion.US, downgraded.moversRegion)
         assertEquals(Settings.DEFAULT_MOVERS_CATEGORIES, downgraded.moversCategories)
+    }
+
+    @Test
+    fun watchColumnRoundTripsAndOlderFilesDefaultToDayChange() {
+        // Files written before the setting existed show the original day change.
+        assertEquals(WatchColumn.DAY_CHANGE, Codec.decodeUser("""{"items":[]}""").settings.watchColumn)
+        assertEquals(WatchColumn.DAY_CHANGE, Codec.decodeUser("""{"settings":{"theme":"DARK"}}""").settings.watchColumn)
+        // An unknown value (a downgrade) falls back instead of failing the whole file.
+        assertEquals(WatchColumn.DAY_CHANGE, Codec.decodeUser("""{"settings":{"watchColumn":"GONE"}}""").settings.watchColumn)
+        // Every choice survives a save and load.
+        WatchColumn.entries.forEach { column ->
+            val settings = Settings(watchColumn = column)
+            val decoded = Codec.decodeUser(Codec.encodeUser(UserData(settings = settings))).settings
+            assertEquals(column, decoded.watchColumn)
+        }
+    }
+
+    @Test
+    fun refreshIntervalFromOlderAndNewerFilesDecodes() {
+        fun every(json: String) = Codec.decodeUser(json).settings.refreshMinutes
+        // Values written by older builds keep their meaning.
+        assertEquals(15, every("""{"settings":{"every":15}}"""))
+        assertEquals(30, every("""{"settings":{"every":30}}"""))
+        assertEquals(60, every("""{"settings":{"every":60}}"""))
+        // The new Live and five-minute values survive a save and load.
+        assertEquals(0, every("""{"settings":{"every":0}}"""))
+        assertEquals(5, every("""{"settings":{"every":5}}"""))
+        assertEquals(0, Codec.decodeUser(Codec.encodeUser(UserData(settings = Settings(refreshMinutes = 0)))).settings.refreshMinutes)
+        assertEquals(5, Codec.decodeUser(Codec.encodeUser(UserData(settings = Settings(refreshMinutes = 5)))).settings.refreshMinutes)
+        // A missing interval keeps the default; an unknown one snaps to a choice in the UI.
+        assertEquals(30, every("""{"settings":{}}"""))
+        assertEquals(15, every("""{"settings":{"every":20}}"""))
+    }
+
+    @Test
+    fun dripSymbolsRoundTripAndAreOptionalInOlderFiles() {
+        val withDrip = UserData(dripSymbols = setOf("KO", "MSFT"))
+        assertEquals(withDrip, Codec.decodeUser(Codec.encodeUser(withDrip)))
+        // A file written before DRIP existed has no "drip" key and loads with none enabled.
+        val legacy = Codec.decodeUser("""{"v":1,"items":[{"s":"AAPL","n":"Apple"}]}""")
+        assertTrue(legacy.dripSymbols.isEmpty())
     }
 
     @Test

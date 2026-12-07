@@ -1,6 +1,8 @@
 package io.github.sebytzr16.stockwidget.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Locale
 
@@ -93,6 +95,24 @@ class FmtTest {
     }
 
     @Test
+    fun signedParsingKeepsALeadingMinus() {
+        assertEquals(-2.0, Fmt.parseSigned("-2", us)!!, 1e-9)
+        assertEquals(-2.5, Fmt.parseSigned("-2.5", us)!!, 1e-9)
+        assertEquals(-2.5, Fmt.parseSigned(Fmt.MINUS + "2.5", us)!!, 1e-9)
+        assertEquals(3.0, Fmt.parseSigned("+3", us)!!, 1e-9)
+        assertEquals(2.0, Fmt.parseSigned("2", us)!!, 1e-9)
+        assertEquals(null, Fmt.parseSigned("", us))
+        assertEquals(null, Fmt.parseSigned("-", us))
+        assertEquals(null, Fmt.parseSigned("abc", us))
+    }
+
+    @Test
+    fun signedNumbersDoNotHideANegativeValue() {
+        assertEquals("12.50", Fmt.signedNumber(12.5, 2, us))
+        assertEquals("−12.50", Fmt.signedNumber(-12.5, 2, us))
+    }
+
+    @Test
     fun exactHoldingInputRoundTripsWithTheLocaleDecimalSeparator() {
         val quantity = "1.234".toBigDecimal()
         for ((locale, prefill) in listOf(Locale.GERMANY to "1,234", Locale.US to "1.234")) {
@@ -102,10 +122,50 @@ class FmtTest {
     }
 
     @Test
+    fun exactInputKeepsTinyStoredValuesRoundTripping() {
+        // Eight decimals would turn 0.000001 into a different number; every digit must survive.
+        assertEquals("0.000001", Fmt.plainExact(0.000001, us))
+        assertEquals(0.000001, Fmt.parse(Fmt.plainExact(0.000001, us), us)!!, 0.0)
+        assertEquals("0,000001", Fmt.plainExact(0.000001, Locale.GERMANY))
+    }
+
+    @Test
+    fun ladderLevelsKeepEnoughDecimalsToBeDistinguishable() {
+        // 100.005 must not render as 100.00, or two adjacent rungs look identical.
+        assertEquals("$100.005", Fmt.priceWithStep(100.005, 0.005, "USD", 2, us))
+        assertEquals("$100.01", Fmt.priceWithStep(100.01, 0.01, "USD", 2, us))
+        assertEquals("$100.00", Fmt.priceWithStep(100.0, 0.01, "USD", 2, us))
+    }
+
+    @Test
     fun rejectsWhatIsNotANumber() {
         for (bad in listOf("", " ", ".", "-3", "abc", "1.2.3,4,5", "1e5", "12a")) {
             assertEquals(bad, null, Fmt.parse(bad, us))
         }
+    }
+
+    @Test
+    fun parsesLocalesWhoseDecimalSeparatorIsNeitherDotNorComma() {
+        // Arabic uses U+066B (٫) as the decimal separator; input typed with it must still parse.
+        val arabic = Locale.forLanguageTag("ar-EG")
+        val separator = java.text.DecimalFormatSymbols.getInstance(arabic).decimalSeparator
+        assertTrue("ar-EG should use a non-ASCII decimal separator", separator != '.' && separator != ',')
+        assertEquals(1.5, Fmt.parse("1${separator}5", arabic)!!, 1e-9)
+    }
+
+    @Test
+    fun rejectsMalformedGroupingInsteadOfConcatenatingIt() {
+        // "1..2" used to be flattened to 12 and "1.2.3" to 123, silently turning bad input into a
+        // plausible number. A lone separator is a decimal point, not a thousands group.
+        for (bad in listOf("1..2", "1.2.3", "1,,2", "1,2,3", ".5.5", "1.", "1,2.3,4", "12,34.5")) {
+            assertEquals(bad, null, Fmt.parse(bad, us))
+        }
+        val india = Locale.forLanguageTag("en-IN")
+        assertEquals(1234567.5, Fmt.parse("12,34,567.5", india)!!, 1e-9)
+        assertNull(Fmt.parse("12,34,56.5", india))
+        // Still accepts real grouping and either decimal separator.
+        assertEquals(1234.5, Fmt.parse("1,234.5", us)!!, 1e-9)
+        assertEquals(1234.5, Fmt.parse("1.234,5", Locale.GERMANY)!!, 1e-9)
     }
 
     @Test

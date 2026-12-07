@@ -8,6 +8,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -47,6 +49,8 @@ class YahooClient internal constructor(
     private val lock = Any()
     private val inFlight = HashMap<String, Deferred<String>>()
     private val chartsInFlight = HashMap<String, Deferred<YahooParser.Chart>>()
+    private val portfolioChartsInFlight = HashMap<String, Deferred<Pair<Long, YahooParser.Chart>>>()
+    private val portfolioHistoryRequests = Semaphore(6)
     private var cooldownUntil = 0L
 
     /**
@@ -71,6 +75,17 @@ class YahooClient internal constructor(
     internal suspend fun dailyHistory(symbol: String, from: Long, until: Long): YahooParser.Chart {
         val body = get("v8/finance/chart/${enc(symbol)}?period1=${from / 1000}&period2=${until / 1000}&interval=1d&includePrePost=false")
         return withContext(Dispatchers.Default) { YahooParser.parseChart(body) }
+    }
+
+    internal suspend fun portfolioDailyHistory(symbol: String): Pair<Long, YahooParser.Chart> {
+        // Every symbol uses the same full window. Ledger dates only filter the response locally.
+        val path = "v8/finance/chart/${enc(symbol)}?range=max&interval=1d&includePrePost=false&events=split"
+        return sharedCall(portfolioChartsInFlight, path) {
+            portfolioHistoryRequests.withPermit {
+                val sampledAt = now()
+                sampledAt to YahooParser.parseChart(perform(path).body)
+            }
+        }
     }
 
     suspend fun search(query: String): List<SearchResult> {

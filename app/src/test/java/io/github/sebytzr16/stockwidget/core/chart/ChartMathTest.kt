@@ -97,6 +97,23 @@ class ChartMathTest {
     }
 
     @Test
+    fun mergingNeverGrowsAWickBeyondTheReportedHighAndLow() {
+        // The second bar has no high or low of its own; its close must not stretch the wick.
+        val bars = listOf(
+            bar(1_000, 10.0, 11.0, 9.0, 10.5, 1),
+            ChartBar(2_000, 10.5, null, null, 50.0, 1),
+            ChartBar(3_000, null, null, null, 12.0, 1),
+            ChartBar(4_000, null, null, null, 13.0, 1),
+        )
+        val merged = ChartMath.downsampleBars(bars, 2)
+        assertEquals(11.0, merged[0].high!!, 1e-9)
+        assertEquals(9.0, merged[0].low!!, 1e-9)
+        // A bucket with no reported high or low at all keeps both null.
+        assertNull(merged[1].high)
+        assertNull(merged[1].low)
+    }
+
+    @Test
     fun downsamplingLeavesFittingBarsAndUnknownValuesAlone() {
         val bars = listOf(
             ChartBar(1_000, null, null, null, 10.0, null),
@@ -110,6 +127,30 @@ class ChartMathTest {
         assertNull(merged[0].open)
         assertNull(merged[0].high)
         assertEquals(11.0, merged[0].close, 1e-9)
+    }
+
+    @Test
+    fun downsamplingKeepsSourceRangesAndClosingPointsWithUnorderedDuplicateTimes() {
+        val bars = listOf(30L, 10L, 30L, 20L, 10L).mapIndexed { i, time ->
+            ChartBar(time, 10.0, 20.0, 5.0, 11.0 + i)
+        }
+        val buckets = ChartMath.downsampleBarBuckets(bars, 2)
+        assertEquals(listOf(0..2, 3..4), buckets.map { it.source })
+        assertEquals(listOf(30L, 20L), buckets.map { it.bar.time })
+        assertEquals(listOf(bars[2].closingPoint, bars[4].closingPoint), buckets.map { it.bar.closingPoint })
+        assertEquals(bars.indices.map { it..it }, ChartMath.downsampleBarBuckets(bars, 5).map { it.source })
+    }
+
+    @Test
+    fun downsamplingDoesNotMergePricesAcrossAGap() {
+        val bars = listOf(10.0, Double.NaN, 12.0, 13.0).mapIndexed { i, close ->
+            ChartBar(i.toLong(), null, null, null, close)
+        }
+        val buckets = ChartMath.downsampleBarBuckets(bars, 2)
+        assertEquals(listOf(0..0, 1..1, 2..3), buckets.map { it.source })
+        assertTrue(buckets[1].bar.close.isNaN())
+        assertEquals(13.0, buckets[2].bar.close, 0.0)
+        assertEquals(ChartPriceRange.fit(listOf(bars[0], bars[2])), ChartPriceRange.fit(bars.take(3)))
     }
 
     @Test
@@ -202,6 +243,26 @@ class ChartMathTest {
         // A regular-session series comes back whole, and an empty one stays empty.
         assertEquals(bars.subList(1, 3), ChartMath.regularOnly(bars.subList(1, 3)))
         assertEquals(emptyList<ChartBar>(), ChartMath.regularOnly(emptyList()))
+    }
+
+    @Test
+    fun anInlineWindowEndsOnTheLastBarSoAnOpenSessionFillsTheWidth() {
+        val t0 = 10 * day
+        val regular = Session(t0 + 9 * hour, t0 + 17 * hour)
+        // Two bars traded so far, well before the scheduled close: the inline chart must draw the
+        // last bar at the right edge instead of leaving an empty afternoon.
+        val bars = listOf(
+            ChartBar(regular.start, null, null, null, 10.0),
+            ChartBar(regular.start + 2 * hour, null, null, null, 11.0),
+        )
+        val inline = ChartMath.dayWindow(bars, regular, null, null, endAtLastBar = true)!!
+        assertEquals(regular.start + 2 * hour, inline.end)
+        assertEquals(listOf(0f, 1f), inline.positions!!)
+        // The full-screen chart keeps the whole scheduled session, so the first bar stays at its
+        // time of day instead of stretching to the right edge.
+        val full = ChartMath.dayWindow(bars, regular, null, null)!!
+        assertEquals(regular.end, full.end)
+        assertEquals(listOf(0f, 0.25f), full.positions!!)
     }
 
     private fun bar(time: Long, open: Double, high: Double, low: Double, close: Double, volume: Long) =

@@ -2,6 +2,8 @@ package io.github.sebytzr16.stockwidget.core.chart
 
 import io.github.sebytzr16.stockwidget.core.PricePoint
 import io.github.sebytzr16.stockwidget.core.Session
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.ceil
 
 /**
@@ -75,8 +77,18 @@ object ChartMath {
      * The window a one-day chart plots, and where each of [bars] sits in it. The bars may be the
      * last session's rather than today's, so the whole day, extended hours included, is shifted
      * onto the day they belong to. Null when the session hours are unknown.
+     *
+     * [endAtLastBar] ends the window on the last bar instead of the scheduled close, so the inline
+     * chart fills its width while the market is still open; the full-screen chart keeps the whole
+     * session so its price axis stays put.
      */
-    fun dayWindow(bars: List<ChartBar>, regular: Session?, pre: Session?, post: Session?): DayWindow? {
+    fun dayWindow(
+        bars: List<ChartBar>,
+        regular: Session?,
+        pre: Session?,
+        post: Session?,
+        endAtLastBar: Boolean = false,
+    ): DayWindow? {
         val hours = regular ?: return null
         val last = bars.lastOrNull()?.time ?: return null
         // Where the bars end decides the day: today's, or an earlier one when its window has
@@ -87,10 +99,11 @@ object ChartMath {
         val regularStart = hours.start + shift
         val points = bars.map { PricePoint(it.time, it.close) }
         if (bars.none { it.extended }) {
-            return DayWindow(positions(points, regularStart, hours.end + shift), regularStart, regularStart, hours.end + shift)
+            val end = if (endAtLastBar) maxOf(last, regularStart + 1) else hours.end + shift
+            return DayWindow(positions(points, regularStart, end), regularStart, regularStart, end)
         }
         val start = firstOpen + shift
-        val end = (post?.end ?: hours.end) + shift
+        val end = if (endAtLastBar) maxOf(last, start + 1) else (post?.end ?: hours.end) + shift
         return DayWindow(positions(points, start, end), regularStart, start, end)
     }
 
@@ -134,30 +147,73 @@ object ChartMath {
      */
     fun regularOnly(bars: List<ChartBar>): List<ChartBar> = bars.filter { !it.extended }
 
+    data class BarBucket(val bar: ChartBar, val source: IntRange)
+
     /**
-     * At most [max] bars: neighbours merge into one candle that keeps the bucket's highest
-     * high, lowest low, summed volume and last close, so a zoomed-out chart still shows its
-     * extremes. Returns [bars] unchanged when they already fit.
+     * Neighbours merge into candles that keep each bucket's highest high, lowest low, summed
+     * volume and last close. Gaps split buckets so the price line still breaks at missing data.
      */
-    fun downsampleBars(bars: List<ChartBar>, max: Int): List<ChartBar> {
-        if (max < 2 || bars.size <= max) return bars
+    fun downsampleBarBuckets(bars: List<ChartBar>, max: Int): List<BarBucket> {
+        if (max < 2 || bars.size <= max) return bars.mapIndexed { i, bar -> BarBucket(bar, i..i) }
         val size = ceil(bars.size.toDouble() / max).toInt()
-        return bars.chunked(size).map(::merge)
+        val buckets = ArrayList<BarBucket>()
+        var start = 0
+        for (i in 1 until bars.size) {
+            if (i % size == 0 || bars[i].close.isFinite() != bars[i - 1].close.isFinite()) {
+                buckets += BarBucket(merge(bars.subList(start, i)), start until i)
+                start = i
+            }
+        }
+        buckets += BarBucket(merge(bars.subList(start, bars.size)), start until bars.size)
+        return buckets
+    }
+
+    fun downsampleBars(bars: List<ChartBar>, max: Int): List<ChartBar> =
+        if (max < 2 || bars.size <= max) bars else downsampleBarBuckets(bars, max).map { it.bar }
+
+    /** Keep the exchange day's last partial candle and start fresh on the next day. */
+    fun groupHourlyBars(bars: List<ChartBar>, hours: Int, zone: ZoneId): List<ChartBar> {
+        if (hours <= 1 || bars.isEmpty()) return bars
+        val grouped = ArrayList<ChartBar>()
+        var start = 0
+        var day = Instant.ofEpochMilli(bars.first().time).atZone(zone).toLocalDate()
+        for (i in 1 until bars.size) {
+            val nextDay = Instant.ofEpochMilli(bars[i].time).atZone(zone).toLocalDate()
+            if (i - start == hours || nextDay != day || bars[i].time - bars[i - 1].time > 3_600_000L) {
+                grouped += merge(bars.subList(start, i))
+                start = i
+                day = nextDay
+            }
+        }
+        grouped += merge(bars.subList(start, bars.size))
+        return grouped
     }
 
     private fun merge(bucket: List<ChartBar>): ChartBar {
         val first = bucket.first()
         val last = bucket.last()
-        val volumes = bucket.mapNotNull { it.volume }
+        var high: Double? = null
+        var low: Double? = null
+        var volume: Long? = null
+        var extended = true
+        for (bar in bucket) {
+            // Only the highs and lows the provider actually reports count, so a bucket with a
+            // missing value never grows a wick beyond the prices that traded.
+            bar.high?.let { high = if (high == null) it else maxOf(high!!, it) }
+            bar.low?.let { low = if (low == null) it else minOf(low!!, it) }
+            bar.volume?.let { volume = (volume ?: 0L) + it }
+            extended = extended && bar.extended
+        }
         return ChartBar(
             time = first.time,
             open = first.open,
-            high = bucket.mapNotNull { it.high }.maxOrNull(),
-            low = bucket.mapNotNull { it.low }.minOrNull(),
+            high = high,
+            low = low,
             close = last.close,
-            volume = if (volumes.isEmpty()) null else volumes.sum(),
-            adjClose = bucket.lastOrNull { it.adjClose != null }?.adjClose,
-            extended = bucket.all { it.extended },
+            volume = volume,
+            adjClose = last.adjClose,
+            extended = extended,
+            endTime = last.closeTime.takeUnless { it == first.time },
         )
     }
 }

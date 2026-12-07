@@ -24,7 +24,7 @@ class YahooParserTest {
           "fullExchangeName":"NasdaqGS","instrumentType":"EQUITY","regularMarketTime":$regEnd,
           "gmtoffset":-14400,"regularMarketPrice":227.48,"fiftyTwoWeekHigh":237.23,
           "fiftyTwoWeekLow":164.08,"regularMarketDayHigh":228.95,"regularMarketDayLow":223.8,
-          "regularMarketVolume":48200000,"longName":"Apple Inc.","shortName":"Apple Inc.",
+          "regularMarketVolume":48200000,"longName":"Apple Inc.","shortName":"Apple",
           "chartPreviousClose":224.69,"previousClose":224.69,"priceHint":2,
           "currentTradingPeriod":{
             "pre":{"timezone":"EDT","start":$preStart,"end":$regStart,"gmtoffset":-14400},
@@ -52,6 +52,7 @@ class YahooParserTest {
         assertEquals(2.79, q.change!!, 1e-9)
         assertEquals("NASDAQ", q.exchange)
         assertEquals("Apple Inc.", q.name)
+        assertEquals("Apple", q.shortName)
         assertEquals(3, q.intraday.size) // regular bars only, null close skipped
         assertEquals(228.1, q.extPrice!!, 1e-9) // latest after-hours bar
         assertEquals((regEnd + 600) * 1000, q.extTime)

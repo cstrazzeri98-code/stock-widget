@@ -11,6 +11,8 @@ local.properties
 /app/build
 /.kotlin
 
+.commandcode/
+
 # Signing secrets — never commit these
 keystore.properties
 *.jks

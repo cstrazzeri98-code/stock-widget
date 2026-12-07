@@ -27,6 +27,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -54,6 +55,8 @@ import io.github.sebytzr16.stockwidget.ui.portfolio.PortfolioScreen
 import io.github.sebytzr16.stockwidget.ui.recurring.PlansScreen
 import io.github.sebytzr16.stockwidget.ui.recurring.RecurringInbox
 import io.github.sebytzr16.stockwidget.ui.search.SearchScreen
+import io.github.sebytzr16.stockwidget.ui.screener.ScreenerScreen
+import io.github.sebytzr16.stockwidget.ui.settings.AppLockScreen
 import io.github.sebytzr16.stockwidget.ui.settings.LicensesScreen
 import io.github.sebytzr16.stockwidget.ui.settings.SettingsScreen
 import io.github.sebytzr16.stockwidget.ui.backup.BackupScreen
@@ -61,12 +64,12 @@ import io.github.sebytzr16.stockwidget.ui.theme.LocalPalette
 import io.github.sebytzr16.stockwidget.ui.tools.BacktestScreen
 import io.github.sebytzr16.stockwidget.ui.tools.CalendarScreen
 import io.github.sebytzr16.stockwidget.ui.tools.CompareScreen
+import io.github.sebytzr16.stockwidget.ui.tools.ConverterScreen
 import io.github.sebytzr16.stockwidget.ui.tools.DiversificationScreen
 import io.github.sebytzr16.stockwidget.ui.tools.GlossaryScreen
 import io.github.sebytzr16.stockwidget.ui.tools.HeatmapScreen
 import io.github.sebytzr16.stockwidget.ui.tools.ScenarioScreen
 import io.github.sebytzr16.stockwidget.ui.transactions.TransactionsScreen
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /** Screens are plain string routes on a saveable back stack: "home", "search", "feed", "settings", "detail:AAPL". */
@@ -81,6 +84,7 @@ object Routes {
     const val BACKUP = "backup"
     const val LICENSES = "licenses"
     const val HEATMAP = "heatmap"
+    const val SCREENER = "screener"
     private const val DETAIL = "detail:"
     private const val TRANSACTIONS_SYMBOL = "transactions:"
 
@@ -91,6 +95,7 @@ object Routes {
     const val DIVERSIFICATION = "tools/diversification"
     const val COMPARE = "tools/compare"
     const val GLOSSARY = "glossary"
+    const val CONVERTER = "tools/converter"
 
     fun detail(symbol: String) = DETAIL + symbol
     fun symbolOf(route: String): String? = if (route.startsWith(DETAIL)) route.removePrefix(DETAIL) else null
@@ -119,15 +124,28 @@ private val TwoPaneWidth = 720.dp
  * left with the selected stock beside it, and open search and settings over both.
  */
 @Composable
-fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
+fun AppRoot(
+    vm: AppViewModel,
+    pendingRoutes: List<String>,
+    onRoutesHandled: (Int) -> Unit,
+    onUnlock: (() -> Unit)?,
+    onAppLockChange: (Boolean) -> Unit,
+    onHideAppContentChange: (Boolean) -> Unit,
+) {
     val stack = rememberSaveable(saver = stackSaver) {
-        listOfNotNull(Routes.HOME, initialRoute?.takeIf { it != Routes.HOME }).toMutableStateList()
+        listOfNotNull(Routes.HOME, pendingRoutes.lastOrNull()?.takeIf { it != Routes.HOME }).toMutableStateList()
     }
     val states = rememberSaveableStateHolder()
+    var manualInbox by rememberSaveable { mutableStateOf(false) }
+
+    if (onUnlock != null) {
+        AppLockScreen(onUnlock)
+        return
+    }
+
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
     val repo = context.repository
-    var manualInbox by rememberSaveable { mutableStateOf(false) }
 
     fun forget(route: String) {
         if (route !in stack) states.removeState(route)
@@ -151,13 +169,16 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
         } else push(route)
     }
 
-    LaunchedEffect(requests) {
-        requests.collect { route ->
-            val old = stack.toList()
-            stack.clear()
-            stack.add(Routes.HOME)
-            if (route != Routes.HOME) stack.add(route)
-            old.forEach(::forget)
+    if (pendingRoutes.isNotEmpty()) {
+        SideEffect {
+            for (route in pendingRoutes) {
+                val old = stack.toList()
+                stack.clear()
+                stack.add(Routes.HOME)
+                if (route != Routes.HOME) stack.add(route)
+                old.forEach(::forget)
+            }
+            onRoutesHandled(pendingRoutes.size)
         }
     }
 
@@ -198,12 +219,16 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                     onSettings = { push(Routes.SETTINGS) },
                     onPortfolio = { push(Routes.PORTFOLIO) },
                     onHeatmap = { push(Routes.HEATMAP) },
+                    onScreen = { push(Routes.SCREENER) },
+                    onConverter = { push(Routes.CONVERTER) },
                 )
                 Routes.SEARCH -> SearchScreen(vm, onBack = ::pop, onOpen = ::open)
                 Routes.FEED -> FeedScreen(vm, onBack = ::pop)
                 Routes.SETTINGS -> SettingsScreen(
                     vm,
                     onBack = ::pop,
+                    onAppLockChange = onAppLockChange,
+                    onHideAppContentChange = onHideAppContentChange,
                     onBackup = { push(Routes.BACKUP) },
                     onOpen = ::push,
                     onLicenses = { push(Routes.LICENSES) },
@@ -227,7 +252,9 @@ fun AppRoot(vm: AppViewModel, initialRoute: String?, requests: Flow<String>) {
                 Routes.DIVERSIFICATION -> DiversificationScreen(vm, onBack = ::pop)
                 Routes.COMPARE -> CompareScreen(vm, onBack = ::pop)
                 Routes.GLOSSARY -> GlossaryScreen(onBack = ::pop)
+                Routes.CONVERTER -> ConverterScreen(vm, onBack = ::pop)
                 Routes.HEATMAP -> HeatmapScreen(vm, onOpen = ::open, onBack = ::pop)
+                Routes.SCREENER -> ScreenerScreen(vm, onBack = ::pop, onOpen = ::open)
                 else -> {
                     val transactionsSymbol = Routes.transactionsSymbolOf(route)
                     if (transactionsSymbol != null) {
